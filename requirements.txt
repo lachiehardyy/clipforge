@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+python-multipart
+requests
+faster-whisper
+yt-dlp[default]
+deno
+opencv-python-headless<5
+imageio-ffmpeg

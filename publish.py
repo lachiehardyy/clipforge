@@ -1,0 +1,267 @@
+"""
+Publishing: link YouTube / TikTok accounts (OAuth) and upload clips.
+
+You bring your own developer credentials (see README) - that's what keeps this free and unlimited.
+"""
+import math
+import os
+import time
+from urllib.parse import urlencode
+
+import requests
+
+import db
+
+YT_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+YT_TOKEN = "https://oauth2.googleapis.com/token"
+YT_SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+
+TT_AUTH = "https://www.tiktok.com/v2/auth/authorize/"
+TT_API = "https://open.tiktokapis.com"
+TT_SCOPES = ["user.info.basic", "video.publish", "video.upload"]
+
+PLATFORMS = {
+    "youtube": {"label": "YouTube", "id_key": "yt_client_id", "secret_key": "yt_client_secret"},
+    "tiktok": {"label": "TikTok", "id_key": "tt_client_key", "secret_key": "tt_client_secret"},
+}
+
+
+class PublishError(Exception):
+    pass
+
+
+def _err(r, what):
+    try:
+        j = r.json()
+    except Exception:
+        j = {}
+    j = j if isinstance(j, dict) else {}
+    e = j.get("error")
+    if isinstance(e, dict):
+        msg = e.get("message")
+    elif isinstance(e, str):
+        msg = j.get("error_description") or e
+    else:
+        msg = j.get("message")
+    raise PublishError(f"{what} failed ({r.status_code}): {msg or r.text[:300]}")
+
+
+def redirect_uri(settings, platform, port):
+    base = (settings.get("public_url") or f"http://localhost:{port}").rstrip("/")
+    return f"{base}/oauth/{platform}/callback"
+
+
+def credentials(settings, platform):
+    p = PLATFORMS[platform]
+    cid, sec = settings.get(p["id_key"]), settings.get(p["secret_key"])
+    if not cid or not sec:
+        raise PublishError(f"Add your {p['label']} developer credentials first (Connections page).")
+    return cid, sec
+
+
+# ---------------------------------------------------------------- OAuth
+
+def auth_url(platform, settings, redirect, state):
+    cid, _ = credentials(settings, platform)
+    if platform == "youtube":
+        return YT_AUTH + "?" + urlencode({
+            "client_id": cid, "redirect_uri": redirect, "response_type": "code",
+            "scope": " ".join(YT_SCOPES), "access_type": "offline", "prompt": "consent", "state": state})
+    return TT_AUTH + "?" + urlencode({
+        "client_key": cid, "redirect_uri": redirect, "response_type": "code",
+        "scope": ",".join(TT_SCOPES), "state": state})
+
+
+def finish_oauth(platform, user_id, settings, code, redirect):
+    cid, sec = credentials(settings, platform)
+    if platform == "youtube":
+        r = requests.post(YT_TOKEN, data={"code": code, "client_id": cid, "client_secret": sec,
+                                          "redirect_uri": redirect, "grant_type": "authorization_code"}, timeout=30)
+        if not r.ok:
+            _err(r, "YouTube sign-in")
+        t = r.json()
+        name = yt_channel_name(t["access_token"])
+        db.save_connection(user_id, "youtube", name, t["access_token"], t.get("refresh_token"),
+                           time.time() + t.get("expires_in", 3600) - 60)
+    else:
+        r = requests.post(f"{TT_API}/v2/oauth/token/", data={
+            "client_key": cid, "client_secret": sec, "code": code, "grant_type": "authorization_code",
+            "redirect_uri": redirect}, headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=30)
+        j = r.json() if r.content else {}
+        if not r.ok or "access_token" not in j:
+            _err(r, "TikTok sign-in")
+        name = tiktok_name(j["access_token"]) or "TikTok account"
+        db.save_connection(user_id, "tiktok", name, j["access_token"], j.get("refresh_token"),
+                           time.time() + j.get("expires_in", 86400) - 60, {"open_id": j.get("open_id")})
+
+
+def fresh_token(platform, user_id, settings):
+    """Return a valid access token, refreshing it if it has expired."""
+    conn = db.get_connection(user_id, platform)
+    if not conn:
+        raise PublishError(f"{PLATFORMS[platform]['label']} isn't connected.")
+    if (conn["expires_at"] or 0) > time.time() + 30:
+        return conn["access_token"]
+    if not conn["refresh_token"]:
+        raise PublishError(f"Your {PLATFORMS[platform]['label']} connection expired. Reconnect it.")
+    cid, sec = credentials(settings, platform)
+    if platform == "youtube":
+        r = requests.post(YT_TOKEN, data={"client_id": cid, "client_secret": sec,
+                                          "refresh_token": conn["refresh_token"], "grant_type": "refresh_token"},
+                          timeout=30)
+        if not r.ok:
+            _err(r, "YouTube token refresh")
+        t = r.json()
+        db.save_connection(user_id, "youtube", conn["account"], t["access_token"], conn["refresh_token"],
+                           time.time() + t.get("expires_in", 3600) - 60)
+        return t["access_token"]
+    r = requests.post(f"{TT_API}/v2/oauth/token/", data={
+        "client_key": cid, "client_secret": sec, "grant_type": "refresh_token",
+        "refresh_token": conn["refresh_token"]}, timeout=30)
+    j = r.json() if r.content else {}
+    if not r.ok or "access_token" not in j:
+        _err(r, "TikTok token refresh")
+    db.save_connection(user_id, "tiktok", conn["account"], j["access_token"], j.get("refresh_token", conn["refresh_token"]),
+                       time.time() + j.get("expires_in", 86400) - 60, {"open_id": j.get("open_id")})
+    return j["access_token"]
+
+
+# ---------------------------------------------------------------- YouTube
+
+def yt_channel_name(token):
+    try:
+        r = requests.get("https://www.googleapis.com/youtube/v3/channels", params={"part": "snippet", "mine": "true"},
+                         headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        items = r.json().get("items", [])
+        return items[0]["snippet"]["title"] if items else "YouTube channel"
+    except Exception:
+        return "YouTube channel"
+
+
+def youtube_upload(token, path, title, description, privacy="private", tags=None):
+    size = os.path.getsize(path)
+    if "#shorts" not in description.lower():
+        description = (description + "\n\n#Shorts").strip()
+    meta = {
+        "snippet": {"title": title[:100] or "Untitled", "description": description[:4900],
+                    "tags": tags or [], "categoryId": "22"},
+        "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+    }
+    r = requests.post(
+        "https://www.googleapis.com/upload/youtube/v3/videos",
+        params={"uploadType": "resumable", "part": "snippet,status"},
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
+                 "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
+        json=meta, timeout=60)
+    if not r.ok:
+        _err(r, "YouTube upload start")
+    loc = r.headers.get("Location")
+    if not loc:
+        raise PublishError("YouTube didn't return an upload address.")
+    with open(path, "rb") as f:
+        r2 = requests.put(loc, data=f, headers={"Content-Length": str(size), "Content-Type": "video/mp4"}, timeout=900)
+    if not r2.ok:
+        _err(r2, "YouTube upload")
+    vid = r2.json().get("id")
+    return vid, f"https://youtube.com/shorts/{vid}"
+
+
+# ---------------------------------------------------------------- TikTok
+
+def tiktok_name(token):
+    try:
+        r = requests.get(f"{TT_API}/v2/user/info/", params={"fields": "display_name,username"},
+                         headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        u = r.json().get("data", {}).get("user", {})
+        return u.get("display_name") or u.get("username")
+    except Exception:
+        return None
+
+
+def tiktok_chunks(size):
+    """TikTok wants chunks of 5-64 MB (the last may be larger). Returns (chunk_size, count)."""
+    mb = 1024 * 1024
+    if size <= 64 * mb:
+        return size, 1
+    chunk = 64 * mb
+    return chunk, size // chunk  # last chunk absorbs the remainder
+
+
+def tiktok_upload(token, path, title, privacy="SELF_ONLY", mode="direct"):
+    size = os.path.getsize(path)
+    chunk, count = tiktok_chunks(size)
+    source = {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": count}
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"}
+    if mode == "draft":
+        r = requests.post(f"{TT_API}/v2/post/publish/inbox/video/init/", headers=headers,
+                          json={"source_info": source}, timeout=60)
+    else:
+        r = requests.post(f"{TT_API}/v2/post/publish/video/init/", headers=headers, timeout=60, json={
+            "post_info": {"title": title[:2200], "privacy_level": privacy, "disable_duet": False,
+                          "disable_comment": False, "disable_stitch": False},
+            "source_info": source})
+    j = r.json() if r.content else {}
+    if not r.ok or (j.get("error") or {}).get("code") not in (None, "ok"):
+        raise PublishError(f"TikTok upload start failed: {(j.get('error') or {}).get('message') or r.text[:300]}")
+    data = j.get("data") or {}
+    upload_url, publish_id = data.get("upload_url"), data.get("publish_id")
+    if not upload_url:
+        raise PublishError("TikTok didn't return an upload address.")
+    with open(path, "rb") as f:
+        for i in range(count):
+            start = i * chunk
+            end = size - 1 if i == count - 1 else start + chunk - 1
+            f.seek(start)
+            body = f.read(end - start + 1)
+            r2 = requests.put(upload_url, data=body, timeout=900, headers={
+                "Content-Type": "video/mp4", "Content-Length": str(len(body)),
+                "Content-Range": f"bytes {start}-{end}/{size}"})
+            if r2.status_code not in (200, 201, 206):
+                _err(r2, "TikTok upload")
+    return publish_id
+
+
+def tiktok_status(token, publish_id, wait=45):
+    """Poll briefly for the processing result. Returns a short human message."""
+    end = time.time() + wait
+    last = "Processing on TikTok"
+    while time.time() < end:
+        r = requests.post(f"{TT_API}/v2/post/publish/status/fetch/", timeout=30, json={"publish_id": publish_id},
+                          headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"})
+        d = (r.json().get("data") or {}) if r.content else {}
+        s = d.get("status")
+        if s == "PUBLISH_COMPLETE":
+            return "done", "Published on TikTok"
+        if s == "SEND_TO_USER_INBOX":
+            return "done", "Sent to your TikTok inbox – open the TikTok app to finish and post"
+        if s == "FAILED":
+            return "error", f"TikTok rejected it: {d.get('fail_reason', 'unknown reason')}"
+        last = f"TikTok status: {s or 'processing'}"
+        time.sleep(3)
+    return "done", last + " (still processing – check the TikTok app)"
+
+
+# ---------------------------------------------------------------- job
+
+def run_publish(pub_id, user_id, platform, file_path, opts):
+    """Runs in a background thread; records progress on the publishes row."""
+    try:
+        settings = db.get_settings(user_id)
+        db.update("publishes", pub_id, status="uploading", message="Uploading…")
+        token = fresh_token(platform, user_id, settings)
+        title = (opts.get("title") or "").strip()
+        desc = opts.get("description") or ""
+        if platform == "youtube":
+            _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private")
+            db.update("publishes", pub_id, status="done", url=url,
+                      message="Uploaded to YouTube (" + (opts.get("yt_privacy") or "private") + ")")
+        else:
+            caption = (title + "\n" + desc).strip() if desc else title
+            pid = tiktok_upload(token, file_path, caption, opts.get("tt_privacy") or "SELF_ONLY",
+                                opts.get("tt_mode") or "direct")
+            status, msg = tiktok_status(token, pid)
+            db.update("publishes", pub_id, status=status, message=msg)
+    except PublishError as e:
+        db.update("publishes", pub_id, status="error", message=str(e))
+    except Exception as e:  # network errors etc.
+        db.update("publishes", pub_id, status="error", message=f"Something went wrong: {e}")

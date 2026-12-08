@@ -1,0 +1,8 @@
+# your personal data and the app's private environment never go to GitHub
+data/
+.venv/
+__pycache__/
+*.pyc
+Update/applied/
+Update/*.zip
+.DS_Store

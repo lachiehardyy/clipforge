@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""ClipForge - local clip studio. Run this file (or double-click start.bat / start.command)."""
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+import uvicorn
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+import db
+import engine
+import pipeline
+import publish
+import updater
+
+HERE = Path(__file__).parent
+DATA = Path(os.environ.get("CLIPFORGE_DATA", HERE / "data")).resolve()
+PORT = int(os.environ.get("PORT", "8765"))
+HOST = os.environ.get("HOST", "127.0.0.1")
+DATA.mkdir(parents=True, exist_ok=True)
+db.init(DATA / "clipforge.db")
+pipeline.init(DATA)
+
+def _refresh_downloader():
+    """YouTube changes often; keep the downloader current (at most once a day, in the background)."""
+    stamp = DATA / "ytdlp_checked"
+    try:
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < 86400:
+            return
+        subprocess.run([sys.executable, "-m", "pip", "install", "-U", "--quiet", "yt-dlp[default]"],
+                       capture_output=True, timeout=240)
+    except Exception:
+        pass
+    try:
+        stamp.touch()
+    except Exception:
+        pass
+
+
+threading.Thread(target=_refresh_downloader, daemon=True).start()
+
+app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
+_oauth_states = {}
+
+SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token"}
+SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
+                "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token"}
+
+
+# ------------------------------------------------------------ auth
+
+def current_user(request: Request):
+    tok = request.cookies.get("cf_session")
+    u = db.user_for_session(tok) if tok else None
+    if not u:
+        raise HTTPException(401, "Please log in.")
+    return u
+
+
+def _login(resp: Response, user_id):
+    resp.set_cookie("cf_session", db.create_session(user_id), httponly=True, samesite="lax",
+                    max_age=60 * 60 * 24 * 90)
+
+
+@app.get("/api/me")
+def me(request: Request):
+    tok = request.cookies.get("cf_session")
+    u = db.user_for_session(tok) if tok else None
+    return {"user": {"username": u["username"]} if u else None, "first_run": db.user_count() == 0,
+            "version": updater.current_version()}
+
+
+@app.post("/api/signup")
+async def signup(request: Request, resp: Response):
+    body = await request.json()
+    name, pw = (body.get("username") or "").strip(), body.get("password") or ""
+    if db.user_count() > 0 and os.environ.get("ALLOW_SIGNUP") != "1":
+        raise HTTPException(403, "An account already exists. Log in instead.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", name):
+        raise HTTPException(400, "Username must be 3-32 letters, numbers, dots, dashes or underscores.")
+    if len(pw) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+    if db.q("SELECT id FROM users WHERE username=?", (name,), one=True):
+        raise HTTPException(400, "That username is taken.")
+    uid = db.create_user(name, pw)
+    _login(resp, uid)
+    return {"ok": True}
+
+
+@app.post("/api/login")
+async def login(request: Request, resp: Response):
+    body = await request.json()
+    u = db.verify_user((body.get("username") or "").strip(), body.get("password") or "")
+    if not u:
+        raise HTTPException(400, "Wrong username or password.")
+    _login(resp, u["id"])
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(request: Request, resp: Response):
+    tok = request.cookies.get("cf_session")
+    if tok:
+        db.delete_session(tok)
+    resp.delete_cookie("cf_session")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ health / settings
+
+@app.get("/api/health")
+def health(user=Depends(current_user)):
+    try:
+        engine.ffmpeg()
+        ff = True
+        caps = engine.has_filter("ass")
+    except Exception:
+        ff, caps = False, False
+    dm, dev = engine.default_model()
+    return {"ffmpeg": ff, "captions": caps, "default_model": dm, "device": dev, "port": PORT}
+
+
+@app.get("/api/settings")
+def get_settings(user=Depends(current_user)):
+    s = db.get_settings(user["id"])
+    out = {k: ("" if k in SECRET_KEYS else s.get(k, "")) for k in SETTING_KEYS}
+    out["secrets_set"] = {k: bool(s.get(k)) for k in SECRET_KEYS}
+    out["update_repo"] = s.get("update_repo") or updater.default_repo()
+    out["redirects"] = {p: publish.redirect_uri(s, p, PORT) for p in publish.PLATFORMS}
+    return out
+
+
+@app.put("/api/settings")
+async def put_settings(request: Request, user=Depends(current_user)):
+    body = await request.json()
+    for k, v in body.items():
+        if k not in SETTING_KEYS or not isinstance(v, str):
+            continue
+        if k in SECRET_KEYS and not v.strip():
+            continue  # blank = keep the stored secret
+        db.set_setting(user["id"], k, v.strip())
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ projects
+
+def _project_json(p, with_clips=False):
+    out = {k: p[k] for k in ("id", "title", "source", "kind", "status", "progress", "message",
+                             "duration", "error", "created")}
+    out["opts"] = json.loads(p["options"] or "{}")
+    out["has_thumb"] = bool(p["thumb"])
+    clips = db.clips_for(p["id"])
+    out["clip_count"] = len(clips)
+    out["top_score"] = max([c["score"] or 0 for c in clips], default=None)
+    if with_clips:
+        out["clips"] = [_clip_json(c) for c in clips]
+    return out
+
+
+def _clip_json(c):
+    return {"id": c["id"], "idx": c["idx"], "start": c["t0"], "end": c["t1"], "duration": c["t1"] - c["t0"],
+            "title": c["title"], "score": c["score"], "subs": json.loads(c["subs"] or "{}"),
+            "reasons": json.loads(c["reasons"] or "[]"), "transcript": c["transcript"], "layout": c["layout"],
+            "captions": bool(c["captions"]), "status": c["status"], "error": c["error"],
+            "version": c["version"], "has_thumb": bool(c["thumb"])}
+
+
+def _clean_opts(o):
+    def num(k, lo, hi, default):
+        try:
+            return max(lo, min(hi, float(o.get(k) or default)))
+        except (TypeError, ValueError):
+            return default
+    layout = o.get("layout") if o.get("layout") in ("crop", "blur", "original") else "crop"
+    return {"target": num("target", 15, 90, 30), "count": int(num("count", 1, 20, 8)), "layout": layout,
+            "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
+            "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8]}
+
+
+@app.get("/api/projects")
+def list_projects(user=Depends(current_user)):
+    rows = db.q("SELECT * FROM projects WHERE user_id=? ORDER BY id DESC", (user["id"],))
+    return [_project_json(p) for p in rows]
+
+
+@app.post("/api/projects/url")
+async def project_from_url(request: Request, user=Depends(current_user)):
+    body = await request.json()
+    url = (body.get("url") or "").strip()
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "Paste a full link that starts with http:// or https://")
+    if not body.get("rights"):
+        raise HTTPException(400, "Confirm you have the right to clip this video.")
+    opts = _clean_opts(body.get("options") or {})
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created) "
+               "VALUES(?,?,?,?,?,?,?,?,?)",
+               (user["id"], url, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time()))
+    pipeline.submit(pipeline.run_project, pid)
+    return {"id": pid}
+
+
+@app.post("/api/projects/upload")
+async def project_from_upload(file: UploadFile = File(...), options: str = Form("{}"), rights: str = Form(""),
+                              user=Depends(current_user)):
+    if rights != "1":
+        raise HTTPException(400, "Confirm you have the right to clip this video.")
+    try:
+        opts = _clean_opts(json.loads(options))
+    except ValueError:
+        opts = _clean_opts({})
+    name = Path(file.filename or "video").name
+    ext = Path(name).suffix.lower()
+    if ext not in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts"):
+        raise HTTPException(400, "Upload a video file (mp4, mov, mkv, webm…).")
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created) "
+               "VALUES(?,?,?,?,?,?,?,?,?)",
+               (user["id"], name, name, "file", "queued", 0, "Waiting to start…", json.dumps(opts), time.time()))
+    pdir = pipeline.project_dir(pid)
+    pdir.mkdir(parents=True, exist_ok=True)
+    dest = pdir / f"source{ext}"
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f, 1024 * 1024)
+    db.update("projects", pid, src_path=str(dest.relative_to(DATA)))
+    pipeline.submit(pipeline.run_project, pid)
+    return {"id": pid}
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: int, user=Depends(current_user)):
+    p = db.get_project(pid, user["id"])
+    if not p:
+        raise HTTPException(404, "Project not found.")
+    return _project_json(p, with_clips=True)
+
+
+@app.post("/api/projects/{pid}/retry")
+def retry_project(pid: int, user=Depends(current_user)):
+    p = db.get_project(pid, user["id"])
+    if not p:
+        raise HTTPException(404, "Project not found.")
+    if p["status"] != "error":
+        raise HTTPException(400, "Only failed projects can be retried.")
+    db.update("projects", pid, status="queued", progress=0, message="Waiting to start…", error=None)
+    pipeline.submit(pipeline.run_project, pid)
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: int, user=Depends(current_user)):
+    p = db.get_project(pid, user["id"])
+    if not p:
+        raise HTTPException(404, "Project not found.")
+    if p["status"] not in ("done", "error"):
+        raise HTTPException(400, "Wait for this project to finish before deleting it.")
+    db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
+    db.x("DELETE FROM clips WHERE project_id=?", (pid,))
+    db.x("DELETE FROM projects WHERE id=?", (pid,))
+    pipeline.delete_project_files(pid)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ clips
+
+@app.patch("/api/clips/{cid}")
+async def patch_clip(cid: int, request: Request, user=Depends(current_user)):
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    body = await request.json()
+    if "title" in body:
+        db.update("clips", cid, title=str(body["title"])[:200])
+    return {"ok": True}
+
+
+@app.post("/api/clips/{cid}/render")
+async def rerender(cid: int, request: Request, user=Depends(current_user)):
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    if c["status"] in ("queued", "rendering"):
+        raise HTTPException(400, "This clip is already rendering.")
+    body = await request.json()
+    p = db.get_project(c["project_id"])
+    t0 = float(body.get("start", c["t0"]))
+    t1 = float(body.get("end", c["t1"]))
+    if t1 - t0 < 3 or t1 - t0 > 180:
+        raise HTTPException(400, "Clips must be between 3 and 180 seconds long.")
+    t0 = max(0.0, t0)
+    t1 = min(t1, p["duration"] or t1)
+    layout = body.get("layout") if body.get("layout") in ("crop", "blur", "original") else c["layout"]
+    db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
+              status="queued")
+    pipeline.submit(pipeline.render_clip_row, cid)
+    return {"ok": True}
+
+
+def _media(rel, ctype, filename=None):
+    path = (DATA / rel).resolve()
+    if DATA not in path.parents or not path.exists():
+        raise HTTPException(404, "File not found.")
+    return FileResponse(path, media_type=ctype, filename=filename)
+
+
+@app.get("/media/clip/{cid}")
+def media_clip(cid: int, dl: int = 0, user=Depends(current_user)):
+    c = db.get_clip(cid, user["id"])
+    if not c or not c["file"]:
+        raise HTTPException(404, "Clip not ready.")
+    name = re.sub(r"[^A-Za-z0-9 _-]+", "", c["title"] or f"clip-{cid}").strip()[:60] or f"clip-{cid}"
+    return _media(c["file"], "video/mp4", f"{name}.mp4" if dl else None)
+
+
+@app.get("/media/clipthumb/{cid}")
+def media_clip_thumb(cid: int, user=Depends(current_user)):
+    c = db.get_clip(cid, user["id"])
+    if not c or not c["thumb"]:
+        raise HTTPException(404, "No thumbnail.")
+    return _media(c["thumb"], "image/jpeg")
+
+
+@app.get("/media/project/{pid}")
+def media_project_thumb(pid: int, user=Depends(current_user)):
+    p = db.get_project(pid, user["id"])
+    if not p or not p["thumb"]:
+        raise HTTPException(404, "No thumbnail.")
+    return _media(p["thumb"], "image/jpeg")
+
+
+# ------------------------------------------------------------ connections / OAuth
+
+@app.get("/api/connections")
+def connections(user=Depends(current_user)):
+    s = db.get_settings(user["id"])
+    conns = {c["platform"]: c for c in db.list_connections(user["id"])}
+    out = []
+    for key, meta in publish.PLATFORMS.items():
+        c = conns.get(key)
+        out.append({"platform": key, "label": meta["label"], "connected": bool(c),
+                    "account": c["account"] if c else None,
+                    "configured": bool(s.get(meta["id_key"]) and s.get(meta["secret_key"]))})
+    return out
+
+
+@app.get("/oauth/{platform}/start")
+def oauth_start(platform: str, user=Depends(current_user)):
+    if platform not in publish.PLATFORMS:
+        raise HTTPException(404, "Unknown platform.")
+    s = db.get_settings(user["id"])
+    try:
+        state = secrets.token_urlsafe(24)
+        _oauth_states[state] = (user["id"], platform, time.time())
+        url = publish.auth_url(platform, s, publish.redirect_uri(s, platform, PORT), state)
+    except publish.PublishError as e:
+        return RedirectResponse(f"/#/connections?error={_q(str(e))}")
+    return RedirectResponse(url)
+
+
+def _q(s):
+    from urllib.parse import quote
+    return quote(s)
+
+
+@app.get("/oauth/{platform}/callback")
+def oauth_callback(platform: str, code: str = "", state: str = "", error: str = ""):
+    entry = _oauth_states.pop(state, None)
+    if platform not in publish.PLATFORMS or not entry or entry[1] != platform or time.time() - entry[2] > 900:
+        return RedirectResponse(f"/#/connections?error={_q('That sign-in link expired. Try connecting again.')}")
+    if error or not code:
+        return RedirectResponse(f"/#/connections?error={_q('Sign-in was cancelled: ' + (error or 'no code returned'))}")
+    s = db.get_settings(entry[0])
+    try:
+        publish.finish_oauth(platform, entry[0], s, code, publish.redirect_uri(s, platform, PORT))
+    except Exception as e:
+        return RedirectResponse(f"/#/connections?error={_q(str(e))}")
+    return RedirectResponse(f"/#/connections?connected={platform}")
+
+
+@app.delete("/api/connections/{platform}")
+def disconnect(platform: str, user=Depends(current_user)):
+    db.delete_connection(user["id"], platform)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ publishing
+
+@app.post("/api/clips/{cid}/publish")
+async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
+    c = db.get_clip(cid, user["id"])
+    if not c or c["status"] != "ready":
+        raise HTTPException(400, "Wait for this clip to finish rendering.")
+    body = await request.json()
+    if not body.get("rights"):
+        raise HTTPException(400, "Confirm you have the right to post this content.")
+    platforms = [p for p in body.get("platforms", []) if p in publish.PLATFORMS]
+    if not platforms:
+        raise HTTPException(400, "Pick at least one platform.")
+    for p in platforms:
+        if not db.get_connection(user["id"], p):
+            raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")
+    ids = []
+    for p in platforms:
+        pub_id = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
+                      (cid, user["id"], p, "queued", "Starting…", time.time()))
+        threading.Thread(target=publish.run_publish, args=(pub_id, user["id"], p, str(DATA / c["file"]), body),
+                         daemon=True).start()
+        ids.append(pub_id)
+    return {"ids": ids}
+
+
+@app.get("/api/clips/{cid}/publishes")
+def clip_publishes(cid: int, user=Depends(current_user)):
+    if not db.get_clip(cid, user["id"]):
+        raise HTTPException(404, "Clip not found.")
+    return db.q("SELECT id, platform, status, url, message, created FROM publishes WHERE clip_id=? ORDER BY id DESC",
+                (cid,))
+
+
+# ------------------------------------------------------------ updates
+
+@app.get("/api/update/check")
+def update_check(force: int = 0, user=Depends(current_user)):
+    return updater.check(db.get_settings(user["id"]), force=bool(force))
+
+
+@app.post("/api/update/apply")
+def update_apply(user=Depends(current_user)):
+    try:
+        return updater.apply(db.get_settings(user["id"]), PORT)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+# ------------------------------------------------------------ quit
+
+@app.post("/api/quit")
+def quit_app(request: Request):
+    if request.headers.get("x-clipforge") != "1":
+        raise HTTPException(403, "Not allowed.")
+    threading.Timer(0.6, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ static
+
+@app.get("/")
+def index():
+    return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+def main():
+    url = f"http://localhost:{PORT}"
+    print(f"\n  ClipForge is running at {url}\n  Close this window to stop it.\n")
+    if os.environ.get("NO_BROWSER") != "1":
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
