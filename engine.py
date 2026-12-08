@@ -147,6 +147,14 @@ def extract_audio(video, wav, start=0.0, end=None):
     run(cmd)
 
 
+def _load_wav(path):
+    import wave
+    import numpy as np
+    with wave.open(str(path), "rb") as w:
+        raw = w.readframes(w.getnframes())
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
 def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
     """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times."""
     try:
@@ -160,7 +168,15 @@ def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progr
             progress(0.0, f"Loading speech model ({size}) – the first run downloads it…")
         _models[(size, device)] = WhisperModel(size, device=device, compute_type="auto")
     model = _models[(size, device)]
-    segments, info = model.transcribe(str(wav), word_timestamps=True, vad_filter=True, language=language or None)
+    kw = dict(word_timestamps=True, vad_filter=True, language=language or None)
+    try:
+        segments, info = model.transcribe(str(wav), **kw)
+    except TypeError as e:
+        # a too-new audio library (PyAV) can break faster-whisper's own decoder; we already have a clean
+        # 16 kHz mono wav, so read it ourselves and hand over the samples instead
+        if "metadata_errors" not in str(e):
+            raise
+        segments, info = model.transcribe(_load_wav(wav), **kw)
     words = []
     for seg in segments:
         for w in seg.words or []:

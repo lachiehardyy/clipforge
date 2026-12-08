@@ -3,6 +3,7 @@ uvicorn[standard]
 python-multipart
 requests
 faster-whisper
+av>=11,<17
 yt-dlp[default]
 deno
 opencv-python-headless<5

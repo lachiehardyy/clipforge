@@ -1,3 +1,5 @@
+2026-12-08 23 - Fixed projects failing with "unexpected keyword argument 'metadata_errors'" during transcription.
+
 2026-12-08 22 - Fixed the screen sometimes looking unchanged right after an update.
 
 2026-12-08 21 - ClipForge now updates itself from GitHub. When a new version is ready, press Update now.
