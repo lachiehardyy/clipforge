@@ -47,7 +47,7 @@ def init(path):
     # columns added after the first release (safe to run every start)
     for table, col, decl in (("projects", "timings", "TEXT"), ("projects", "a0", "REAL"), ("projects", "a1", "REAL"),
                              ("clips", "w", "INTEGER"), ("clips", "h", "INTEGER"),
-                             ("clips", "used", "TEXT"), ("clips", "cap", "TEXT")):
+                             ("clips", "used", "TEXT"), ("clips", "cap", "TEXT"), ("clips", "cards", "TEXT")):
         try:
             x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError:

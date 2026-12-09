@@ -165,7 +165,7 @@ function statusChip(p) {
 }
 
 async function renderHome() {
-  const opts = { target: 30, count: 0, layout: 'auto', captions: true };
+  const opts = { target: 30, count: 0, layout: 'auto', captions: true, cards: true, brief: '' };
   let file = null;
   const err = h('p', { class: 'err', role: 'alert' });
   const url = h('input', { type: 'url', placeholder: 'Paste a YouTube, Twitch or video link', 'aria-label': 'Video link' });
@@ -185,6 +185,8 @@ async function renderHome() {
     draw(); return wrap;
   }
   const captionsBox = h('input', { type: 'checkbox', checked: true, onchange: e => { opts.captions = e.target.checked; } });
+  const cardsBox = h('input', { type: 'checkbox', checked: true, onchange: e => { opts.cards = e.target.checked; } });
+  const brief = h('textarea', { rows: 3, maxlength: 1500, 'aria-label': 'What you are looking for', placeholder: 'Optional. Tell ClipForge what to look for, e.g. "Kai Cenat reacting to fans, loud funny moments, anything with money or a big loss. Skip donation reading and loading screens."' });
   const countSel = h('select', { onchange: e => { opts.count = +e.target.value; } }, [[0, 'Auto: only the best'], [3, 'Up to 3'], [5, 'Up to 5'], [8, 'Up to 8'], [12, 'Up to 12']].map(o => h('option', { value: o[0], selected: o[0] === 0 }, o[1])));
 
   function setFile(f) {
@@ -200,7 +202,7 @@ async function renderHome() {
 
   const form = h('form', { class: 'card composer', onsubmit: async e => {
     e.preventDefault(); err.textContent = '';
-    const o = { ...opts, range_start: parseTime(from.value), range_end: parseTime(to.value) };
+    const o = { ...opts, brief: brief.value.trim(), range_start: parseTime(from.value), range_end: parseTime(to.value) };
     if (isNaN(o.range_start) || isNaN(o.range_end)) { err.textContent = 'Enter times like 12:30 or 1:05:00.'; return; }
     if (!rights.checked) { err.textContent = 'Confirm you have the right to clip this video.'; return; }
     if (!file && !url.value.trim()) { err.textContent = 'Paste a link or choose a video file.'; return; }
@@ -219,12 +221,14 @@ async function renderHome() {
   } },
     h('div', { class: 'url-row' }, url, go),
     drop, bar, upCancel,
+    h('label', { class: 'field' }, h('span', null, 'What are you looking for? ', h('span', { class: 'muted small' }, '(optional: this creator’s style, topics, moments to find or skip)')), brief),
     h('div', { class: 'opts' },
       h('div', { class: 'field' }, 'Clip length', segment('target', [[15, '15s'], [30, '30s'], [45, '45s'], [60, '60s']])),
       h('div', { class: 'field' }, 'Framing', segment('layout', LAYOUT_CHOICES)),
       h('label', { class: 'field' }, 'How many', countSel),
       h('div', { class: 'field' }, 'Analyze only part of the video', h('div', { class: 'row' }, from, h('span', { class: 'muted' }, 'to'), to)),
-      h('label', { class: 'check' }, captionsBox, h('span', null, 'Burn in captions'))),
+      h('label', { class: 'check' }, captionsBox, h('span', null, 'Burn in captions')),
+      h('label', { class: 'check' }, cardsBox, h('span', null, 'Add a text card on each clip'))),
     h('p', { class: 'small muted' }, 'Every clip is made 9:16 vertical (1080×1920), the shape TikTok, Reels and YouTube Shorts need. Auto picks the best layout per clip: Split screen for gameplay or charts with a face camera, Follow face for talking heads, Blur fill otherwise.'),
     h('label', { class: 'check' }, rights, h('span', { class: 'small muted' }, 'I own this video or have permission to clip and post it.')),
     err, fileInput);
@@ -429,6 +433,39 @@ function captionPanel(c) {
   return { el, text: () => (chosen() + (tagText() ? '\n\n' + tagText() : '')).trim(), title: () => onScreen.value.trim() };
 }
 
+// Text cards burned into the clip (like a title label in the middle of the screen). Edit the words and timing, then re-render.
+function cardsPanel(c, proj, refresh, getVideo) {
+  let cards = (c.cards || []).map(x => ({ ...x }));
+  const rows = h('div', { class: 'stack', style: 'gap:8px' });
+  const apply = h('button', { class: 'btn primary sm', type: 'button', disabled: true }, 'Apply and re-render');
+  const dirty = () => { apply.disabled = false; };
+  function paint() {
+    rows.replaceChildren(...(cards.length ? cards.map((cd, i) => h('div', { class: 'cardrow' },
+      h('input', { type: 'text', value: cd.text, maxlength: 90, 'aria-label': 'Card text', placeholder: 'Text on screen', oninput: e => { cd.text = e.target.value; dirty(); } }),
+      h('label', { class: 'small muted' }, 'from ', h('input', { type: 'number', min: 0, step: 0.1, value: cd.start, 'aria-label': 'Card start (seconds)', style: 'width:72px', oninput: e => { cd.start = parseFloat(e.target.value) || 0; dirty(); } })),
+      h('label', { class: 'small muted' }, 'to ', h('input', { type: 'number', min: 0, step: 0.1, value: cd.end, 'aria-label': 'Card end (seconds)', style: 'width:72px', oninput: e => { cd.end = parseFloat(e.target.value) || 0; dirty(); } })),
+      h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { cards.splice(i, 1); dirty(); paint(); } }, 'Remove')))
+      : [h('p', { class: 'small muted' }, 'No text cards on this clip.')]));
+  }
+  paint();
+  const add = h('button', { class: 'btn sm', type: 'button', onclick: () => {
+    const v = getVideo && getVideo();
+    const t = v && isFinite(v.currentTime) ? Math.round(v.currentTime * 10) / 10 : 0.5;
+    cards.push({ text: '', start: t, end: Math.round((t + 3) * 10) / 10 }); dirty(); paint();
+    const inputs = rows.querySelectorAll('input[type=text]'); inputs[inputs.length - 1] && inputs[inputs.length - 1].focus();
+  } }, 'Add a text card');
+  apply.onclick = async () => {
+    apply.disabled = true;
+    const clean = cards.filter(x => x.text.trim() && x.end > x.start);
+    try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, cards: clean } }); toast('Re-rendering with your text.'); refresh(); }
+    catch (ex) { toast(ex.message, true); apply.disabled = false; }
+  };
+  return h('details', { class: 'mini caps' }, h('summary', null, 'Text on screen'),
+    h('div', { class: 'stack', style: 'gap:10px' },
+      h('p', { class: 'small muted' }, 'Times are seconds into the clip. Emoji can’t be burned into the video, so they are left out. Pause the video where you want a card, then press Add.'),
+      rows, h('div', { class: 'row wrap' }, add, apply)));
+}
+
 function clipCard(c, proj, refresh) {
   const subs = c.subs || {};
   const labels = [['hook', 'Hook'], ['flow', 'Flow'], ['value', 'Value'], ['trend', 'Trend']];
@@ -441,6 +478,7 @@ function clipCard(c, proj, refresh) {
 
   const pubs = h('div', { class: 'pubs' });
   const capsP = c.cap ? captionPanel(c) : null;
+  const cardsP = ready ? cardsPanel(c, proj, refresh, () => vid.querySelector('video')) : null;
   const trimHost = h('div');
   const trimBtn = h('button', { class: 'btn', type: 'button', disabled: !ready, 'aria-expanded': 'false', onclick: () => {
     const open = trimBtn.getAttribute('aria-expanded') === 'true';
@@ -466,6 +504,7 @@ function clipCard(c, proj, refresh) {
         h('div', { class: 'bar' }, h('i', { style: `width:${subs[k] || 0}%;background:${heat(subs[k] || 0)}` })), h('span', { class: 'num' }, subs[k] ?? '–')))),
       c.reasons.length > 0 && h('div', { class: 'reasons' }, c.reasons.map(r => h('span', { class: 'chip' + (r.startsWith('⚠') ? ' warn' : '') }, r))),
       capsP && capsP.el,
+      cardsP,
       h('details', { class: 'mini' }, h('summary', null, 'Transcript'), h('p', { class: 'transcript' }, c.transcript)),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', disabled: !ready, onclick: () => openPublish(c, proj, () => loadPubs(), capsP) }, 'Publish'),
@@ -487,9 +526,10 @@ function clipCard(c, proj, refresh) {
 }
 
 async function renderProject(id) {
-  const head = h('div'), prog = h('div'), stripBox = h('div'), list = h('div');
+  const head = h('div'), prog = h('div'), briefHost = h('div'), stripBox = h('div'), list = h('div');
   const cards = new Map();
-  shell('projects', head, prog, stripBox, list);
+  shell('projects', head, prog, briefHost, stripBox, list);
+  let briefKey = '';
   let busyClips = false;
 
   async function refresh() {
@@ -514,6 +554,24 @@ async function renderProject(id) {
     } else if (p.status === 'error') {
       prog.replaceChildren(h('div', { class: 'card stack', style: 'margin:20px 0;border-color:var(--danger)' }, h('strong', null, 'This project failed'), h('p', { class: 'err' }, p.error || 'Unknown error'), h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: async () => { try { await api(`/api/projects/${id}/retry`, { method: 'POST' }); if (!pollTimer) pollTimer = setInterval(refresh, 2000); refresh(); } catch (ex) { toast(ex.message, true); } } }, 'Try again'))));
     } else prog.replaceChildren();
+
+    // "tell me what you're looking for": looks again at the same video (no new download)
+    const bk = p.status + '|' + (working ? '' : 1);
+    if (bk !== briefKey) {
+      briefKey = bk;
+      if (!working && (p.status === 'done' || p.clips.length)) {
+        const ta = h('textarea', { rows: 3, maxlength: 1500, 'aria-label': 'What you are looking for', placeholder: 'e.g. "more rage and big reactions, anything where he loses money, skip the donation reading"' }, (p.opts && p.opts.brief) || '');
+        const go = h('button', { class: 'btn primary sm', type: 'button', onclick: async () => {
+          go.disabled = true;
+          try { await api(`/api/projects/${id}/refind`, { method: 'POST', body: { brief: ta.value.trim() } }); briefKey = ''; if (!pollTimer) pollTimer = setInterval(refresh, 2000); refresh(); }
+          catch (ex) { toast(ex.message, true); go.disabled = false; }
+        } }, 'Find more clips like this');
+        briefHost.replaceChildren(h('details', { class: 'card mini caps', style: 'margin:0 0 18px' }, h('summary', null, 'Tell ClipForge what you’re looking for'),
+          h('div', { class: 'stack', style: 'gap:10px;margin-top:10px' },
+            h('p', { class: 'small muted' }, 'Describe the creator’s style or the moments you want (or don’t want). ClipForge looks through the same video again in seconds, with no new download, and adds new clips that don’t overlap the ones you have.'),
+            ta, h('div', { class: 'row' }, go))));
+      } else briefHost.replaceChildren();
+    }
 
     // heat strip
     if (p.clips.length && p.duration) {

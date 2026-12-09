@@ -202,7 +202,8 @@ def _clip_json(c):
             "reasons": json.loads(c["reasons"] or "[]"), "transcript": c["transcript"], "layout": c["layout"],
             "captions": bool(c["captions"]), "status": c["status"], "error": c["error"],
             "version": c["version"], "has_thumb": bool(c["thumb"]), "w": c.get("w"), "h": c.get("h"),
-            "used": c.get("used"), "cap": json.loads(c["cap"]) if c.get("cap") else None}
+            "used": c.get("used"), "cap": json.loads(c["cap"]) if c.get("cap") else None,
+            "cards": json.loads(c["cards"]) if c.get("cards") else []}
 
 
 def _clean_opts(o):
@@ -214,7 +215,23 @@ def _clean_opts(o):
     layout = o.get("layout") if o.get("layout") in engine.LAYOUTS else "auto"      # every clip is 9:16 vertical
     return {"target": num("target", 15, 90, 30), "count": int(num("count", 0, 20, 0)), "layout": layout,
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
-            "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8]}
+            "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8],
+            "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True))}
+
+
+def _clean_cards(raw, limit=120.0):
+    """On-screen text cards: [{text, start, end}] in seconds from the start of the clip."""
+    out = []
+    for c in (raw if isinstance(raw, list) else [])[:8]:
+        try:
+            text = re.sub(r"\s+", " ", str(c.get("text", ""))).strip()[:90]
+            s0 = max(0.0, float(c.get("start", 0)))
+            s1 = min(float(c.get("end", 0)), limit)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if text and s1 - s0 >= 0.5:
+            out.append({"text": text, "start": round(s0, 2), "end": round(s1, 2)})
+    return out
 
 
 @app.get("/api/projects")
@@ -349,10 +366,29 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Clips can be at most 3 minutes long (the Shorts limit).")
     layout = body.get("layout") if body.get("layout") in engine.LAYOUTS else "auto"
     text = " ".join(w["w"] for w in _transcript(p["id"]) if w["s"] >= t0 - 0.05 and w["e"] <= t1 + 0.1)
+    extra = {"transcript": text} if text else {}
+    if "cards" in body:
+        extra["cards"] = json.dumps(_clean_cards(body["cards"], t1 - t0 + 1))
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
-              status="queued", **({"transcript": text} if text else {}))
+              status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
     return {"ok": True, "start": t0, "end": t1}
+
+
+@app.post("/api/projects/{pid}/refind")
+async def refind(pid: int, request: Request, user=Depends(current_user)):
+    """Tell ClipForge what you are looking for and it looks again at the same video (no new download) and adds clips."""
+    p = db.get_project(pid, user["id"])
+    if not p:
+        raise HTTPException(404, "Project not found.")
+    if p["status"] not in ("done", "error"):
+        raise HTTPException(400, "Wait for this project to finish first.")
+    body = await request.json()
+    keep = {k: v for k, v in _clean_opts({**json.loads(p["options"] or "{}"), **body}).items()
+            if k in ("brief", "count", "target", "layout", "cards", "captions")}
+    db.update("projects", pid, status="analyzing", progress=0.1, message="Looking again with your notes…", error=None)
+    pipeline.submit(pipeline.run_refind, pid, keep)
+    return {"ok": True}
 
 
 @app.get("/api/clips/{cid}/context")

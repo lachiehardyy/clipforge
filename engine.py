@@ -248,6 +248,29 @@ def _read_wav(path, start_s, end_s):
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def audio_energy(wav, offset=0.0, step=0.5):
+    """Loudness over time: one number (dB) per half second, read from the 16 kHz wav in small pieces so even an
+    8 hour stream is cheap. Yelling, screaming and sudden loud laughs show up as spikes."""
+    import wave
+    import numpy as np
+    out = []
+    with wave.open(str(wav), "rb") as w:
+        rate = w.getframerate()
+        n = int(rate * step)
+        block = n * 240                                   # 2 minutes at a time
+        while True:
+            raw = w.readframes(block)
+            if not raw:
+                break
+            x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            m = len(x) // n
+            if m == 0:
+                break
+            rms = np.sqrt((x[:m * n].reshape(m, n) ** 2).mean(axis=1) + 1e-10)
+            out.extend(np.round(20 * np.log10(rms + 1e-6), 1).tolist())
+    return {"t0": offset, "step": step, "db": out}
+
+
 def _wav_seconds(path):
     import wave
     with wave.open(str(path), "rb") as w:
@@ -405,23 +428,44 @@ def _ass_time(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=None):
+_EMOJI = re.compile("[\U00010000-\U0010ffff☀-➿⌀-⏿⬀-⯿️‍]")
+
+
+def card_text(s):
+    """Text for a burned-in card: no emoji (the caption font cannot draw them), no ASS control characters."""
+    s = _EMOJI.sub("", str(s))
+    s = re.sub(r"[{}\\]", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=None, cards=None, card_y=None):
     vertical = H > W
     fs = int(W * 0.075) if vertical else int(H * 0.06)
     if margin_v is None:
         margin_v = int(H * 0.22) if vertical else int(H * 0.08)
     outline = max(3, fs // 14)
+    cfs = int(W * 0.064)
     out = [
-        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 2", "",
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Default,{font},{fs},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
         f"{outline},2,2,60,60,{margin_v},1",
+        # a white label with dark text (BorderStyle 3 = opaque box; the box colour is the outline colour)
+        f"Style: Card,{font},{cfs},&H00111111,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
+        f"{int(cfs * 0.42)},0,5,120,120,0,1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    for cd in cards or []:
+        txt = card_text(cd.get("text", ""))
+        s0, s1 = float(cd.get("start", 0)), float(cd.get("end", 0))
+        if txt and s1 > s0:
+            y = int(card_y if card_y else H // 2)
+            out.append(f"Dialogue: 1,{_ass_time(s0)},{_ass_time(s1)},Card,,0,0,0,,"
+                       f"{{\\an5\\pos({W // 2},{y})\\fad(120,120)}}{txt}")
     chunks, cur = [], []
     for w in words:
         cur.append(w)
@@ -527,7 +571,7 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
 LAYOUTS = ("auto", "crop", "blur", "split")
 
 
-def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None):
+def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
@@ -536,7 +580,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         layout = "crop"
     info = probe_info(video)
     cut_start = max(0.0, start - 0.2)
-    dur = (end + 0.35) - cut_start
+    dur = (end + 0.5) - cut_start
     wide = info["w"] / max(info["h"], 1) > 9 / 16 + 0.02
     fx, cam = None, None
     if layout == "auto":
@@ -561,13 +605,15 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         layout = "blur"
     base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
 
-    use_caps = bool(captions and words and has_filter("ass"))
+    cards = [c for c in (cards or []) if card_text(c.get("text", ""))]
+    use_caps = bool(has_filter("ass") and ((captions and words) or cards))
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         if use_caps:
             # with a face camera below, the captions sit on the line between the game and the face
-            build_ass(words, cut_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=(SPLIT_BOT + 24) if layout == "split" else None)
+            build_ass(words if captions else [], cut_start, OUT_W, OUT_H, td / "subs.ass", font,
+                      margin_v=int(SPLIT_BOT * 0.4) if layout == "split" else None, cards=cards,
+                      card_y=SPLIT_TOP if layout == "split" else None)
             graph = base + ";[base]ass=subs.ass[v]"
         else:
             graph = base + ";[base]null[v]"

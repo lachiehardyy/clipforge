@@ -1,3 +1,11 @@
+2026-12-10 18 - Smarter clip finder for streamers, "what I'm looking for" box, text cards, clips end on finished sentences.
+- Clip finder rebuilt around how Speed / Kai / Adin style clips work: big reactions, shouting and sudden loud moments, laughing, fails, money on the line, drama, Gen Z slang and catchphrases. It now also listens to how LOUD things get, not just the words.
+- Clips start and end on whole sentences (no more cutting people off mid-sentence) and finish right after the reaction.
+- Long streams: Auto now returns up to 40 clips from an 8 hour stream (about one per 10 minutes), only the strong ones.
+- New "What are you looking for?" box when you submit a video, plus "Tell ClipForge what you're looking for" on every project, which looks again at the same video (no re-download) and adds clips that fit.
+- Captions, alternatives and hashtags are now built from each clip's own words, names and numbers.
+- Text cards: a white label (like your example) is added to each clip. Open "Text on screen" on a clip to edit the words, timing, add more or remove, then re-render.
+
 2026-12-09 17 - Cancel button, Auto clip count, Split screen layout, and captions with hashtags.
 - Cancel: a Cancel button on any project that is downloading or processing stops it and throws it away. You can also cancel an upload.
 - Auto clip count: no more picking 1-16. ClipForge keeps only the strongest clips (you can still set a maximum).

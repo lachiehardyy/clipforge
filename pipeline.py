@@ -86,16 +86,19 @@ def with_eta(text, frac, began):
 
 # ---------------------------------------------------------------- main job
 
-def auto_select(picks, seconds):
-    """Auto clip count: keep the strong ones. About one clip per 5 minutes of video (3 to 12), and only those
-    scoring close to the best one. Three genuinely good clips beat ten average ones."""
-    if not picks:
-        return picks
-    picks = sorted(picks, key=lambda c: c["total"], reverse=True)
-    cap = max(3, min(12, round(seconds / 300)))
-    top = picks[0]["total"]
-    keep = [c for c in picks if c["total"] >= max(45, top * 0.8)][:cap]
-    return keep if len(keep) >= min(3, len(picks)) else picks[:min(3, len(picks))]
+def _save_energy(pdir, wav, r0):
+    """Loudness over time (for finding shouting, screaming and sudden loud laughs). Best effort."""
+    try:
+        (pdir / "energy.json").write_text(json.dumps(engine.audio_energy(wav, r0)))
+    except Exception:
+        traceback.print_exc()
+
+
+def _load_energy(pdir):
+    try:
+        return json.loads((pdir / "energy.json").read_text())
+    except Exception:
+        return None
 
 
 def run_project(pid):
@@ -168,6 +171,7 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
 
         words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
                                          offset=r0, total=r1 - r0, progress=on_tr)
+        _save_energy(pdir, wav, r0)
         wav.unlink(missing_ok=True)
         T["transcribe"] = time.time() - state["t_tr"]
     except Exception:
@@ -259,6 +263,7 @@ def _run(pid):
 
             words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
                                              offset=r0, total=r1 - r0, progress=on_tr)
+            _save_energy(pdir, wav, r0)
             wav.unlink(missing_ok=True)
             T["transcribe"] = time.time() - began
     tpath.write_text(json.dumps(words))
@@ -272,50 +277,114 @@ def _run(pid):
     # 3. find + score moments
     t = time.time()
     setp("analyzing", 0.66, "Finding the best moments…")
-    target = float(opts.get("target") or 30)
-    cands = scoring.build_candidates(words, max(10.0, target * 0.6), target * 1.5)
-    if not cands:
-        raise RuntimeError("No usable moments were found. Try a longer clip length.")
-    trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
-    scoring.score_all(cands, target, scoring.trend_regex(trends))
-    n = int(opts.get("count") or 0)          # 0 = Auto: only the clips that are clearly worth posting
-    llm_model = st.get("ollama_model")
-    if llm_model and scoring.ollama_available("http://localhost:11434"):
-        short = scoring.pick(cands, n * 3)
-        setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
-        scoring.llm_refine(short, "http://localhost:11434", llm_model,
-                           lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"))
-        picks = scoring.pick(short, n or 12)
-    else:
-        picks = scoring.pick(cands, n or 12)
-    if not n:
-        picks = auto_select(picks, r1 - r0)
-    picks.sort(key=lambda c: c["total"], reverse=True)
+    picks = _pick_clips(pid, pdir, words, opts, st, r0, r1, setp)
     T["analyze"] = time.time() - t
 
     # 4. create clip rows, then render (each clip appears as soon as it is ready)
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
-    ids = []
-    layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
-    for i, c in enumerate(picks, 1):
-        ids.append(db.x(
-            "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
-            "captions, status, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (pid, i, c["start"], c["end"], c["auto_title"], c["total"], json.dumps(c["subs"]),
-             json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
-             layout, 1 if opts.get("captions", True) else 0, "queued", time.time())))
+    ids = _create_clips(pid, picks, opts, 0)
     t = time.time()
-    for k, cid in enumerate(ids):
-        msg = f"Rendering clip {k + 1} of {len(ids)}…"
-        if k:
-            msg += f" · about {fmt_dur((time.time() - t) / k * (len(ids) - k))} left"
-        setp("rendering", 0.72 + 0.27 * k / len(ids), msg)
-        render_clip_row(cid)
-        write_captions(cid)
+    _render_all(pid, ids, setp, t, 0.72, 0.27)
     T["render"] = time.time() - t
     T["total"] = time.time() - t_all
     db.update("projects", pid, timings=json.dumps({k: (round(v, 1) if isinstance(v, float) else v) for k, v in T.items()}))
     setp("done", 1.0, f"{len(ids)} clips ready")
+
+
+def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
+    """Find the moments worth clipping. Uses what is said, how loud it is, and what the creator asked for."""
+    target = float(opts.get("target") or 30)
+    brief = scoring.parse_brief(opts.get("brief") or "")
+    tl = scoring.build_timeline(words, _load_energy(pdir), brief["style"], t_end=r1)
+    cands = scoring.build_candidates(words, max(8.0, target * 0.35), target * 1.7, tl)
+    if exclude:
+        cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
+    if not cands:
+        raise RuntimeError("No usable moments were found. Try a longer clip length.")
+    trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
+    scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
+    n = int(opts.get("count") or 0)          # 0 = Auto: only the clips that are clearly worth posting
+    limit = n or scoring.auto_count(r1 - r0) * 2
+    llm_model = st.get("ollama_model")
+    if llm_model and scoring.ollama_available("http://localhost:11434"):
+        short = scoring.pick(cands, min(limit * 2, 24))
+        setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
+        scoring.llm_refine(short, "http://localhost:11434", llm_model,
+                           lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"),
+                           opts.get("brief") or "")
+        picks = scoring.pick(short, limit)
+    else:
+        picks = scoring.pick(cands, limit)
+    if not n:
+        picks = scoring.auto_select(picks, r1 - r0)
+    picks.sort(key=lambda c: c["total"], reverse=True)
+    return picks
+
+
+def _create_clips(pid, picks, opts, base_idx):
+    ids = []
+    layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
+    for i, c in enumerate(picks, base_idx + 1):
+        cards = []
+        if opts.get("cards", True):
+            cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
+            cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
+        ids.append(db.x(
+            "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
+            "captions, status, created, cards) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, i, c["start"], c["end"], c["auto_title"], c["total"], json.dumps(c["subs"]),
+             json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
+             layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards))))
+    return ids
+
+
+def _render_all(pid, ids, setp, t, p0, span):
+    for k, cid in enumerate(ids):
+        msg = f"Rendering clip {k + 1} of {len(ids)}…"
+        if k:
+            msg += f" · about {fmt_dur((time.time() - t) / k * (len(ids) - k))} left"
+        setp("rendering", p0 + span * k / len(ids), msg)
+        render_clip_row(cid)
+        write_captions(cid)
+
+
+def run_refind(pid, new_opts):
+    """'Find more with a new brief': re-scores the same transcript (seconds, no download) and adds clips that do not
+    overlap the ones already there."""
+    try:
+        p = db.get_project(pid)
+        pdir = project_dir(pid)
+        tpath = pdir / "transcript.json"
+        if pid in _cancelled:
+            raise engine.Cancelled()
+        if not tpath.exists() or not p["src_path"]:
+            raise RuntimeError("This project was made by an older version, so there is no saved transcript. Make it again to use this.")
+        opts = {**json.loads(p["options"] or "{}"), **new_opts}
+        db.update("projects", pid, options=json.dumps(opts))
+        st = db.get_settings(p["user_id"])
+        words = json.loads(tpath.read_text())
+        r0, r1 = float(p["a0"] or 0), float(p["a1"] or p["duration"] or 0)
+        lock = threading.Lock()
+
+        def setp(status, prog, msg):
+            if pid in _cancelled:
+                raise engine.Cancelled()
+            with lock:
+                db.update("projects", pid, status=status, progress=prog, message=msg)
+        setp("analyzing", 0.2, "Looking again with your notes…")
+        have = [(c["t0"], c["t1"]) for c in db.clips_for(pid)]
+        picks = _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=have)
+        if not picks:
+            setp("done", 1.0, "No new clips found that don't overlap the ones you have.")
+            return
+        ids = _create_clips(pid, picks, opts, len(have))
+        _render_all(pid, ids, setp, time.time(), 0.35, 0.6)
+        setp("done", 1.0, f"{len(ids)} new clips added")
+    except engine.Cancelled:
+        _discard(pid)
+    except Exception as e:
+        traceback.print_exc()
+        db.update("projects", pid, status="error", error=str(e)[:600], message="Failed")
 
 
 # ---------------------------------------------------------------- clip rendering
@@ -334,8 +403,12 @@ def render_clip_row(cid):
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)
         out = cdir / f"{cid}.mp4"
+        try:
+            cards = json.loads(c.get("cards") or "[]")
+        except Exception:
+            cards = []
         used = engine.render_clip(src, c["t0"], c["t1"], words, out, c["layout"], bool(c["captions"]),
-                                  cancel=lambda: p["id"] in _cancelled)
+                                  cancel=lambda: p["id"] in _cancelled, cards=cards)
         w, h, _ = engine.probe(out)
         thumb = cdir / f"{cid}.jpg"
         try:

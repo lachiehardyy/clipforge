@@ -17,33 +17,24 @@ import time
 import urllib.request
 from pathlib import Path
 
-WEIGHTS = {"hook": 0.30, "flow": 0.25, "value": 0.25, "trend": 0.20}
-
-HOOK_WORDS = [
-    "secret", "nobody", "never", "always", "biggest", "worst", "best", "mistake", "truth",
-    "crazy", "insane", "unbelievable", "shocking", "literally", "the reason", "here's why",
-    "here is why", "how to", "the problem", "changed my life", "i was wrong", "you won't believe",
-    "most people", "stop", "warning", "exposed", "wait", "listen", "imagine", "no way",
-]
-OPENERS = ("what", "why", "how", "who", "did you", "do you", "have you", "imagine", "here's",
-           "here is", "listen", "the truth", "nobody", "most people", "stop", "never", "if you",
-           "this is", "the biggest", "the worst", "the best", "you")
-WEAK_START = re.compile(r"^(and|but|so|because|or|which|then|also|anyway|yeah|okay|um|uh)\b", re.I)
-FILLER_RE = re.compile(r"\b(um+|uh+|erm|you know|i mean|kind of|sort of)\b", re.I)
-VALUE_WORDS = ["how to", "step", "tip", "lesson", "learn", "because", "reason", "means", "example",
-               "rule", "framework", "strategy", "mistake", "secret", "works", "why", "key",
-               "the trick", "the difference", "what happens", "turns out"]
-STORY_WORDS = ["when i", "one day", "i remember", "so then", "turns out", "and then", "next thing",
-               "i was", "we were", "he said", "she said", "i said", "that's when", "suddenly"]
-PAYOFF_WORDS = ["that's why", "which is why", "the lesson", "the point", "bottom line", "turns out",
-                "so that's", "and that's", "in the end", "the answer", "that's the"]
-INTENSE_WORDS = ["insane", "crazy", "wild", "shocking", "unbelievable", "nuts", "terrifying", "hilarious",
-                 "disgusting", "incredible", "ridiculous", "obsessed", "furious", "heartbreaking"]
-CONFLICT_WORDS = ["wrong", "overrated", "scam", "exposed", "drama", "banned", "cancelled", "fake",
-                  "lied", "lie", "fired", "arrested", "sued", "versus", " vs ", "beef", "controversial",
-                  "illegal", "stole", "cheated", "betrayed"]
-
 DEFAULT_TRENDS = """
+kai cenat
+ishowspeed
+speed
+adin ross
+sidemen
+mrbeast
+ksi
+drake
+kanye
+trump
+ronaldo
+messi
+ufc
+wwe
+fanum tax
+rizz
+aura
 artificial intelligence
 chatgpt
 openai
@@ -139,149 +130,460 @@ def trend_regex(terms):
     return re.compile(r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b", re.I)
 
 
-# ---------------------------------------------------------------- candidates
+# ---------------------------------------------------------------- what makes a clip (streamer / Gen Z style)
+#
+# Built from how viral stream clips actually work: a set-up, a provocation, then an over-the-top reaction (Speed,
+# Kai and Adin clips are mostly this); chaos and stunts with a consequence; celebrity crossovers; embarrassing or
+# self-inflicted fails; catchphrases; money on the line; betrayal / redemption arcs. A clip should start at the
+# beat, never mid-sentence, hit its payoff early and end on the reaction.
 
-def to_sentences(words, gap=0.8):
+def _rx(words):
+    return re.compile(r"(?<![a-z'])(?:" + "|".join(words) + r")(?![a-z'])", re.I)
+
+
+REACT_RE = _rx([
+    r"no way", r"bro+", r"bruh+", r"ayo+", r"yo+", r"what the", r"what is this", r"are you serious", r"are you kidding",
+    r"oh my god", r"omg", r"oh my gosh", r"holy", r"dude", r"nah+", r"hold on", r"wait+", r"chat", r"is this real",
+    r"i can'?t", r"i'?m dead", r"no no( no)*", r"let'?s go+", r"sheesh+", r"wow+", r"shut up", r"get out", r"you'?re lying",
+    r"i swear", r"on god", r"deadass", r"bro what", r"ain'?t no way", r"what are you doing", r"stop it", r"not again",
+    r"you did not", r"he did not", r"she did not", r"why would you", r"what the hell", r"what the heck", r"what the f\w*",
+    r"are you (crazy|insane|stupid|dumb)", r"i'?m done", r"i quit", r"i'?m crying", r"i'?m screaming", r"help+",
+    r"oh no+", r"uh oh", r"yikes", r"bro is", r"crazy", r"insane", r"unbelievable", r"wild", r"nuts", r"lowkey",
+])
+GENZ_RE = _rx([
+    r"cooked", r"cook(ing)?", r"crash(ing|ed)? out", r"aura", r"rizz\w*", r"sigma", r"skibidi", r"ohio", r"gyat+", r"fanum",
+    r"no cap", r"cap", r"sus", r"bussin", r"mid", r"delulu", r"the ick", r"glaz\w+", r"slay", r"based", r"cringe",
+    r"brain ?rot", r"opps?", r"goated?", r"locked in", r"lock in", r"moggin\w*", r"looksmax\w*", r"chopped", r"tuff",
+    r"twin", r"fr fr", r"fr", r"ts pmo", r"sybau", r"we'?re so back", r"it'?s over", r"ratio", r"w", r"l", r"diff",
+    r"baddie", r"npc", r"main character", r"touch grass", r"ragebait\w*", r"rage ?bait\w*", r"tweaking", r"he'?s tweaking",
+    r"crashout", r"6-?7", r"six seven", r"edging", r"pookie", r"bet", r"fire", r"peak", r"pull up", r"step",
+])
+LAUGH_RE = _rx([r"ha(ha)+h?", r"he(he)+", r"lol+", r"lmao+", r"lmfao", r"i'?m dying", r"i'?m crying", r"that'?s funny", r"so funny",
+                r"hilarious", r"laughing", r"i can'?t breathe", r"stop it"])
+CONFLICT_RE = _rx([
+    r"beef", r"diss\w*", r"fight\w*", r"slap\w*", r"banned?", r"exposed?", r"called out", r"caught", r"liar", r"lying",
+    r"snitch\w*", r"rage\w*", r"tilt\w*", r"mad", r"angry", r"scam\w*", r"robbed", r"stole\w*", r"arrest\w*", r"police",
+    r"cops?", r"fired", r"cheat\w*", r"betray\w*", r"disrespect\w*", r"threat\w*", r"hate", r"clown", r"trash", r"stupid",
+    r"idiot", r"shut up", r"get out", r"kick(ed)? (him|her|them) out", r"argu\w+",
+])
+MONEY_RE = re.compile(r"\$\s?\d[\d,.]*\s?(k|m|b)?\b|\b\d[\d,.]*\s?(k|m|grand|million|thousand|billion|bucks|dollars|g)\b|"
+                      r"\b\w+ (thousand|million|billion|grand)( dollars| bucks)?\b|\b(all in|all-in|jackpot|liquidat\w+|margin call|blew|wiped|lost everything|bet(ting)? (it|everything))\b", re.I)
+BORING_RE = _rx([
+    r"subscribe", r"like and", r"follow me", r"thanks? for the", r"thank you for the", r"gifted", r"gift sub", r"welcome (in|back|to)",
+    r"what'?s up (chat|guys|everybody)", r"good (morning|evening|night)", r"donat\w+", r"tts", r"sponsor\w*", r"promo code",
+    r"use code", r"link in", r"discord", r"let me check chat", r"give me a (second|sec|minute)", r"brb", r"one sec(ond)?",
+    r"can you hear me", r"is my mic", r"audio", r"settings", r"loading", r"inventory", r"menu", r"update",
+])
+STYLE_HINTS = {          # words in the creator's brief that turn a kind of moment up
+    "laugh": re.compile(r"funn|laugh|humou?r|comed|joke|hilari|lol|meme", re.I),
+    "conflict": re.compile(r"rage|angry|mad|argu|fight|beef|drama|roast|disrespect|heated|clash|confront", re.I),
+    "react": re.compile(r"shock|crazy|insane|wild|react|scream|hype|loud|omg|unexpected|surpris|jumpscare|scare|fail", re.I),
+    "money": re.compile(r"money|trad|bet|gambl|win|loss|lose|profit|stake|casino|crypto|stock|chart|liquid", re.I),
+}
+BRIEF_STOP = set("""clip clips moment moments video videos stream streams streamer streamers creator content looking want need find
+funny viral good best great show showing show shows that this with from have into more most very really some any all
+make makes made get gets getting like likes love loves please would could should around about when where which who whom
+things thing stuff kind kinds type types parts part bits bit scenes scene one two three ones also only just than then
+them they their there here been being does doing done each every else even ever first last next other over under such
+avoid dont don't not without never skip ignore""".split())
+WEAK_START = re.compile(r"^(and|but|so|because|or|which|then|also|anyway|yeah|okay|um|uh|like)\b", re.I)
+PRONOUN_START = re.compile(r"^(he|she|it|they|that|this|those|these|him|her|them)\b", re.I)
+OPENERS = ("what", "why", "how", "who", "did you", "do you", "have you", "imagine", "listen", "wait", "bro", "yo", "no way",
+           "are you", "you", "look", "hold on", "chat")
+FILLER_RE = re.compile(r"\b(um+|uh+|erm|you know|i mean|kind of|sort of)\b", re.I)
+
+
+def parse_brief(text):
+    """What the creator asked for -> terms to look for, terms to avoid, and which kinds of moment to turn up."""
+    text = (text or "").strip()
+    out = {"want": [], "avoid": [], "style": {k: 1.0 for k in STYLE_HINTS}, "text": text}
+    if not text:
+        return out
+    for k, rx in STYLE_HINTS.items():
+        if rx.search(text):
+            out["style"][k] = 1.8
+    from captions import STOP
+    for seg in re.split(r"[\n.;!?,]+|\bbut\b", text):
+        low = seg.lower()
+        avoid = bool(re.search(r"\b(avoid|don'?t|do not|dont|skip|ignore|never|no more|without|not interested|remove|exclude)\b", low))
+        for q in re.findall(r"[\"“']([^\"”']{3,60})[\"”']", seg):
+            out["avoid" if avoid else "want"].append(q.strip().lower())
+        rest = re.sub(r"[\"“'][^\"”']*[\"”']", " ", low)
+        for w in re.findall(r"[a-z0-9][a-z0-9'\-]{2,}", rest):
+            if w in BRIEF_STOP or w in STOP or w in STYLE_HINTS or STYLE_HINTS["laugh"].match(w) or STYLE_HINTS["react"].match(w) \
+                    or STYLE_HINTS["conflict"].match(w) or STYLE_HINTS["money"].match(w):
+                continue
+            (out["avoid"] if avoid else out["want"]).append(w)
+    for k in ("want", "avoid"):
+        seen, uniq = set(), []
+        for t in out[k]:
+            if t not in seen:
+                seen.add(t)
+                uniq.append(t)
+        out[k] = uniq[:40]
+    return out
+
+
+def _term_re(terms):
+    terms = [t for t in terms if t]
+    if not terms:
+        return None
+    terms = sorted(set(terms), key=len, reverse=True)
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(t) + r"(?:s|es)?" for t in terms) + r")(?![a-z0-9])", re.I)
+
+
+# ---------------------------------------------------------------- timeline: how "hot" is each second
+
+def build_timeline(words, energy, style=None, t_end=None):
+    """Per-second excitement from what is said (reaction words, slang, laughs, money, conflict, exclamations) and how
+    loud it is (yelling / sudden spikes against the speaker's own baseline). Returns dict of numpy arrays."""
+    import bisect
+    import numpy as np
+    style = style or {}
+    n = int((t_end if t_end is not None else (words[-1]["e"] if words else 0)) + 2)
+    text_heat = np.zeros(n)
+    laugh = np.zeros(n)
+    money = np.zeros(n)
+    conflict = np.zeros(n)
+    react = np.zeros(n)
+    genz = np.zeros(n)
+    boring = np.zeros(n)
+    talk = np.zeros(n)
+    if words:
+        parts, starts, pos = [], [], 0
+        for w in words:
+            starts.append(pos)
+            parts.append(w["w"])
+            pos += len(w["w"]) + 1
+        full = " ".join(parts)
+
+        def mark(rx, arr, weight):
+            if not rx:
+                return
+            for m in rx.finditer(full):
+                i = max(0, bisect.bisect_right(starts, m.start()) - 1)
+                t = int(words[i]["s"])
+                if 0 <= t < n:
+                    arr[t] += weight
+        mark(REACT_RE, react, 1.0)
+        mark(GENZ_RE, genz, 0.8)
+        mark(LAUGH_RE, laugh, 1.6)
+        mark(MONEY_RE, money, 1.0)
+        mark(CONFLICT_RE, conflict, 0.8)
+        mark(BORING_RE, boring, 1.0)
+        prev = ""
+        for w in words:
+            t = int(w["s"])
+            if 0 <= t < n:
+                talk[t] += 1
+                if "!" in w["w"]:
+                    text_heat[t] += 0.5
+                if "?!" in w["w"] or "!?" in w["w"]:
+                    text_heat[t] += 0.8
+                if w["w"].lower().strip(".,!?") == prev and len(prev) > 1:
+                    text_heat[t] += 0.7            # "no no no", "bro bro bro"
+            prev = w["w"].lower().strip(".,!?")
+        text_heat += react * style.get("react", 1) + genz + laugh * style.get("laugh", 1) \
+            + money * style.get("money", 1) + conflict * style.get("conflict", 1)
+    loud = np.zeros(n)
+    if energy and energy.get("db"):
+        db = np.array(energy["db"], dtype=float)
+        step = float(energy.get("step", 0.5))
+        t0 = float(energy.get("t0", 0.0))
+        k = max(1, int(round(1 / step)))
+        m = len(db) // k
+        if m:
+            per_sec = db[:m * k].reshape(m, k).max(axis=1)       # loudest half second in each second
+            # the speaker's own baseline: median of the surrounding two minutes
+            block = 60
+            nb = max(1, m // block + 1)
+            meds = np.array([np.median(per_sec[i * block:(i + 1) * block]) if len(per_sec[i * block:(i + 1) * block]) else 0
+                             for i in range(nb)])
+            centers = np.arange(nb) * block + block / 2
+            base = np.interp(np.arange(m), centers, meds)
+            speaking = per_sec > (np.percentile(per_sec, 30) if m > 20 else -60)
+            diff = np.where(speaking, per_sec - base, 0)
+            lv = np.clip((diff - 4) / 6, 0, 2.5)                  # +4 dB over normal starts to count; +19 dB maxes out
+            a = int(t0)
+            loud[a:a + m] = lv[:max(0, min(m, n - a))] if a < n else 0
+    heat = text_heat + 1.4 * loud
+    return {"n": n, "heat": heat, "text": text_heat, "loud": loud, "laugh": laugh, "money": money, "conflict": conflict,
+            "react": react, "genz": genz, "boring": boring, "talk": talk}
+
+
+# ---------------------------------------------------------------- candidates: start at a sentence, end on a sentence
+
+def to_sentences(words, gap=0.7, max_words=40):
     sents, cur = [], []
     for w in words:
         if cur and w["s"] - cur[-1]["e"] > gap:
             sents.append(cur)
             cur = []
         cur.append(w)
-        if re.search(r"[.?!]$", w["w"]) or len(cur) >= 45:
+        if re.search(r"[.?!]['\")\]]*$", w["w"]):
+            sents.append(cur)
+            cur = []
+        elif len(cur) >= max_words:
             sents.append(cur)
             cur = []
     if cur:
         sents.append(cur)
-    return sents
-
-
-def build_candidates(words, min_len, max_len):
-    sents = to_sentences(words)
     out = []
-    for i in range(len(sents)):
-        start = sents[i][0]["s"]
-        prev_end = sents[i - 1][-1]["e"] if i else 0.0
-        for j in range(i, len(sents)):
-            dur = sents[j][-1]["e"] - start
-            if dur > max_len:
+    for i, s in enumerate(sents):
+        end_w = s[-1]["w"]
+        nxt = sents[i + 1][0]["s"] if i + 1 < len(sents) else s[-1]["e"] + 5
+        clean = bool(re.search(r"[.?!]['\")\]]*$", end_w)) or (nxt - s[-1]["e"] > gap)
+        out.append({"words": s, "s": s[0]["s"], "e": s[-1]["e"], "clean_end": clean,
+                    "gap_before": s[0]["s"] - (sents[i - 1][-1]["e"] if i else 0.0)})
+    return out
+
+
+def build_candidates(words, min_len, max_len, tl=None):
+    import numpy as np
+    sents = to_sentences(words)
+    if not sents:
+        return []
+    sstart = [s["s"] for s in sents]
+    out, seen = [], set()
+
+    def add(i, j, peak_t=None):
+        if (i, j) in seen:
+            return
+        dur = sents[j]["e"] - sents[i]["s"]
+        if dur < min_len or dur > max_len:
+            return
+        seen.add((i, j))
+        ws = [w for s in sents[i:j + 1] for w in s["words"]]
+        out.append({
+            "start": sents[i]["s"], "end": sents[j]["e"], "dur": dur, "words": ws,
+            "text": " ".join(w["w"] for w in ws), "first": " ".join(w["w"] for w in sents[i]["words"]),
+            "last": " ".join(w["w"] for w in sents[j]["words"]), "gap_before": sents[i]["gap_before"],
+            "clean_start": sents[i]["gap_before"] >= 0.25 or bool(i and sents[i - 1]["clean_end"]),
+            "clean_end": sents[j]["clean_end"], "peak_t": peak_t, "title": "", "reason": "", "llm": None})
+
+    import bisect
+    peaks = []
+    if tl is not None and tl["n"] > 5:
+        h = tl["heat"]
+        k = np.ones(5) / 5
+        sm = np.convolve(h, k, mode="same")
+        nz = sm[sm > 0]
+        thr = max(1.2, float(np.percentile(nz, 90))) if len(nz) > 20 else 1.2
+        order = np.argsort(-sm)
+        taken = []
+        limit = int(min(600, max(25, tl["n"] / 60 * 0.8)))
+        for idx in order:
+            if sm[idx] < thr or len(taken) >= limit:
                 break
-            if dur >= min_len:
-                ws = [w for s in sents[i:j + 1] for w in s]
-                out.append({
-                    "start": start, "end": sents[j][-1]["e"], "dur": dur, "words": ws,
-                    "text": " ".join(w["w"] for w in ws),
-                    "first": " ".join(w["w"] for w in sents[i]),
-                    "last": " ".join(w["w"] for w in sents[j]),
-                    "gap_before": start - prev_end,
-                    "title": "", "reason": "", "llm": None,
-                })
+            if all(abs(idx - t) >= 12 for t in taken):
+                taken.append(int(idx))
+        peaks = sorted(taken)
+    for tp in peaks:
+        # the loudest second near this peak is the payoff
+        lo, hi = max(0, tp - 3), min(tl["n"], tp + 4)
+        tp = lo + int(np.argmax(tl["heat"][lo:hi]))
+        ip = max(0, bisect.bisect_right(sstart, tp) - 1)
+        starts = [i for i in range(max(0, ip - 14), ip + 1) if 2.0 <= tp - sents[i]["s"] <= max_len - 4 or i == ip]
+        ends = [j for j in range(ip, min(len(sents), ip + 12)) if 1.0 <= sents[j]["e"] - tp <= 14 or j == ip]
+        # prefer starts that are not a dangling "and/so/because…", and a few pre-roll lengths
+        # start at the beat: the closest sentence starts that still make a long enough clip come first
+        starts.sort(key=lambda i: (bool(WEAK_START.match(sents[i]["words"][0]["w"])), tp - sents[i]["s"]))
+        ends.sort(key=lambda j: abs((sents[j]["e"] - tp) - 4))
+        made = 0
+        for i in starts:
+            for j in ends[:5]:
+                before = len(out)
+                add(i, j, tp)
+                made += len(out) - before
+            if made >= 14:
+                break
+    if len(out) < 30:      # calm, talky video: fall back to plain sliding windows
+        stride = max(1, len(sents) // 1500)
+        for i in range(0, len(sents), stride):
+            for j in range(i, len(sents)):
+                if sents[j]["e"] - sents[i]["s"] > max_len:
+                    break
+                add(i, j)
     return out
 
 
 # ---------------------------------------------------------------- scoring
 
+WEIGHTS = {"hook": 0.28, "flow": 0.22, "value": 0.35, "trend": 0.15}
+
+
 def _clamp(v):
     return int(max(0, min(100, round(v))))
 
 
-def score_candidate(c, target, trend_re):
+def score_candidate(c, target, trend_re, tl=None, brief=None):
     text, t = c["text"], c["text"].lower()
     first, f = c["first"], c["first"].lower().strip()
-    last = c["last"].lower()
     nwords = len(c["words"])
     dur = max(c["dur"], 1.0)
-    reasons = []
-    flags = []
+    reasons, flags = [], []
+    a, b = int(c["start"]), int(c["end"]) + 1
+    heat = tl["heat"][a:b] if tl is not None else None
+    have = heat is not None and len(heat) > 0
+    peak_v = float(heat.max()) if have else 0.0
+    peak_t = (a + int(heat.argmax())) if have and peak_v > 0 else c.get("peak_t")
+    c["peak_t"] = peak_t
+    ppos = ((peak_t - c["start"]) / dur) if peak_t is not None else None
 
-    # ---- hook
-    hook = 30
-    fwords = len(first.split())
+    def seg(arr, x0, x1):
+        return float(tl[arr][max(0, int(x0)):max(0, int(x1)) + 1].sum()) if tl is not None else 0.0
+
+    n_react = seg("react", a, b) if have else len(REACT_RE.findall(text))
+    n_genz = seg("genz", a, b) if have else len(GENZ_RE.findall(text))
+    n_laugh = seg("laugh", a, b) if have else len(LAUGH_RE.findall(text))
+    n_money = seg("money", a, b) if have else len(MONEY_RE.findall(text))
+    n_conf = seg("conflict", a, b) if have else len(CONFLICT_RE.findall(text))
+    n_boring = seg("boring", a, b) if have else len(BORING_RE.findall(text))
+    loud = tl["loud"][a:b] if have else None
+    loud_max = float(loud.max()) if have else 0.0
+    loud_secs = int((loud > 0.8).sum()) if have else 0
+
+    # ---- hook: does it grab you in the first ~3 seconds?
+    first_heat = float(heat[:4].sum()) if have else 0.0
+    hook = 35 + min(first_heat * 9, 28)
     if f.endswith("?") or any(f.startswith(o + " ") or f == o for o in OPENERS):
-        hook += 25
-        reasons.append("Opens with a question or direct hook")
-    if any(h in f for h in HOOK_WORDS):
-        hook += 15
-        reasons.append("Strong hook words in the first line")
-    if re.search(r"\d", f):
-        hook += 8
-    if 4 <= fwords <= 16:
         hook += 10
-    elif fwords > 28:
+        reasons.append("Opens straight into the action")
+    if REACT_RE.search(f) or GENZ_RE.search(f):
+        hook += 8
+    if MONEY_RE.search(f) or re.search(r"\d", f):
+        hook += 5
+    fw = len(first.split())
+    if 3 <= fw <= 14:
+        hook += 8
+    elif fw > 26:
         hook -= 10
         flags.append("Slow opening line")
-    if re.search(r"\b(you|your|you're)\b", f):
-        hook += 8
-    if "!" in first:
-        hook += 6
     if WEAK_START.match(f):
         hook -= 20
         flags.append("Starts mid-thought")
+    elif PRONOUN_START.match(f):
+        hook -= 6
+    if BORING_RE.search(f):
+        hook -= 25
+        flags.append("Opens with intro or housekeeping")
 
-    # ---- flow
-    flow = 25
-    if c["gap_before"] >= 0.4:
-        flow += 8
-    if re.search(r"[.?!]$", c["last"].strip()):
-        flow += 15
-        reasons.append("Ends on a complete thought")
-    else:
-        flags.append("Ends without a clean stop")
-    wps = nwords / dur
-    if 2.3 <= wps <= 3.6:
-        flow += 22
-        reasons.append("Energetic, easy-to-follow pace")
-    elif 1.8 <= wps < 2.3 or 3.6 < wps <= 4.2:
-        flow += 8
-    else:
-        flow -= 5
-    gaps = sum(max(0.0, b["s"] - a["e"] - 0.35) for a, b in zip(c["words"], c["words"][1:]))
-    if gaps / dur < 0.05:
-        flow += 12
-    elif gaps / dur > 0.15:
-        flow -= 10
-        flags.append("Long pauses")
-    fillers = len(FILLER_RE.findall(text))
-    if fillers / max(nwords, 1) * 100 <= 1:
+    # ---- flow: clean cuts, payoff early, ends on the reaction
+    flow = 30
+    if c.get("clean_start", True):
         flow += 10
-    elif fillers / max(nwords, 1) * 100 > 4:
-        flow -= 10
-        flags.append("Lots of filler words")
-    if abs(c["dur"] - target) / target < 0.2:
-        flow += 5
+    else:
+        flow -= 12
+        flags.append("Starts mid-sentence")
+    if c.get("clean_end", True):
+        flow += 14
+        reasons.append("Ends on a finished sentence")
+    else:
+        flow -= 18
+        flags.append("Ends mid-sentence")
+    if have and dur > 22 and float(heat[:int(len(heat) * 0.4)].sum()) < 0.5:
+        flow -= 12
+        flags.append("Slow build before anything happens")
+    if ppos is not None:
+        if 0.30 <= ppos <= 0.80:
+            flow += 14
+            reasons.append("Payoff lands partway in, then a quick finish")
+        elif ppos < 0.30:
+            flow += 4
+        else:
+            flow -= 4
+        after = c["end"] - peak_t
+        if 1.0 <= after <= 9.0:
+            flow += 10
+        elif after > 14:
+            flow -= 8
+            flags.append("Drags on after the payoff")
+    wps = nwords / dur
+    if 2.2 <= wps <= 4.2:
+        flow += 12
+    elif wps < 1.2:
+        flow -= 12
+        flags.append("Lots of dead air")
+    if have:
+        quiet = float((tl["talk"][a:b] == 0).sum()) / max(len(tl["talk"][a:b]), 1)
+        if quiet > 0.45:
+            flow -= 10
+            flags.append("Long silences")
+    fillers = len(FILLER_RE.findall(text))
+    if fillers / max(nwords, 1) > 0.05:
+        flow -= 8
+    if BORING_RE.search(c["last"]):
+        flow -= 12
+        flags.append("Ends on housekeeping talk")
+    if 15 <= dur <= 50:
+        flow += 6
+    elif dur > 70:
+        flow -= 4
 
-    # ---- value
-    value = 30
-    nums = len(re.findall(r"\d+", t))
-    value += min(nums, 3) * 5
-    vhits = sum(t.count(w) for w in VALUE_WORDS)
-    value += min(vhits, 5) * 4
-    if vhits >= 2:
-        reasons.append("Teaches or explains something")
-    shits = sum(t.count(w) for w in STORY_WORDS)
-    value += min(shits, 3) * 4
-    if shits >= 2:
-        reasons.append("Has a story with a turn")
-    if any(p in last for p in PAYOFF_WORDS):
+    # ---- value: is there actually an entertaining moment?
+    value = 18 + min(peak_v * 7, 32)
+    if loud_max >= 1.2:
         value += 10
-        reasons.append("Lands a payoff at the end")
-    uniq = len(set(re.findall(r"[a-z']+", t))) / max(nwords, 1)
-    if uniq > 0.5:
-        value += 8
+        reasons.append("Loud, high-energy moment (yelling or shouting)")
+    elif loud_secs >= 3:
+        value += 5
+    if n_react >= 3:
+        value += min(n_react, 8) * 1.8
+        reasons.append("Big reactions (bro, no way, what the…)")
+    if n_laugh:
+        value += min(n_laugh, 3) * 5
+        reasons.append("Laughter")
+    if n_money:
+        value += min(n_money, 3) * 4
+        reasons.append("Money on the line")
+    if n_conf:
+        value += min(n_conf, 4) * 3
+        reasons.append("Conflict or drama")
+    if have and len(heat) >= 8:
+        half = len(heat) // 2
+        if heat[half:].sum() > heat[:half].sum() * 1.25 and heat[half:].sum() > 2:
+            value += 8
+            reasons.append("Builds up to the payoff")
+    # short quotable lines (a punchy sentence with a reaction in it)
+    quotes = [s for s in re.split(r"(?<=[.!?])\s+", text) if 2 <= len(s.split()) <= 9 and (REACT_RE.search(s) or "!" in s)]
+    value += min(len(quotes), 3) * 3
+    if n_boring:
+        value -= min(n_boring, 3) * 9
+        flags.append("Housekeeping talk")
+    if have and peak_v < 1.0:
+        value -= 12
+        flags.append("Nothing much happens")
 
-    # ---- trend
-    trend = 30
+    # ---- trend: fits the Gen Z / streamer culture and what is being talked about now
+    trend = 22
+    trend += min(n_genz, 5) * 6
+    if n_genz:
+        reasons.append("Gen Z slang and catchphrases")
     hits = set(m.group(0).lower() for m in trend_re.finditer(text)) if trend_re else set()
-    trend += min(len(hits), 4) * 12
+    trend += min(len(hits), 3) * 7
     if hits:
         reasons.append("Touches trending topics: " + ", ".join(sorted(hits)[:3]))
-    intense = sum(t.count(w) for w in INTENSE_WORDS) + min(text.count("!"), 3)
-    trend += min(intense, 4) * 4
-    conflict = sum(t.count(w) for w in CONFLICT_WORDS)
-    trend += min(conflict, 3) * 5
-    if conflict:
-        reasons.append("Conflict or controversy drives comments")
+    names = set(re.findall(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}\b", text))
+    if len(names) >= 2:
+        trend += 6
+    trend += min(n_react, 5) * 2 + min(n_conf, 3) * 3
 
+    # ---- what the creator asked for
+    if brief and (brief.get("want") or brief.get("avoid")):
+        wre, are = brief.get("_wre"), brief.get("_are")
+        wh = sorted({m.group(0).lower() for m in wre.finditer(text)}) if wre else []
+        ah = sorted({m.group(0).lower() for m in are.finditer(text)}) if are else []
+        if wh:
+            bonus = min(len(wh), 3)
+            value += bonus * 10
+            trend += bonus * 8
+            hook += 6 if wre.search(f) else 0
+            reasons.insert(0, "Matches what you asked for: " + ", ".join(wh[:3]))
+        if ah:
+            value -= 25
+            trend -= 15
+            flags.append("Contains something you said to avoid: " + ", ".join(ah[:2]))
+        c["brief_hits"] = wh
     subs = {"hook": _clamp(hook), "flow": _clamp(flow), "value": _clamp(value), "trend": _clamp(trend)}
     c["subs"] = subs
     c["reasons"] = reasons[:5]
@@ -299,13 +601,17 @@ def make_title(c):
     return (s[:1].upper() + s[1:]) if s else "Untitled clip"
 
 
-def score_all(cands, target, trend_re):
+def score_all(cands, target, trend_re, tl=None, brief=None):
+    if brief and (brief.get("want") or brief.get("avoid")):
+        brief["_wre"] = _term_re(brief["want"])
+        brief["_are"] = _term_re(brief["avoid"])
     for c in cands:
-        score_candidate(c, target, trend_re)
+        score_candidate(c, target, trend_re, tl, brief)
     return cands
 
 
-def pick(cands, n, pad=1.0, key="total"):
+def pick(cands, n, pad=2.0, key="total"):
+    """Best clips first, never overlapping each other."""
     chosen = []
     for c in sorted(cands, key=lambda c: c[key], reverse=True):
         if all(c["end"] + pad <= k["start"] or c["start"] >= k["end"] + pad for k in chosen):
@@ -313,6 +619,23 @@ def pick(cands, n, pad=1.0, key="total"):
             if len(chosen) >= n:
                 break
     return chosen
+
+
+def auto_count(seconds):
+    """How many clips an Auto run may return: about one per 10 minutes of video, 4 to 40 (an 8 hour stream -> 40)."""
+    return int(max(4, min(40, round(seconds / 600))))
+
+
+def auto_select(picks, seconds):
+    """Auto clip count: only the strong ones - close to the best score and clearly above average."""
+    if not picks:
+        return picks
+    picks = sorted(picks, key=lambda c: c["total"], reverse=True)
+    cap = auto_count(seconds)
+    top = picks[0]["total"]
+    floor = max(45, top - 30)
+    keep = [c for c in picks if c["total"] >= floor][:cap]
+    return keep if len(keep) >= min(3, len(picks)) else picks[:min(3, len(picks))]
 
 
 # ---------------------------------------------------------------- optional LLM
@@ -325,12 +648,15 @@ def ollama_available(host):
         return False
 
 
-def _judge(host, model, text):
+def _judge(host, model, text, brief=""):
     prompt = (
-        "You are an expert short-form video editor for TikTok, Reels and Shorts. Judge this transcript "
-        "excerpt as a standalone clip. Score each from 0-100: hook (does the first line grab attention), "
-        "flow (clean start and end, good pacing), value (teaches, entertains or pays off), trend "
-        "(topical, shareable, likely to spark comments).\n"
+        "You are an expert TikTok / Shorts clipper who edits streamer content (IShowSpeed, Kai Cenat, Adin Ross style) "
+        "for a Gen Z audience. Judge this transcript excerpt as a standalone clip. A great clip has an immediate hook, "
+        "an unexpected or over-the-top moment (shock, rage, laughter, a fail, a big win or loss, an argument, a funny "
+        "line), and ends right after the payoff. Boring talking, housekeeping and chat-reading score low. "
+        "Score each from 0-100: hook (first line grabs attention), flow (clean start and end), value (how entertaining "
+        "the payoff is), trend (Gen Z humour, shareable, sparks comments).\n"
+        + (("The creator said they are looking for: " + brief[:600] + "\n") if brief else "") +
         'Reply with JSON only: {"hook":0,"flow":0,"value":0,"trend":0,'
         '"title":"catchy title, max 8 words","reason":"one short sentence"}\n\nTRANSCRIPT:\n' + text[:3500]
     )
@@ -341,11 +667,11 @@ def _judge(host, model, text):
         return json.loads(json.load(r)["response"])
 
 
-def llm_refine(cands, host, model, progress=None):
+def llm_refine(cands, host, model, progress=None, brief=""):
     """Blend an LLM's opinion 50/50 into each sub-score. Candidates it can't judge keep their score."""
     for i, c in enumerate(cands):
         try:
-            d = _judge(host, model, c["text"])
+            d = _judge(host, model, c["text"], brief)
             for k in WEIGHTS:
                 c["subs"][k] = _clamp(0.5 * c["subs"][k] + 0.5 * float(d.get(k, c["subs"][k])))
             c["total"] = _clamp(sum(c["subs"][k] * w for k, w in WEIGHTS.items()))

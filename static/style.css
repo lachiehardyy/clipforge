@@ -149,6 +149,9 @@ details.mini[open] summary { color: var(--text); margin-bottom: 8px; }
 .banner { display: flex; gap: 18px; align-items: center; margin-bottom: 24px; border-color: var(--accent); }
 
 /* ---------- captions ---------- */
+.cardrow { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.cardrow input[type=text] { flex: 1 1 220px; }
+.composer textarea { width: 100%; resize: vertical; }
 .caps textarea, .caps input[type=text] { width: 100%; }
 .capopt textarea { margin-top: 6px; }
 
@@ -195,3 +198,5 @@ ol.steps b { color: var(--text); font-weight: 600; }
   .url-row { flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.seg { flex-wrap: wrap; }
