@@ -217,16 +217,17 @@ async function renderHome() {
     drop, bar,
     h('div', { class: 'opts' },
       h('div', { class: 'field' }, 'Clip length', segment('target', [[15, '15s'], [30, '30s'], [45, '45s'], [60, '60s']])),
-      h('div', { class: 'field' }, 'Framing', segment('layout', [['crop', 'Follow face'], ['blur', 'Blur fill'], ['original', 'Original']])),
+      h('div', { class: 'field' }, 'Framing', segment('layout', [['crop', 'Follow face'], ['blur', 'Blur fill']])),
       h('label', { class: 'field' }, 'How many', countSel),
       h('div', { class: 'field' }, 'Analyze only part of the video', h('div', { class: 'row' }, from, h('span', { class: 'muted' }, 'to'), to)),
       h('label', { class: 'check' }, captionsBox, h('span', null, 'Burn in captions'))),
+    h('p', { class: 'small muted' }, 'Every clip is made 9:16 vertical (1080×1920), the shape TikTok, Reels and YouTube Shorts need.'),
     h('label', { class: 'check' }, rights, h('span', { class: 'small muted' }, 'I own this video or have permission to clip and post it.')),
     err, fileInput);
 
   const list = h('div');
   shell('projects',
-    h('div', { class: 'page-head' }, h('h1', null, 'Find your next clips'), h('p', { class: 'muted' }, 'Longer videos take longer: transcription is the slow part, rendering is quick.')),
+    h('div', { class: 'page-head' }, h('h1', null, 'Find your next clips'), h('p', { class: 'muted' }, 'Longer videos take longer. For links, ClipForge transcribes while the video is still downloading, and shows how long is left.')),
     form, h('h2', { style: 'margin:38px 0 16px' }, 'Your projects'), list);
 
   async function loadList() {
@@ -245,6 +246,126 @@ async function renderHome() {
 }
 
 // ------------------------------------------------------------------ project page
+function durText(sec) {
+  sec = Math.round(sec);
+  if (sec < 60) return sec + ' sec';
+  if (sec < 3600) return Math.round(sec / 60) + ' min';
+  return Math.floor(sec / 3600) + ' h ' + Math.round(sec % 3600 / 60) + ' min';
+}
+function timingsLine(t) {
+  const parts = ['Finished in ' + durText(t.total)];
+  if (t.download != null) parts.push('video download ' + durText(t.download));
+  if (t.transcribe != null) parts.push('transcription ' + durText(t.transcribe));
+  if (t.render != null) parts.push('rendering ' + durText(t.render));
+  let s = parts.join(' · ');
+  if (t.overlapped) s += ' (download and transcription ran at the same time)';
+  if (t.transcribe && t.audio_seconds) s += `. Speech was transcribed ${Math.max(1, Math.round(t.audio_seconds / t.transcribe))}× faster than real time.`;
+  return s;
+}
+
+// ------------------------------------------------------------------ trim / extend editor
+function trimEditor(c, proj, close, refresh) {
+  const box = h('div', { class: 'trim card', style: 'background:var(--bg)' }, h('p', { class: 'muted small' }, 'Loading the words around this clip…'));
+  const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+  let s = c.start, e = c.end, lo = 0, hi = 0, wide = false;
+  let layout = c.layout === 'blur' ? 'blur' : 'crop', caps = c.captions;
+
+  async function load() {
+    const span = wide ? 180 : 60;
+    const d = await api(`/api/clips/${c.id}/context?before=${span}&after=${span}`);
+    lo = d.window[0]; hi = d.window[1]; build(d);
+  }
+  load().catch(ex => box.replaceChildren(h('p', { class: 'err' }, ex.message)));
+
+  function build(ctx) {
+    const lenEl = h('strong', { class: 'num' }), note = h('p', { class: 'small muted', 'aria-live': 'polite' });
+    const sIn = h('input', { type: 'text', 'aria-label': 'Start time', style: 'width:96px' });
+    const eIn = h('input', { type: 'text', 'aria-label': 'End time', style: 'width:96px' });
+    const selEl = h('div', { class: 'sel' }), origEl = h('div', { class: 'orig', title: 'Where the clip started out' });
+    const hs = h('div', { class: 'hd', role: 'slider', tabindex: 0, 'aria-label': 'Start of clip' });
+    const he = h('div', { class: 'hd', role: 'slider', tabindex: 0, 'aria-label': 'End of clip' });
+    const track = h('div', { class: 'tl' }, origEl, selEl, hs, he);
+    const setS = t => { s = clamp(t, Math.max(lo, e - 180), e - 5); paint(); };
+    const setE = t => { e = clamp(t, s + 5, Math.min(hi, s + 180)); paint(); };
+    const tOf = ev => { const r = track.getBoundingClientRect(); return lo + clamp((ev.clientX - r.left) / r.width, 0, 1) * (hi - lo); };
+    for (const [hd, set, get] of [[hs, setS, () => s], [he, setE, () => e]]) {
+      hd.addEventListener('pointerdown', ev => { hd.setPointerCapture(ev.pointerId); hd.dataset.drag = '1'; ev.preventDefault(); });
+      hd.addEventListener('pointermove', ev => { if (hd.dataset.drag) set(tOf(ev)); });
+      for (const t of ['pointerup', 'pointercancel']) hd.addEventListener(t, () => { delete hd.dataset.drag; });
+      hd.addEventListener('keydown', ev => {
+        const step = ev.shiftKey ? 5 : 0.5;
+        if (ev.key === 'ArrowLeft') { set(get() - step); ev.preventDefault(); } else if (ev.key === 'ArrowRight') { set(get() + step); ev.preventDefault(); }
+      });
+    }
+    sIn.onchange = () => { const v = parseTime(sIn.value); isNaN(v) ? paint() : setS(v); };
+    eIn.onchange = () => { const v = parseTime(eIn.value); isNaN(v) ? paint() : setE(v); };
+
+    // words around the clip: click one to start or end the clip there
+    const words = ctx.words.map(([w, ws, we]) => [h('span', { class: 'w', title: 'Click to cut here', onclick: () => { ws < (s + e) / 2 ? setS(ws) : setE(we); } }, w + ' '), ws, we]);
+    const wordBox = h('div', { class: 'words' }, words.length ? words.map(x => x[0]) : h('span', { class: 'muted' }, 'No transcript is available around this clip.'));
+
+    // preview of the original footage
+    const vp = h('video', { controls: true, preload: 'metadata', playsinline: true, src: `/media/source/${proj.id}` });
+    let stopAt = null;
+    vp.addEventListener('timeupdate', () => { if (stopAt != null && vp.currentTime >= stopAt) { vp.pause(); stopAt = null; } });
+    const prevHost = h('div', { class: 'stack', style: 'gap:8px' });
+    const play = (a, b) => { vp.currentTime = Math.max(0, a); stopAt = b; vp.play().catch(() => {}); };
+    vp.addEventListener('error', () => prevHost.replaceChildren(h('p', { class: 'small muted' }, 'This video type can’t be previewed in the browser. Your changes still apply when you re-render.')));
+    prevHost.append(h('strong', { class: 'small' }, 'Preview (original footage)'), vp,
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn sm', type: 'button', onclick: () => play(s, e) }, '▶ Play selection'),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => play(Math.max(s, e - 5), e) }, '▶ Last 5s'),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => play(s, s + 5) }, '▶ First 5s')));
+
+    const nb = (label, fn) => h('button', { class: 'btn sm', type: 'button', onclick: fn }, label);
+    const layoutSel = h('select', { 'aria-label': 'Framing', onchange: ev => { layout = ev.target.value; paint(); } }, [['crop', 'Follow face'], ['blur', 'Blur fill']].map(o => h('option', { value: o[0], selected: o[0] === layout }, o[1])));
+    const capBox = h('input', { type: 'checkbox', checked: caps, onchange: ev => { caps = ev.target.checked; paint(); } });
+    const apply = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      apply.disabled = true;
+      try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: s, end: e, layout, captions: caps } }); toast('Re-rendering this clip. It will be ready in a moment.'); close(); refresh(); }
+      catch (ex) { toast(ex.message, true); apply.disabled = false; }
+    } }, 'Apply and re-render');
+    const reset = h('button', { class: 'btn quiet', type: 'button', onclick: () => { s = c.start; e = c.end; layout = c.layout === 'blur' ? 'blur' : 'crop'; caps = c.captions; layoutSel.value = layout; capBox.checked = caps; paint(); } }, 'Reset');
+    const more = h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { wide = true; more.disabled = true; try { await load(); } catch (ex) { toast(ex.message, true); } } }, 'Show more of the video');
+
+    function paint() {
+      const span = Math.max(hi - lo, 1), p = t => ((t - lo) / span * 100).toFixed(2) + '%';
+      const o0 = clamp(c.start, lo, hi), o1 = clamp(c.end, lo, hi);
+      selEl.style.left = p(s); selEl.style.width = ((e - s) / span * 100) + '%';
+      hs.style.left = p(s); he.style.left = p(e);
+      origEl.style.left = p(o0); origEl.style.width = ((o1 - o0) / span * 100) + '%';
+      const d = (e - s) - (c.end - c.start);
+      lenEl.textContent = Math.round(e - s) + ' s' + (Math.abs(d) >= 0.5 ? ` (${d > 0 ? '+' : '−'}${Math.round(Math.abs(d))} s)` : '');
+      if (document.activeElement !== sIn) sIn.value = fmt(s, true);
+      if (document.activeElement !== eIn) eIn.value = fmt(e, true);
+      for (const [hd, v] of [[hs, s], [he, e]]) { hd.setAttribute('aria-valuemin', lo.toFixed(1)); hd.setAttribute('aria-valuemax', hi.toFixed(1)); hd.setAttribute('aria-valuenow', v.toFixed(1)); hd.setAttribute('aria-valuetext', fmt(v, true)); }
+      for (const [sp, ws, we] of words) sp.className = 'w ' + (ws >= s - 0.05 && we <= e + 0.1 ? 'in' : 'out');
+      const notes = [];
+      if (e - s > 60) notes.push('Over 60 s is fine for TikTok and YouTube Shorts (up to 3 minutes).');
+      if (e >= hi - 0.05 && hi < (ctx.analyzed[1] || 0) - 0.5) notes.push('Use “Show more of the video” to go further.');
+      else if (e >= hi - 0.05) notes.push('That is the end of the part of the video that was analysed.');
+      note.textContent = notes.join(' ');
+      apply.disabled = !(Math.abs(s - c.start) > 0.05 || Math.abs(e - c.end) > 0.05 || layout !== (c.layout === 'blur' ? 'blur' : 'crop') || caps !== c.captions);
+    }
+
+    box.replaceChildren(h('div', { class: 'trim-grid' },
+      h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('h3', null, 'Trim / extend'), h('span', { class: 'spacer' }), h('span', { class: 'muted small' }, 'Length '), lenEl),
+        h('p', { class: 'small muted' }, 'Drag the handles, use the buttons, or click a word below. The faint outline shows where the clip started.'),
+        track,
+        h('div', { class: 'strip-scale num' }, h('span', null, fmt(lo)), h('span', null, 'in the source video'), h('span', null, fmt(hi))),
+        h('div', { class: 'nudge' }, h('span', { class: 'lbl' }, 'Start'), nb('10s earlier', () => setS(s - 10)), nb('5s earlier', () => setS(s - 5)), nb('5s later', () => setS(s + 5)), sIn),
+        h('div', { class: 'nudge' }, h('span', { class: 'lbl' }, 'End'), nb('5s earlier', () => setE(e - 5)), nb('5s later', () => setE(e + 5)), nb('10s later', () => setE(e + 10)), nb('20s later', () => setE(e + 20)), eIn),
+        note, wordBox,
+        h('div', { class: 'row wrap' }, h('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px' }, 'Framing', layoutSel), h('label', { class: 'check' }, capBox, h('span', null, 'Captions')), more),
+        h('div', { class: 'row wrap' }, apply, reset, h('button', { class: 'btn quiet', type: 'button', onclick: close }, 'Cancel'))),
+      prevHost));
+    paint();
+    const first = words.find(x => x[1] >= s - 0.05);
+    if (first) wordBox.scrollTop = Math.max(0, first[0].offsetTop - wordBox.offsetTop - 24);
+  }
+  return box;
+}
+
 function ring(score) {
   const r = 40, c = 2 * Math.PI * r;
   return h('div', { class: 'ring', role: 'img', 'aria-label': `Viral score ${score} out of 100` },
@@ -264,11 +385,18 @@ function clipCard(c, proj, refresh) {
     ? h('video', { controls: true, preload: 'metadata', playsinline: true, poster: c.has_thumb ? `/media/clipthumb/${c.id}?v=${c.version}` : null, src: `/media/clip/${c.id}?v=${c.version}` })
     : (c.status === 'error' ? h('span', { class: 'err' }, 'Render failed: ' + (c.error || 'unknown error')) : h('span', null, c.status === 'rendering' ? 'Rendering…' : 'Waiting in line…')));
 
-  const start = h('input', { type: 'text', value: fmt(c.start, true), 'aria-label': 'Start' });
-  const end = h('input', { type: 'text', value: fmt(c.end, true), 'aria-label': 'End' });
-  const layout = h('select', { 'aria-label': 'Framing' }, [['crop', 'Follow face'], ['blur', 'Blur fill'], ['original', 'Original']].map(o => h('option', { value: o[0], selected: o[0] === c.layout }, o[1])));
-  const caps = h('input', { type: 'checkbox', checked: c.captions });
   const pubs = h('div', { class: 'pubs' });
+  const trimHost = h('div');
+  const trimBtn = h('button', { class: 'btn', type: 'button', disabled: !ready, 'aria-expanded': 'false', onclick: () => {
+    const open = trimBtn.getAttribute('aria-expanded') === 'true';
+    trimBtn.setAttribute('aria-expanded', String(!open));
+    trimBtn.textContent = open ? 'Trim / extend' : 'Close editor';
+    if (open) trimHost.replaceChildren();
+    else trimHost.replaceChildren(trimEditor(c, proj, () => { trimBtn.setAttribute('aria-expanded', 'false'); trimBtn.textContent = 'Trim / extend'; trimHost.replaceChildren(); }, refresh));
+  } }, 'Trim / extend');
+  const shape = !ready || !c.w ? null : (c.w === 1080 && c.h === 1920
+    ? h('span', { class: 'chip ok', title: 'Vertical, ready for TikTok, Reels and Shorts' }, '9:16 · 1080×1920')
+    : h('span', { class: 'chip bad' }, `${c.w}×${c.h}: being fixed to 9:16…`));
 
   const el = h('article', { class: 'card clip', id: 'clip-' + c.id },
     vid,
@@ -276,24 +404,17 @@ function clipCard(c, proj, refresh) {
       h('div', { class: 'clip-top' },
         h('div', { class: 'stack', style: 'gap:8px;min-width:0' }, title,
           h('div', { class: 'row wrap small muted' }, h('span', { class: 'num' }, `${fmt(c.start)} – ${fmt(c.end)} in the source`), h('span', null, '·'), h('span', { class: 'num' }, Math.round(c.duration) + 's'),
-            h('span', { class: 'chip', style: `color:${heat(c.score)}` }, verdict(c.score)))),
+            h('span', { class: 'chip', style: `color:${heat(c.score)}` }, verdict(c.score)), shape)),
         ring(c.score)),
       h('div', { class: 'subs' }, labels.map(([k, l]) => h('div', { class: 'sub' }, h('span', { class: 'muted' }, l),
         h('div', { class: 'bar' }, h('i', { style: `width:${subs[k] || 0}%;background:${heat(subs[k] || 0)}` })), h('span', { class: 'num' }, subs[k] ?? '–')))),
       c.reasons.length > 0 && h('div', { class: 'reasons' }, c.reasons.map(r => h('span', { class: 'chip' + (r.startsWith('⚠') ? ' warn' : '') }, r))),
       h('details', { class: 'mini' }, h('summary', null, 'Transcript'), h('p', { class: 'transcript' }, c.transcript)),
-      h('details', { class: 'mini' }, h('summary', null, 'Trim and re-render'),
-        h('div', { class: 'edit-grid' },
-          h('label', { class: 'field' }, 'Start', start), h('label', { class: 'field' }, 'End', end), h('label', { class: 'field' }, 'Framing', layout),
-          h('label', { class: 'check' }, caps, h('span', null, 'Captions')),
-          h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-            const s = parseTime(start.value), e = parseTime(end.value);
-            if (isNaN(s) || isNaN(e)) return toast('Enter times like 1:23.5', true);
-            try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: s, end: e, layout: layout.value, captions: caps.checked } }); refresh(); } catch (ex) { toast(ex.message, true); }
-          } }, 'Re-render'))),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', disabled: !ready, onclick: () => openPublish(c, proj, () => loadPubs()) }, 'Publish'),
-        h('a', { class: 'btn', href: ready ? `/media/clip/${c.id}?dl=1` : null, 'aria-disabled': String(!ready), style: ready ? '' : 'opacity:.5;pointer-events:none' }, 'Download')),
+        h('a', { class: 'btn', href: ready ? `/media/clip/${c.id}?dl=1` : null, 'aria-disabled': String(!ready), style: ready ? '' : 'opacity:.5;pointer-events:none' }, 'Download'),
+        trimBtn),
+      trimHost,
       pubs));
   async function loadPubs() {
     if (!ready) return;
@@ -324,6 +445,7 @@ async function renderProject(id) {
           h('p', { class: 'muted small' }, p.duration ? `${fmt(p.duration)} source · ` : '', p.kind === 'url' ? p.source : 'Uploaded file')),
         ['done', 'error'].includes(p.status) && h('button', { class: 'btn danger sm', onclick: async () => { if (!confirm('Delete this project and its clips?')) return; await api('/api/projects/' + id, { method: 'DELETE' }); location.hash = '#/'; } }, 'Delete')));
     const working = !['done', 'error'].includes(p.status);
+    if (p.status === 'done' && p.timings && p.timings.total) head.append(h('p', { class: 'small muted', style: 'margin-top:6px' }, timingsLine(p.timings)));
     if (working) {
       prog.replaceChildren(h('div', { class: 'card stack', style: 'margin:20px 0' }, h('div', { class: 'row' }, h('strong', null, p.message), h('span', { class: 'spacer' }), h('span', { class: 'muted num' }, Math.round(p.progress * 100) + '%')),
         h('div', { class: 'progress' }, h('i', { style: `width:${Math.max(2, p.progress * 100)}%` })),
@@ -346,7 +468,7 @@ async function renderProject(id) {
     const ids = new Set(p.clips.map(c => c.id));
     for (const [cid, v] of cards) if (!ids.has(cid)) { v.el.remove(); cards.delete(cid); }
     p.clips.forEach((c, i) => {
-      const sig = [c.status, c.version, c.score, c.layout, c.captions, c.start, c.end].join('|');
+      const sig = [c.status, c.version, c.score, c.layout, c.captions, c.start, c.end, c.w, c.h].join('|');
       const old = cards.get(c.id);
       if (!old || old.sig !== sig) {
         const el = clipCard(c, p, refresh);

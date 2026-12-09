@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """ClipForge - local clip studio. Run this file (or double-click start.bat / start.command)."""
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -152,6 +153,31 @@ async def put_settings(request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
+# ------------------------------------------------------------ helpers for trimming
+
+def _transcript(pid):
+    try:
+        return json.loads((pipeline.project_dir(pid) / "transcript.json").read_text())
+    except Exception:
+        return []
+
+
+def _analyzed(p):
+    """The part of the source video that was transcribed (captions and edits can only reach inside it)."""
+    a0, a1 = p.get("a0"), p.get("a1")
+    return (a0 if a0 is not None else 0.0), (a1 if a1 is not None else (p.get("duration") or 0.0))
+
+
+def _snap(words, t0, t1):
+    """If a cut lands in the middle of a word, move it to the edge of that word."""
+    for w in words:
+        if w["s"] < t0 < w["e"]:
+            t0 = w["s"]
+        if w["s"] < t1 < w["e"]:
+            t1 = w["e"]
+    return t0, t1
+
+
 # ------------------------------------------------------------ projects
 
 def _project_json(p, with_clips=False):
@@ -159,6 +185,8 @@ def _project_json(p, with_clips=False):
                              "duration", "error", "created")}
     out["opts"] = json.loads(p["options"] or "{}")
     out["has_thumb"] = bool(p["thumb"])
+    out["analyzed"] = list(_analyzed(p))
+    out["timings"] = json.loads(p["timings"]) if p.get("timings") else None
     clips = db.clips_for(p["id"])
     out["clip_count"] = len(clips)
     out["top_score"] = max([c["score"] or 0 for c in clips], default=None)
@@ -172,7 +200,7 @@ def _clip_json(c):
             "title": c["title"], "score": c["score"], "subs": json.loads(c["subs"] or "{}"),
             "reasons": json.loads(c["reasons"] or "[]"), "transcript": c["transcript"], "layout": c["layout"],
             "captions": bool(c["captions"]), "status": c["status"], "error": c["error"],
-            "version": c["version"], "has_thumb": bool(c["thumb"])}
+            "version": c["version"], "has_thumb": bool(c["thumb"]), "w": c.get("w"), "h": c.get("h")}
 
 
 def _clean_opts(o):
@@ -181,7 +209,7 @@ def _clean_opts(o):
             return max(lo, min(hi, float(o.get(k) or default)))
         except (TypeError, ValueError):
             return default
-    layout = o.get("layout") if o.get("layout") in ("crop", "blur", "original") else "crop"
+    layout = "blur" if o.get("layout") == "blur" else "crop"      # every clip is 9:16 vertical
     return {"target": num("target", 15, 90, 30), "count": int(num("count", 1, 20, 8)), "layout": layout,
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8]}
@@ -291,17 +319,38 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "This clip is already rendering.")
     body = await request.json()
     p = db.get_project(c["project_id"])
-    t0 = float(body.get("start", c["t0"]))
-    t1 = float(body.get("end", c["t1"]))
-    if t1 - t0 < 3 or t1 - t0 > 180:
-        raise HTTPException(400, "Clips must be between 3 and 180 seconds long.")
-    t0 = max(0.0, t0)
-    t1 = min(t1, p["duration"] or t1)
-    layout = body.get("layout") if body.get("layout") in ("crop", "blur", "original") else c["layout"]
+    lo, hi = _analyzed(p)
+    try:
+        t0, t1 = float(body.get("start", c["t0"])), float(body.get("end", c["t1"]))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Start and end must be numbers of seconds.")
+    t0, t1 = max(lo, t0), min(hi or t1, t1)               # only the analysed part has words for captions
+    t0, t1 = _snap(_transcript(p["id"]), t0, t1)
+    if t1 - t0 < 5:
+        raise HTTPException(400, "Clips must be at least 5 seconds long.")
+    if t1 - t0 > 180:
+        raise HTTPException(400, "Clips can be at most 3 minutes long (the Shorts limit).")
+    layout = "blur" if body.get("layout") == "blur" else "crop"
+    text = " ".join(w["w"] for w in _transcript(p["id"]) if w["s"] >= t0 - 0.05 and w["e"] <= t1 + 0.1)
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
-              status="queued")
+              status="queued", **({"transcript": text} if text else {}))
     pipeline.submit(pipeline.render_clip_row, cid)
-    return {"ok": True}
+    return {"ok": True, "start": t0, "end": t1}
+
+
+@app.get("/api/clips/{cid}/context")
+def clip_context(cid: int, before: float = 45, after: float = 45, user=Depends(current_user)):
+    """The words around a clip, so you can see what is said just before and after it."""
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    p = db.get_project(c["project_id"])
+    a0, a1 = _analyzed(p)
+    lo = max(a0, c["t0"] - min(max(before, 0), 180))
+    hi = min(a1 or c["t1"], c["t1"] + min(max(after, 0), 180))
+    words = [[w["w"], w["s"], w["e"]] for w in _transcript(p["id"]) if w["e"] >= lo and w["s"] <= hi]
+    return {"start": c["t0"], "end": c["t1"], "window": [lo, hi], "analyzed": [a0, a1], "words": words,
+            "duration": p["duration"]}
 
 
 def _media(rel, ctype, filename=None):
@@ -318,6 +367,14 @@ def media_clip(cid: int, dl: int = 0, user=Depends(current_user)):
         raise HTTPException(404, "Clip not ready.")
     name = re.sub(r"[^A-Za-z0-9 _-]+", "", c["title"] or f"clip-{cid}").strip()[:60] or f"clip-{cid}"
     return _media(c["file"], "video/mp4", f"{name}.mp4" if dl else None)
+
+
+@app.get("/media/source/{pid}")
+def media_source(pid: int, user=Depends(current_user)):
+    p = db.get_project(pid, user["id"])
+    if not p or not p["src_path"]:
+        raise HTTPException(404, "No source video.")
+    return _media(p["src_path"], mimetypes.guess_type(p["src_path"])[0] or "video/mp4")
 
 
 @app.get("/media/clipthumb/{cid}")

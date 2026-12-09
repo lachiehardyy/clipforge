@@ -81,7 +81,7 @@ Posting another creator's footage can get your accounts struck or demonetized, a
 - **"Python is not installed"**: install it from python.org and tick Add Python to PATH, then start again.
 - **Install failed**: check your internet connection, then double-click the launcher again.
 - **Captions missing**: Settings shows whether this computer's video tools support captions.
-- **Face crop is off-centre**: change a clip's framing to **Blur fill** under *Trim and re-render*.
+- **Face crop is off-centre**: open the clip's **Trim / extend** editor and set Framing to **Blur fill**.
 - **A download fails**: update the downloader by deleting the `.venv` folder and starting again.
 
 ## Files

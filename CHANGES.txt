@@ -1,3 +1,8 @@
+2026-12-09 09 - Much faster processing, a Trim / extend editor, and every clip is now 9:16 vertical.
+- Every clip is 1080x1920 (9:16) for TikTok, Reels and Shorts. The "Original" option is gone, and each clip shows a 9:16 badge. Older clips that were not 9:16 are fixed automatically.
+- New Trim / extend button on every clip: drag the handles, tap 5s / 10s / 20s later or earlier, or click a word in the transcript. Preview the original footage, then Apply and re-render.
+- Faster: speech is transcribed while the video downloads, uses all your Mac's fast cores, and blur-fill rendering is about 3x quicker. A time-left estimate shows while it works, and a time breakdown shows when it is done.
+
 2026-12-08 23 - Fixed projects failing with "unexpected keyword argument 'metadata_errors'" during transcription.
 
 2026-12-08 22 - Fixed the screen sometimes looking unchanged right after an update.

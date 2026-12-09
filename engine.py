@@ -13,6 +13,8 @@ os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.
 
 _ffmpeg = None
 _models = {}
+_pipes = {}
+_state = {"batched_ok": True}
 _warned = {"cascade": False}
 
 
@@ -48,15 +50,26 @@ def run(cmd, **kw):
     return r
 
 
-def probe(path):
-    """Return (width, height, duration_seconds)."""
+def probe_info(path):
+    """Return {"w","h","dur","fps"} as the picture is *displayed* (phone videos with a rotation flag are swapped)."""
     err = subprocess.run([ffmpeg(), "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
     d = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
     dur = int(d[1]) * 3600 + int(d[2]) * 60 + float(d[3]) if d else 0.0
     v = re.search(r"Video:.*?\b(\d{2,5})x(\d{2,5})\b", err)
     if not v:
         raise RuntimeError("That file doesn't look like a video.")
-    return int(v[1]), int(v[2]), dur
+    w, h = int(v[1]), int(v[2])
+    rot = re.search(r"rotation of (-?\d+(?:\.\d+)?) degrees", err)
+    if rot and round(abs(float(rot[1]))) % 180 == 90:
+        w, h = h, w
+    f = re.search(r"(\d+(?:\.\d+)?) fps", err)
+    return {"w": w, "h": h, "dur": dur, "fps": float(f[1]) if f else 30.0}
+
+
+def probe(path):
+    """Return (width, height, duration_seconds)."""
+    i = probe_info(path)
+    return i["w"], i["h"], i["dur"]
 
 
 # ---------------------------------------------------------------- download
@@ -81,8 +94,57 @@ def friendly_download_error(raw):
     return f"The download failed: {detail}"
 
 
+def _ydl_base(extra=None):
+    return {
+        "noplaylist": True, "quiet": True, "no_warnings": True, "no_color": True, "noprogress": True,
+        "ffmpeg_location": ffmpeg(),
+        # keep going through flaky connections: retry a lot, fetch in small chunks, time out stuck sockets
+        "retries": 20, "fragment_retries": 20, "extractor_retries": 5, "file_access_retries": 5,
+        "socket_timeout": 30, "http_chunk_size": 10 * 1024 * 1024, "concurrent_fragment_downloads": 4,
+        # YouTube now needs a JavaScript runtime to unlock formats; deno is installed alongside ClipForge
+        "js_runtimes": {"deno": {}, "node": {}},
+        **(extra or {}),
+    }
+
+
+def probe_url(url):
+    """Quick look at a link (a few seconds): title, length, and whether a small audio-only stream exists.
+    Returns None if it can't be read; the caller then falls back to the plain download path."""
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL(_ydl_base({"skip_download": True})) as ydl:
+            info = ydl.extract_info(url, download=False)
+        fmts = info.get("formats") or []
+        audio_only = any((f.get("vcodec") in (None, "none")) and f.get("acodec") not in (None, "none") for f in fmts)
+        return {"title": info.get("title"), "duration": info.get("duration"), "audio_only": audio_only,
+                "is_live": bool(info.get("is_live"))}
+    except Exception:
+        return None
+
+
+def download_audio(url, dest_dir, progress):
+    """Grab only a small audio stream (about 20 MB an hour) so transcription can start while the video downloads."""
+    import yt_dlp
+    dest_dir = Path(dest_dir)
+
+    def hook(d):
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            if total:
+                progress(d.get("downloaded_bytes", 0) / total, "Getting the audio…")
+
+    opts = _ydl_base({"format": "worstaudio[acodec!=none]/bestaudio/best", "outtmpl": str(dest_dir / "audio_src.%(ext)s"),
+                      "progress_hooks": [hook]})
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.extract_info(url, download=True)
+    files = [f for f in dest_dir.glob("audio_src.*") if f.suffix not in (".part", ".ytdl", ".json")]
+    if not files:
+        raise RuntimeError("The audio download finished but no file was found.")
+    return files[0]
+
+
 def download(url, dest_dir, progress):
-    """Download with yt-dlp. progress(fraction, message). Returns (path, info)."""
+    """Download the video with yt-dlp. progress(fraction, message). Returns (path, info)."""
     import yt_dlp
     dest_dir = Path(dest_dir)
 
@@ -94,16 +156,8 @@ def download(url, dest_dir, progress):
         elif d.get("status") == "finished":
             progress(1.0, "Processing download…")
 
-    base = {
-        "merge_output_format": "mp4", "outtmpl": str(dest_dir / "source.%(ext)s"),
-        "noplaylist": True, "quiet": True, "no_warnings": True, "no_color": True, "noprogress": True,
-        "progress_hooks": [hook], "ffmpeg_location": ffmpeg(),
-        # keep going through flaky connections: retry a lot, fetch in small chunks, time out stuck sockets
-        "retries": 20, "fragment_retries": 20, "extractor_retries": 5, "file_access_retries": 5,
-        "socket_timeout": 30, "http_chunk_size": 10 * 1024 * 1024, "concurrent_fragment_downloads": 4,
-        # YouTube now needs a JavaScript runtime to unlock formats; deno is installed alongside ClipForge
-        "js_runtimes": {"deno": {}, "node": {}},
-    }
+    base = _ydl_base({"merge_output_format": "mp4", "outtmpl": str(dest_dir / "source.%(ext)s"),
+                      "progress_hooks": [hook]})
     attempts = ["bv*[height<=1080]+ba/b[height<=1080]/b", "b[height<=720]/b"]
     info, last = None, ""
     for i, fmt in enumerate(attempts):
@@ -126,6 +180,24 @@ def download(url, dest_dir, progress):
 
 # ---------------------------------------------------------------- transcription
 
+CHUNK_S = 20 * 60      # transcribe in 20-minute pieces: bounded memory, steady progress
+OVERLAP_S = 3.0        # each piece reads a little past its edges so no word is cut in half
+BATCH = 8
+
+
+def cpu_threads():
+    """Use every fast core. (The speech engine defaults to only 4, which wastes most of a modern Mac.)"""
+    n = os.cpu_count() or 4
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, timeout=3).stdout.strip()
+            if out.isdigit() and int(out) >= 2:
+                return int(out)
+        except Exception:
+            pass
+    return max(2, n)
+
+
 def default_model():
     try:
         import ctranslate2
@@ -143,55 +215,111 @@ def extract_audio(video, wav, start=0.0, end=None):
     cmd += ["-i", str(video)]
     if end:
         cmd += ["-t", f"{max(end - start, 1):.2f}"]
-    cmd += ["-vn", "-ac", "1", "-ar", "16000", str(wav)]
+    cmd += ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", str(wav)]
     run(cmd)
 
 
-def _load_wav(path):
+def _read_wav(path, start_s, end_s):
+    """Read [start_s, end_s) of a 16 kHz mono wav as float32 samples (we decode it ourselves, which also
+    sidesteps any audio-library version problems)."""
     import wave
     import numpy as np
     with wave.open(str(path), "rb") as w:
-        raw = w.readframes(w.getnframes())
+        rate = w.getframerate()
+        w.setpos(min(int(start_s * rate), w.getnframes()))
+        raw = w.readframes(int(max(end_s - start_s, 0) * rate))
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _wav_seconds(path):
+    import wave
+    with wave.open(str(path), "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def _load_model(size, device, progress):
+    key = (size, device)
+    if key in _models:
+        return _models[key]
+    from faster_whisper import WhisperModel
+    if progress:
+        progress(0.0, f"Loading speech model ({size}). The first run downloads it…")
+    extra = {"cpu_threads": cpu_threads()} if device == "cpu" else {}
+    try:
+        m = WhisperModel(size, device=device, compute_type="float16" if device == "cuda" else "int8", **extra)
+    except ValueError:  # this machine can't do that precision
+        m = WhisperModel(size, device=device, compute_type="auto", **extra)
+    _models[key] = m
+    return m
+
+
+def _collect(segments, length_s, on_frac):
+    out = []
+    for seg in segments:
+        for w in seg.words or []:
+            t = w.word.strip()
+            if t:
+                out.append((t, float(w.start), float(w.end)))
+        on_frac(min(seg.end / max(length_s, 1.0), 1.0))
+    return out
+
+
+def _transcribe_chunk(model, audio, language, on_frac):
+    """Fast path first (batched, greedy decoding); on any problem, redo this piece the plain way."""
+    length_s = len(audio) / 16000.0
+    kw = dict(word_timestamps=True, language=language, beam_size=1, condition_on_previous_text=False, temperature=0.0)
+    if _state["batched_ok"]:
+        try:
+            from faster_whisper import BatchedInferencePipeline
+            pipe = _pipes.get(id(model))
+            if pipe is None:
+                pipe = _pipes[id(model)] = BatchedInferencePipeline(model=model)
+            segments, info = pipe.transcribe(audio, batch_size=BATCH, **kw)
+            return _collect(segments, length_s, on_frac), info.language
+        except Exception as e:
+            print(f"[clipforge] Fast transcription unavailable ({type(e).__name__}: {e}); using the standard method.")
+            _state["batched_ok"] = False
+    segments, info = model.transcribe(audio, vad_filter=True, **kw)
+    return _collect(segments, length_s, on_frac), info.language
 
 
 def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
     """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times."""
     try:
-        from faster_whisper import WhisperModel
+        import faster_whisper  # noqa: F401
     except ImportError:
         raise RuntimeError("faster-whisper isn't installed. Run start.bat / start.command again.")
     default, device = default_model()
-    size = model_size or default
-    if (size, device) not in _models:
-        if progress:
-            progress(0.0, f"Loading speech model ({size}) – the first run downloads it…")
-        _models[(size, device)] = WhisperModel(size, device=device, compute_type="auto")
-    model = _models[(size, device)]
-    kw = dict(word_timestamps=True, vad_filter=True, language=language or None)
-    try:
-        segments, info = model.transcribe(str(wav), **kw)
-    except TypeError as e:
-        # a too-new audio library (PyAV) can break faster-whisper's own decoder; we already have a clean
-        # 16 kHz mono wav, so read it ourselves and hand over the samples instead
-        if "metadata_errors" not in str(e):
-            raise
-        segments, info = model.transcribe(_load_wav(wav), **kw)
-    words = []
-    for seg in segments:
-        for w in seg.words or []:
-            t = w.word.strip()
-            if t:
-                words.append({"w": t, "s": round(w.start + offset, 2), "e": round(w.end + offset, 2)})
-        if progress and total:
-            progress(min(seg.end / total, 1.0), f"Transcribing… {int(100 * min(seg.end / total, 1.0))}%")
-    return words, info.language
+    model = _load_model(model_size or default, device, progress)
+    length = _wav_seconds(wav)
+    starts = [float(s) for s in range(0, max(int(length), 1), CHUNK_S)]
+    words, lang = [], language or None
+    for k, cs in enumerate(starts):
+        ce = min(cs + CHUNK_S, length)
+        last = k == len(starts) - 1
+        a0, a1 = max(0.0, cs - (OVERLAP_S if k else 0.0)), (length if last else min(length, ce + OVERLAP_S))
+        audio = _read_wav(wav, a0, a1)
+        if len(audio) < 1600:
+            continue
+
+        def on_frac(f, a0=a0, a1=a1):
+            if progress:
+                done = min((a0 + f * (a1 - a0)) / max(length, 1.0), 1.0)
+                progress(done, f"Transcribing… {int(100 * done)}%")
+
+        got, det = _transcribe_chunk(model, audio, lang, on_frac)
+        lang = lang or det           # detect the language once, then reuse it for the other pieces
+        for t, s, e in got:
+            abs_s = a0 + s
+            if abs_s >= cs and (last or abs_s < ce):
+                words.append({"w": t, "s": round(abs_s + offset, 2), "e": round(a0 + e + offset, 2)})
+    return words, lang
 
 
 # ---------------------------------------------------------------- rendering
 
 def face_center_x(video, start, end):
-    """Median x of the largest face across sampled frames; None if no face/detector."""
+    """Where the speaker is, as a fraction (0..1) of the frame width; None if no face/detector."""
     try:
         import cv2
         path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -204,20 +332,25 @@ def face_center_x(video, start, end):
             _warned["cascade"] = True
         return None
     cap = cv2.VideoCapture(str(video))
+    try:
+        cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)   # phone videos: look at the picture the way it is displayed
+    except Exception:
+        pass
     xs = []
-    for k in range(8):
-        cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * (k + 0.5) / 8) * 1000)
+    for k in range(6):
+        cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * (k + 0.5) / 6) * 1000)
         ok, frame = cap.read()
         if not ok:
             continue
-        scale = 640 / frame.shape[1] if frame.shape[1] > 640 else 1.0
+        fw_full = frame.shape[1]
+        scale = 640 / fw_full if fw_full > 640 else 1.0
         if scale != 1.0:
             frame = cv2.resize(frame, None, fx=scale, fy=scale)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         faces = cascade.detectMultiScale(gray, 1.1, 5, minSize=(max(frame.shape[1] // 20, 20),) * 2)
         if len(faces):
             x, _, fw, _ = max(faces, key=lambda f: f[2] * f[3])
-            xs.append((x + fw / 2) / scale)
+            xs.append((x + fw / 2) / frame.shape[1])
     cap.release()
     return statistics.median(xs) if xs else None
 
@@ -272,40 +405,91 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3):
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
+OUT_W, OUT_H = 1080, 1920          # 9:16: what TikTok, Reels and YouTube Shorts want
+_hw = {"args": None, "checked": False}
+
+
+def _software_args():
+    return ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+
+
+def hardware_args():
+    """Use the computer's video-encoding chip when it has one (Apple VideoToolbox / NVIDIA), else None.
+    We test-encode a half second first, so a build or machine without it just uses the software encoder."""
+    if _hw["checked"]:
+        return _hw["args"]
+    _hw["checked"] = True
+    if os.environ.get("CLIPFORGE_SOFTWARE_ENCODE") == "1":
+        return None
+    try:
+        names = subprocess.run([ffmpeg(), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    except Exception:
+        return None
+    options = []
+    if "h264_videotoolbox" in names:
+        options.append(["-c:v", "h264_videotoolbox", "-b:v", "9M", "-profile:v", "high", "-pix_fmt", "yuv420p"])
+    if "h264_nvenc" in names:
+        options.append(["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-pix_fmt", "yuv420p"])
+    for args in options:
+        try:
+            run([ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c=black:s={OUT_W}x{OUT_H}:d=0.5:r=30",
+                 *args, "-f", "null", "-"])
+            _hw["args"] = args
+            print(f"[clipforge] Using hardware video encoding ({args[1]}).")
+            return args
+        except Exception:
+            continue
+    return None
+
+
+def vertical_graph(layout, fx, fps_cap):
+    """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works."""
+    fps = "fps=30," if fps_cap else ""
+    if layout == "blur":
+        # whole frame fitted in the middle over a blurred copy of itself; the blur is done small, then enlarged (3x faster)
+        return (f"[0:v]{fps}split[a][b];"
+                f"[a]scale=216:384:force_original_aspect_ratio=increase,crop=216:384,boxblur=6:2,scale={OUT_W}:{OUT_H}:flags=bilinear[bg];"
+                f"[b]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,setdar=9/16[base]")
+    cx = 0.5 if fx is None else min(max(fx, 0.0), 1.0)
+    return (f"[0:v]{fps}crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2':"
+            f"x='max(0,min(iw-ow,{cx:.4f}*iw-ow/2))':y='(ih-oh)/2',"
+            f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},setsar=1,setdar=9/16[base]")
+
+
 def render_clip(video, start, end, words, out_path, layout="crop", captions=True, font="Arial"):
-    """Cut [start, end] from video into out_path. layout: crop | blur | original."""
-    W, H, _ = probe(video)
+    """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip. layout: crop | blur.
+    The finished file is checked; anything that is not exactly 1080x1920 is rejected."""
+    layout = "blur" if layout == "blur" else "crop"          # there is no non-vertical option
+    info = probe_info(video)
     cut_start = max(0.0, start - 0.2)
     dur = (end + 0.35) - cut_start
-    if layout == "original":
-        OW, OH = W // 2 * 2, H // 2 * 2
-        base = f"[0:v]scale={OW}:{OH},setsar=1[base]"
-    else:
-        OW, OH = 1080, 1920
-        if layout == "blur":
-            base = (f"[0:v]split[a][b];"
-                    f"[a]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},boxblur=25:3[bg];"
-                    f"[b]scale={OW}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[base]")
-        else:
-            cw = min(W, int(H * 9 / 16)) // 2 * 2
-            cx = face_center_x(video, start, end)
-            cx = W / 2 if cx is None else cx
-            x = int(min(max(cx - cw / 2, 0), W - cw))
-            base = f"[0:v]crop={cw}:{H}:{x}:0,scale={OW}:{OH},setsar=1[base]"
+    fx = face_center_x(video, start, end) if layout == "crop" and info["w"] / max(info["h"], 1) > 9 / 16 + 0.02 else None
+    base = vertical_graph(layout, fx, info["fps"] > 31)
 
-    use_caps = captions and words and has_filter("ass")
+    use_caps = bool(captions and words and has_filter("ass"))
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         if use_caps:
-            build_ass(words, cut_start, OW, OH, td / "subs.ass", font)
+            build_ass(words, cut_start, OUT_W, OUT_H, td / "subs.ass", font)
             graph = base + ";[base]ass=subs.ass[v]"
         else:
             graph = base + ";[base]null[v]"
-        cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()),
-               "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-               "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
-        run(cmd, cwd=td)
+        encoders = [e for e in (hardware_args(), _software_args()) if e]
+        for i, enc in enumerate(encoders):
+            cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()),
+                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", *enc,
+                   "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
+            try:
+                run(cmd, cwd=td)
+                break
+            except RuntimeError:
+                if i == len(encoders) - 1:
+                    raise
+                _hw["args"] = None          # the chip encoder let us down: stop using it, retry in software
+    w, h, _ = probe(out_path)
+    if (w, h) != (OUT_W, OUT_H):
+        raise RuntimeError(f"The clip came out {w}x{h}, not {OUT_W}x{OUT_H} (9:16). It was not saved.")
     return use_caps
 
 

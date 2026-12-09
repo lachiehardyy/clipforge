@@ -148,6 +148,24 @@ details.mini[open] summary { color: var(--text); margin-bottom: 8px; }
 
 .banner { display: flex; gap: 18px; align-items: center; margin-bottom: 24px; border-color: var(--accent); }
 
+/* ---------- trim / extend editor ---------- */
+.trim { padding: 16px; margin-top: 4px; }
+.trim-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); gap: 22px; align-items: start; }
+.tl { position: relative; height: 58px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); touch-action: none; margin: 6px 0 2px; }
+.tl .sel { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 30%, transparent); border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent); }
+.tl .orig { position: absolute; top: 6px; bottom: 6px; border: 1px dashed var(--muted); border-radius: 6px; opacity: .8; pointer-events: none; }
+.tl .hd { position: absolute; top: -6px; bottom: -6px; width: 16px; margin-left: -8px; border-radius: 8px; background: var(--accent); cursor: ew-resize; display: grid; place-items: center; z-index: 2; }
+.tl .hd::after { content: ''; width: 2px; height: 22px; background: var(--accent-ink); border-radius: 1px; box-shadow: 4px 0 0 var(--accent-ink); margin-right: 4px; }
+.nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nudge .lbl { width: 42px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.words { max-height: 150px; overflow: auto; position: relative; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.7; background: var(--panel); }
+.words .w { cursor: pointer; border-radius: 4px; }
+.words .w.out { color: var(--muted); opacity: .75; }
+.words .w.in { color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.words .w:hover { outline: 1px solid var(--accent); }
+.trim video { width: 100%; max-height: 240px; background: #000; border-radius: 10px; }
+@media (max-width: 860px) { .trim-grid { grid-template-columns: 1fr; } }
+
 /* ---------- modal / toast ---------- */
 .scrim { position: fixed; inset: 0; background: rgba(8, 6, 20, .66); display: grid; place-items: center; padding: 20px; z-index: 50; }
 .modal { width: min(560px, 100%); max-height: 92vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px; display: flex; flex-direction: column; gap: 16px; }

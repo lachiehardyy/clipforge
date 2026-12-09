@@ -44,6 +44,14 @@ def init(path):
     with _lock:
         _conn.executescript(SCHEMA)
         _conn.commit()
+    # columns added after the first release (safe to run every start)
+    for table, col, decl in (("projects", "timings", "TEXT"), ("projects", "a0", "REAL"), ("projects", "a1", "REAL"),
+                             ("clips", "w", "INTEGER"), ("clips", "h", "INTEGER")):
+        try:
+            x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        except sqlite3.OperationalError:
+            pass
+    x("UPDATE clips SET layout='crop' WHERE layout='original'")
 
 
 def q(sql, args=(), one=False):
