@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Respon
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+import captions
 import db
 import engine
 import pipeline
@@ -200,7 +201,8 @@ def _clip_json(c):
             "title": c["title"], "score": c["score"], "subs": json.loads(c["subs"] or "{}"),
             "reasons": json.loads(c["reasons"] or "[]"), "transcript": c["transcript"], "layout": c["layout"],
             "captions": bool(c["captions"]), "status": c["status"], "error": c["error"],
-            "version": c["version"], "has_thumb": bool(c["thumb"]), "w": c.get("w"), "h": c.get("h")}
+            "version": c["version"], "has_thumb": bool(c["thumb"]), "w": c.get("w"), "h": c.get("h"),
+            "used": c.get("used"), "cap": json.loads(c["cap"]) if c.get("cap") else None}
 
 
 def _clean_opts(o):
@@ -209,8 +211,8 @@ def _clean_opts(o):
             return max(lo, min(hi, float(o.get(k) or default)))
         except (TypeError, ValueError):
             return default
-    layout = "blur" if o.get("layout") == "blur" else "crop"      # every clip is 9:16 vertical
-    return {"target": num("target", 15, 90, 30), "count": int(num("count", 1, 20, 8)), "layout": layout,
+    layout = o.get("layout") if o.get("layout") in engine.LAYOUTS else "auto"      # every clip is 9:16 vertical
+    return {"target": num("target", 15, 90, 30), "count": int(num("count", 0, 20, 0)), "layout": layout,
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8]}
 
@@ -289,7 +291,10 @@ def delete_project(pid: int, user=Depends(current_user)):
     if not p:
         raise HTTPException(404, "Project not found.")
     if p["status"] not in ("done", "error"):
-        raise HTTPException(400, "Wait for this project to finish before deleting it.")
+        # still working: stop it. The running step is interrupted and the project is thrown away.
+        pipeline.cancel(pid)
+        db.update("projects", pid, status="cancelling", message="Cancelling…")
+        return {"ok": True, "cancelling": True}
     db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
     db.x("DELETE FROM projects WHERE id=?", (pid,))
@@ -307,7 +312,19 @@ async def patch_clip(cid: int, request: Request, user=Depends(current_user)):
     body = await request.json()
     if "title" in body:
         db.update("clips", cid, title=str(body["title"])[:200])
+    if isinstance(body.get("cap"), dict):
+        db.update("clips", cid, cap=json.dumps(captions.clean(body["cap"])))
     return {"ok": True}
+
+
+@app.post("/api/clips/{cid}/captions")
+def regenerate_captions(cid: int, user=Depends(current_user)):
+    """Write a fresh set of captions for this clip (replaces the current ones)."""
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    pipeline.write_captions(cid, force=True)
+    return {"cap": json.loads(db.get_clip(cid)["cap"] or "null")}
 
 
 @app.post("/api/clips/{cid}/render")
@@ -330,7 +347,7 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Clips must be at least 5 seconds long.")
     if t1 - t0 > 180:
         raise HTTPException(400, "Clips can be at most 3 minutes long (the Shorts limit).")
-    layout = "blur" if body.get("layout") == "blur" else "crop"
+    layout = body.get("layout") if body.get("layout") in engine.LAYOUTS else "auto"
     text = " ".join(w["w"] for w in _transcript(p["id"]) if w["s"] >= t0 - 0.05 and w["e"] <= t1 + 0.1)
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **({"transcript": text} if text else {}))

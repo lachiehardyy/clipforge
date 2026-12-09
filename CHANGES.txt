@@ -1,3 +1,9 @@
+2026-12-09 17 - Cancel button, Auto clip count, Split screen layout, and captions with hashtags.
+- Cancel: a Cancel button on any project that is downloading or processing stops it and throws it away. You can also cancel an upload.
+- Auto clip count: no more picking 1-16. ClipForge keeps only the strongest clips (you can still set a maximum).
+- New layouts: Auto (picks the best per clip), Split screen (gameplay or charts on top 60%, your face camera on the bottom 40%), Follow face, Blur fill. All are 9:16. Change a clip's layout any time in Trim / extend.
+- Every clip now gets a main caption, a funny and a curiosity option, 3-5 hashtags and an on-screen title. Edit them, then Copy caption, Copy hashtags or Copy everything. Publish fills in your chosen caption automatically.
+
 2026-12-09 09 - Much faster processing, a Trim / extend editor, and every clip is now 9:16 vertical.
 - Every clip is 1080x1920 (9:16) for TikTok, Reels and Shorts. The "Original" option is gone, and each clip shows a 9:16 badge. Older clips that were not 9:16 are fixed automatically.
 - New Trim / extend button on every clip: drag the handles, tap 5s / 10s / 20s later or earlier, or click a word in the transcript. Preview the original footage, then Apply and re-render.

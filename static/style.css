@@ -148,6 +148,10 @@ details.mini[open] summary { color: var(--text); margin-bottom: 8px; }
 
 .banner { display: flex; gap: 18px; align-items: center; margin-bottom: 24px; border-color: var(--accent); }
 
+/* ---------- captions ---------- */
+.caps textarea, .caps input[type=text] { width: 100%; }
+.capopt textarea { margin-top: 6px; }
+
 /* ---------- trim / extend editor ---------- */
 .trim { padding: 16px; margin-top: 4px; }
 .trim-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); gap: 22px; align-items: start; }

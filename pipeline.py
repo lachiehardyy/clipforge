@@ -8,6 +8,7 @@ import traceback
 from pathlib import Path
 
 import db
+import captions
 import engine
 import scoring
 
@@ -24,7 +25,27 @@ def init(data_dir):
         db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",
                   message="Interrupted")
     threading.Thread(target=_worker, daemon=True).start()
-    threading.Thread(target=audit_clips, daemon=True).start()
+    threading.Thread(target=lambda: (audit_clips(), backfill_captions()), daemon=True).start()
+
+
+_cancelled = set()
+
+
+def cancel(pid):
+    """Stop a project that is downloading, transcribing or rendering. It is discarded once the running step stops."""
+    _cancelled.add(pid)
+
+
+def is_cancelled(pid):
+    return pid in _cancelled
+
+
+def _discard(pid):
+    db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
+    db.x("DELETE FROM clips WHERE project_id=?", (pid,))
+    db.x("DELETE FROM projects WHERE id=?", (pid,))
+    shutil.rmtree(project_dir(pid), ignore_errors=True)
+    _cancelled.discard(pid)
 
 
 def submit(fn, *args):
@@ -65,9 +86,25 @@ def with_eta(text, frac, began):
 
 # ---------------------------------------------------------------- main job
 
+def auto_select(picks, seconds):
+    """Auto clip count: keep the strong ones. About one clip per 5 minutes of video (3 to 12), and only those
+    scoring close to the best one. Three genuinely good clips beat ten average ones."""
+    if not picks:
+        return picks
+    picks = sorted(picks, key=lambda c: c["total"], reverse=True)
+    cap = max(3, min(12, round(seconds / 300)))
+    top = picks[0]["total"]
+    keep = [c for c in picks if c["total"] >= max(45, top * 0.8)][:cap]
+    return keep if len(keep) >= min(3, len(picks)) else picks[:min(3, len(picks))]
+
+
 def run_project(pid):
     try:
+        if pid in _cancelled:
+            raise engine.Cancelled()
         _run(pid)
+    except engine.Cancelled:
+        _discard(pid)
     except Exception as e:
         traceback.print_exc()
         db.update("projects", pid, status="error", error=str(e)[:600], message="Failed")
@@ -108,7 +145,7 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
         t = time.time()
         try:
             box["src"], box["info"] = engine.download(url, pdir, on_dl)
-        except Exception as e:  # reported after the transcription step
+        except BaseException as e:  # reported after the transcription step (also Cancel)
             box["err"] = e
         finally:
             box["t"] = time.time() - t
@@ -120,7 +157,7 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
     try:
         audio = engine.download_audio(url, pdir, lambda f, m: None)
         wav = pdir / "audio.wav"
-        engine.extract_audio(audio, wav, r0, r1)
+        engine.extract_audio(audio, wav, r0, r1, cancel=lambda: p['id'] in _cancelled)
         audio.unlink(missing_ok=True)
         state["t_tr"] = time.time()
 
@@ -136,6 +173,9 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
     except Exception:
         traceback.print_exc()   # not fatal: we transcribe from the downloaded video instead
         words = None
+    except engine.Cancelled:
+        th.join()
+        raise
     th.join()
     if "err" in box:
         raise box["err"]
@@ -155,7 +195,12 @@ def _run(pid):
     lock = threading.Lock()
     top = [0.0]
 
+    def stop():
+        return pid in _cancelled
+
     def setp(status, prog, msg):
+        if stop():
+            raise engine.Cancelled()
         with lock:      # progress only ever moves forward, even with two things running at once
             top[0] = max(top[0], prog)
             prog = top[0]
@@ -206,7 +251,7 @@ def _run(pid):
         else:
             setp("transcribing", 0.16, "Extracting audio…")
             wav = pdir / "audio.wav"
-            engine.extract_audio(src, wav, r0, r1)
+            engine.extract_audio(src, wav, r0, r1, cancel=stop)
             began = time.time()
 
             def on_tr(f, m):
@@ -233,23 +278,25 @@ def _run(pid):
         raise RuntimeError("No usable moments were found. Try a longer clip length.")
     trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
     scoring.score_all(cands, target, scoring.trend_regex(trends))
-    n = int(opts.get("count") or 8)
+    n = int(opts.get("count") or 0)          # 0 = Auto: only the clips that are clearly worth posting
     llm_model = st.get("ollama_model")
     if llm_model and scoring.ollama_available("http://localhost:11434"):
         short = scoring.pick(cands, n * 3)
         setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
         scoring.llm_refine(short, "http://localhost:11434", llm_model,
                            lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"))
-        picks = scoring.pick(short, n)
+        picks = scoring.pick(short, n or 12)
     else:
-        picks = scoring.pick(cands, n)
+        picks = scoring.pick(cands, n or 12)
+    if not n:
+        picks = auto_select(picks, r1 - r0)
     picks.sort(key=lambda c: c["total"], reverse=True)
     T["analyze"] = time.time() - t
 
     # 4. create clip rows, then render (each clip appears as soon as it is ready)
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
     ids = []
-    layout = opts.get("layout") if opts.get("layout") == "blur" else "crop"
+    layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
     for i, c in enumerate(picks, 1):
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
@@ -264,6 +311,7 @@ def _run(pid):
             msg += f" · about {fmt_dur((time.time() - t) / k * (len(ids) - k))} left"
         setp("rendering", 0.72 + 0.27 * k / len(ids), msg)
         render_clip_row(cid)
+        write_captions(cid)
     T["render"] = time.time() - t
     T["total"] = time.time() - t_all
     db.update("projects", pid, timings=json.dumps({k: (round(v, 1) if isinstance(v, float) else v) for k, v in T.items()}))
@@ -286,18 +334,34 @@ def render_clip_row(cid):
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)
         out = cdir / f"{cid}.mp4"
-        engine.render_clip(src, c["t0"], c["t1"], words, out, c["layout"], bool(c["captions"]))
+        used = engine.render_clip(src, c["t0"], c["t1"], words, out, c["layout"], bool(c["captions"]),
+                                  cancel=lambda: p["id"] in _cancelled)
         w, h, _ = engine.probe(out)
         thumb = cdir / f"{cid}.jpg"
         try:
             engine.thumbnail(out, (c["t1"] - c["t0"]) * 0.3, thumb)
         except Exception:
             pass
-        db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h,
+        db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h, used=used,
                   thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=(c["version"] or 0) + 1)
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
+
+
+def write_captions(cid, force=False):
+    """Main caption, two alternatives, hashtags and an on-screen title for one clip (kept if already there)."""
+    try:
+        c = db.get_clip(cid)
+        if not c or (c.get("cap") and not force):
+            return
+        st = db.get_settings(db.get_project(c["project_id"])["user_id"])
+        model = st.get("ollama_model")
+        host = "http://localhost:11434" if model and scoring.ollama_available("http://localhost:11434") else None
+        cap = captions.generate(c["transcript"] or "", c["title"] or "", host, model if host else None)
+        db.update("clips", cid, cap=json.dumps(cap))
+    except Exception:
+        traceback.print_exc()
 
 
 def audit_clips():
@@ -317,3 +381,8 @@ def audit_clips():
 
 def delete_project_files(pid):
     shutil.rmtree(project_dir(pid), ignore_errors=True)
+
+
+def backfill_captions():
+    for c in db.q("SELECT id FROM clips WHERE status='ready' AND cap IS NULL"):
+        write_captions(c["id"])

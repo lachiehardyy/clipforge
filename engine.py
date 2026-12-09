@@ -43,8 +43,25 @@ def has_filter(name):
     return re.search(rf"^\s*\S+\s+{name}\s", out, re.M) is not None
 
 
-def run(cmd, **kw):
-    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+class Cancelled(BaseException):
+    """The person pressed Cancel. A BaseException on purpose: the 'except Exception' fallbacks must not swallow it."""
+
+
+def run(cmd, cancel=None, **kw):
+    if cancel is None:
+        r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    else:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
+        while True:
+            try:
+                out, err = p.communicate(timeout=0.4)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel():
+                    p.kill()
+                    p.communicate()
+                    raise Cancelled()
+        r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
     if r.returncode != 0:
         raise RuntimeError("ffmpeg failed: " + (r.stderr or "")[-400:])
     return r
@@ -208,7 +225,7 @@ def default_model():
     return "base", "cpu"
 
 
-def extract_audio(video, wav, start=0.0, end=None):
+def extract_audio(video, wav, start=0.0, end=None, cancel=None):
     cmd = [ffmpeg(), "-y", "-loglevel", "error"]
     if start:
         cmd += ["-ss", f"{start:.2f}"]
@@ -216,7 +233,7 @@ def extract_audio(video, wav, start=0.0, end=None):
     if end:
         cmd += ["-t", f"{max(end - start, 1):.2f}"]
     cmd += ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", str(wav)]
-    run(cmd)
+    run(cmd, cancel=cancel)
 
 
 def _read_wav(path, start_s, end_s):
@@ -318,8 +335,9 @@ def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progr
 
 # ---------------------------------------------------------------- rendering
 
-def face_center_x(video, start, end):
-    """Where the speaker is, as a fraction (0..1) of the frame width; None if no face/detector."""
+def detect_faces(video, start, end, cancel=None):
+    """Look at 8 frames spread over the clip. Returns the biggest face in each frame where one was found, as
+    fractions of the picture: [(cx, cy, w, h), ...]. Empty if there is no face or no detector."""
     try:
         import cv2
         path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -330,29 +348,56 @@ def face_center_x(video, start, end):
         if not _warned["cascade"]:
             print("[clipforge] Face detector unavailable; using a centered crop.")
             _warned["cascade"] = True
-        return None
+        return []
     cap = cv2.VideoCapture(str(video))
     try:
         cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)   # phone videos: look at the picture the way it is displayed
     except Exception:
         pass
-    xs = []
-    for k in range(6):
-        cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * (k + 0.5) / 6) * 1000)
+    found = []
+    for k in range(8):
+        if cancel and cancel():
+            cap.release()
+            raise Cancelled()
+        cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * (k + 0.5) / 8) * 1000)
         ok, frame = cap.read()
         if not ok:
             continue
         fw_full = frame.shape[1]
-        scale = 640 / fw_full if fw_full > 640 else 1.0
+        scale = 800 / fw_full if fw_full > 800 else 1.0
         if scale != 1.0:
             frame = cv2.resize(frame, None, fx=scale, fy=scale)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        faces = cascade.detectMultiScale(gray, 1.1, 5, minSize=(max(frame.shape[1] // 20, 20),) * 2)
+        H, W = gray.shape
+        faces = cascade.detectMultiScale(gray, 1.1, 6, minSize=(max(W // 40, 20),) * 2)
         if len(faces):
-            x, _, fw, _ = max(faces, key=lambda f: f[2] * f[3])
-            xs.append((x + fw / 2) / frame.shape[1])
+            x, y, fw, fh = max(faces, key=lambda f: f[2] * f[3])
+            found.append(((x + fw / 2) / W, (y + fh / 2) / H, fw / W, fh / H))
     cap.release()
-    return statistics.median(xs) if xs else None
+    return found
+
+
+def face_center_x(video, start, end):
+    """Where the speaker is, as a fraction (0..1) of the frame width; None if no face/detector."""
+    f = detect_faces(video, start, end)
+    return statistics.median(x[0] for x in f) if f else None
+
+
+def choose_layout(faces):
+    """Auto mode. A big face filling the picture (podcast, talking head, phone video) -> follow the face.
+    A small face (a facecam overlay on a game or chart) -> split screen with the content on top, the face below.
+    No face (a screen recording, a game, a sports clip) -> the whole frame, blurred behind."""
+    if len(faces) < 2:
+        return "blur", None
+    cx = statistics.median(f[0] for f in faces)
+    cy = statistics.median(f[1] for f in faces)
+    fw = statistics.median(f[2] for f in faces)
+    fh = statistics.median(f[3] for f in faces)
+    if fw >= 0.2:
+        return "crop", cx
+    if fw >= 0.035:
+        return "split", (cx, cy, fw, fh)
+    return "blur", None
 
 
 def _ass_time(t):
@@ -360,10 +405,11 @@ def _ass_time(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3):
+def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=None):
     vertical = H > W
     fs = int(W * 0.075) if vertical else int(H * 0.06)
-    margin_v = int(H * 0.22) if vertical else int(H * 0.08)
+    if margin_v is None:
+        margin_v = int(H * 0.22) if vertical else int(H * 0.08)
     outline = max(3, fs // 14)
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 2", "",
@@ -442,10 +488,31 @@ def hardware_args():
     return None
 
 
-def vertical_graph(layout, fx, fps_cap):
-    """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works."""
+SPLIT_TOP = 1152      # 60% of 1920: the game, chart or screen
+SPLIT_BOT = OUT_H - SPLIT_TOP   # 40%: the face camera (768)
+
+
+def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
+    """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works.
+    layout: crop (follow the face) | blur (whole frame over a blurred copy) | split (content on top, face camera below)."""
     fps = "fps=30," if fps_cap else ""
-    if layout == "blur":
+    if layout == "split" and cam:
+        cx, cy, fw, fh = cam
+        sw, sh = src_wh
+        # the face camera: a box around the face, in the shape of the bottom 40% (1080 x 768)
+        cw = min(max(fw * 3.4, 0.14), 1.0)                        # width as a fraction of the picture
+        ch = cw * sw * SPLIT_BOT / OUT_W / sh                     # height as a fraction of the picture
+        if ch > 1.0:
+            ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
+        return (f"[0:v]{fps}split[a][b];[b]split[b1][c];"
+                f"[a]scale=216:230:force_original_aspect_ratio=increase,crop=216:230,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
+                f"[b1]scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
+                f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2[top];"
+                f"[c]crop=w='trunc({cw:.4f}*iw/2)*2':h='trunc({ch:.4f}*ih/2)*2':"
+                f"x='max(0,min(iw-ow,{cx:.4f}*iw-ow/2))':y='max(0,min(ih-oh,{cy + 0.04:.4f}*ih-oh/2))',"
+                f"scale={OUT_W}:{SPLIT_BOT}:force_original_aspect_ratio=increase,crop={OUT_W}:{SPLIT_BOT}[bot];"
+                f"[top][bot]vstack,setsar=1,setdar=9/16[base]")
+    if layout == "blur" or layout == "split":
         # whole frame fitted in the middle over a blurred copy of itself; the blur is done small, then enlarged (3x faster)
         return (f"[0:v]{fps}split[a][b];"
                 f"[a]scale=216:384:force_original_aspect_ratio=increase,crop=216:384,boxblur=6:2,scale={OUT_W}:{OUT_H}:flags=bilinear[bg];"
@@ -457,21 +524,50 @@ def vertical_graph(layout, fx, fps_cap):
             f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},setsar=1,setdar=9/16[base]")
 
 
-def render_clip(video, start, end, words, out_path, layout="crop", captions=True, font="Arial"):
-    """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip. layout: crop | blur.
-    The finished file is checked; anything that is not exactly 1080x1920 is rejected."""
-    layout = "blur" if layout == "blur" else "crop"          # there is no non-vertical option
+LAYOUTS = ("auto", "crop", "blur", "split")
+
+
+def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None):
+    """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
+    layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
+    Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
+    layout = layout if layout in LAYOUTS else "auto"
+    if layout == "original":
+        layout = "crop"
     info = probe_info(video)
     cut_start = max(0.0, start - 0.2)
     dur = (end + 0.35) - cut_start
-    fx = face_center_x(video, start, end) if layout == "crop" and info["w"] / max(info["h"], 1) > 9 / 16 + 0.02 else None
-    base = vertical_graph(layout, fx, info["fps"] > 31)
+    wide = info["w"] / max(info["h"], 1) > 9 / 16 + 0.02
+    fx, cam = None, None
+    if layout == "auto":
+        layout, found = choose_layout(detect_faces(video, start, end, cancel)) if wide else ("crop", None)
+        if layout == "crop":
+            fx = found
+        elif layout == "split":
+            cam = found
+    elif layout == "crop" and wide:
+        fx = face_center_x(video, start, end)
+    elif layout == "split":
+        faces = detect_faces(video, start, end, cancel)
+        choice, found = choose_layout(faces)
+        if choice == "split":
+            cam = found
+        elif faces:      # a big face (no separate camera box): use the face where it is
+            cam = (statistics.median(f[0] for f in faces), statistics.median(f[1] for f in faces),
+                   statistics.median(f[2] for f in faces), statistics.median(f[3] for f in faces))
+        else:
+            layout = "blur"
+    if layout == "split" and not cam:
+        layout = "blur"
+    base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
 
     use_caps = bool(captions and words and has_filter("ass"))
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         if use_caps:
-            build_ass(words, cut_start, OUT_W, OUT_H, td / "subs.ass", font)
+            # with a face camera below, the captions sit on the line between the game and the face
+            build_ass(words, cut_start, OUT_W, OUT_H, td / "subs.ass", font,
+                      margin_v=(SPLIT_BOT + 24) if layout == "split" else None)
             graph = base + ";[base]ass=subs.ass[v]"
         else:
             graph = base + ";[base]null[v]"
@@ -481,7 +577,7 @@ def render_clip(video, start, end, words, out_path, layout="crop", captions=True
                    "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", *enc,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
-                run(cmd, cwd=td)
+                run(cmd, cwd=td, cancel=cancel)
                 break
             except RuntimeError:
                 if i == len(encoders) - 1:
@@ -490,7 +586,7 @@ def render_clip(video, start, end, words, out_path, layout="crop", captions=True
     w, h, _ = probe(out_path)
     if (w, h) != (OUT_W, OUT_H):
         raise RuntimeError(f"The clip came out {w}x{h}, not {OUT_W}x{OUT_H} (9:16). It was not saved.")
-    return use_caps
+    return layout
 
 
 def thumbnail(video, at, out_path, width=360):

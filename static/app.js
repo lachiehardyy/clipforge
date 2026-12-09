@@ -67,9 +67,11 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!r.ok) throw new Error(data && typeof data.detail === 'string' ? data.detail : 'Something went wrong. Try again.');
   return data;
 }
-function uploadFile(path, fd, onProgress) {
+function uploadFile(path, fd, onProgress, ctl) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    if (ctl) ctl.abort = () => x.abort();
+    x.onabort = () => reject(new Error('Upload cancelled.'));
     x.open('POST', path);
     x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
     x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ } x.status < 300 ? resolve(d) : reject(new Error(typeof d.detail === 'string' ? d.detail : 'Upload failed.')); };
@@ -163,7 +165,7 @@ function statusChip(p) {
 }
 
 async function renderHome() {
-  const opts = { target: 30, count: 8, layout: 'crop', captions: true };
+  const opts = { target: 30, count: 0, layout: 'auto', captions: true };
   let file = null;
   const err = h('p', { class: 'err', role: 'alert' });
   const url = h('input', { type: 'url', placeholder: 'Paste a YouTube, Twitch or video link', 'aria-label': 'Video link' });
@@ -174,6 +176,8 @@ async function renderHome() {
   const fileLabel = h('span', null, 'Drop a video file here, or ');
   const bar = h('div', { class: 'upload-bar', style: 'display:none' }, h('i'));
   const go = h('button', { class: 'btn primary', type: 'submit' }, 'Find clips');
+  const upCtl = {};
+  const upCancel = h('button', { class: 'btn quiet sm', type: 'button', style: 'display:none', onclick: () => upCtl.abort && upCtl.abort() }, 'Cancel upload');
 
   function segment(key, items, fmtLabel) {
     const wrap = h('div', { class: 'seg', role: 'group' });
@@ -181,7 +185,7 @@ async function renderHome() {
     draw(); return wrap;
   }
   const captionsBox = h('input', { type: 'checkbox', checked: true, onchange: e => { opts.captions = e.target.checked; } });
-  const countSel = h('select', { onchange: e => { opts.count = +e.target.value; } }, [4, 8, 12, 16].map(n => h('option', { value: n, selected: n === 8 }, n + ' clips')));
+  const countSel = h('select', { onchange: e => { opts.count = +e.target.value; } }, [[0, 'Auto: only the best'], [3, 'Up to 3'], [5, 'Up to 5'], [8, 'Up to 8'], [12, 'Up to 12']].map(o => h('option', { value: o[0], selected: o[0] === 0 }, o[1])));
 
   function setFile(f) {
     file = f; fileLabel.textContent = f ? f.name + '  ' : 'Drop a video file here, or ';
@@ -205,23 +209,23 @@ async function renderHome() {
       let r;
       if (file) {
         const fd = new FormData(); fd.append('file', file); fd.append('options', JSON.stringify(o)); fd.append('rights', '1');
-        bar.style.display = 'block';
-        r = await uploadFile('/api/projects/upload', fd, f => { bar.firstChild.style.width = (f * 100) + '%'; go.textContent = 'Uploading ' + Math.round(f * 100) + '%'; });
+        bar.style.display = 'block'; upCancel.style.display = '';
+        r = await uploadFile('/api/projects/upload', fd, f => { bar.firstChild.style.width = (f * 100) + '%'; go.textContent = 'Uploading ' + Math.round(f * 100) + '%'; }, upCtl);
       } else {
         r = await api('/api/projects/url', { method: 'POST', body: { url: url.value.trim(), options: o, rights: true } });
       }
       location.hash = '#/p/' + r.id;
-    } catch (ex) { err.textContent = ex.message; go.disabled = false; go.textContent = 'Find clips'; bar.style.display = 'none'; }
+    } catch (ex) { err.textContent = ex.message; go.disabled = false; go.textContent = 'Find clips'; bar.style.display = 'none'; upCancel.style.display = 'none'; }
   } },
     h('div', { class: 'url-row' }, url, go),
-    drop, bar,
+    drop, bar, upCancel,
     h('div', { class: 'opts' },
       h('div', { class: 'field' }, 'Clip length', segment('target', [[15, '15s'], [30, '30s'], [45, '45s'], [60, '60s']])),
-      h('div', { class: 'field' }, 'Framing', segment('layout', [['crop', 'Follow face'], ['blur', 'Blur fill']])),
+      h('div', { class: 'field' }, 'Framing', segment('layout', LAYOUT_CHOICES)),
       h('label', { class: 'field' }, 'How many', countSel),
       h('div', { class: 'field' }, 'Analyze only part of the video', h('div', { class: 'row' }, from, h('span', { class: 'muted' }, 'to'), to)),
       h('label', { class: 'check' }, captionsBox, h('span', null, 'Burn in captions'))),
-    h('p', { class: 'small muted' }, 'Every clip is made 9:16 vertical (1080×1920), the shape TikTok, Reels and YouTube Shorts need.'),
+    h('p', { class: 'small muted' }, 'Every clip is made 9:16 vertical (1080×1920), the shape TikTok, Reels and YouTube Shorts need. Auto picks the best layout per clip: Split screen for gameplay or charts with a face camera, Follow face for talking heads, Blur fill otherwise.'),
     h('label', { class: 'check' }, rights, h('span', { class: 'small muted' }, 'I own this video or have permission to clip and post it.')),
     err, fileInput);
 
@@ -244,6 +248,9 @@ async function renderHome() {
   await loadList();
   pollTimer = setInterval(async () => { try { if (!(await loadList())) stopPolling(); } catch (e) { /* ignore */ } }, 3000);
 }
+
+const LAYOUT_CHOICES = [['auto', 'Auto'], ['split', 'Split screen'], ['crop', 'Follow face'], ['blur', 'Blur fill']];
+const LAYOUT_NAMES = Object.fromEntries(LAYOUT_CHOICES);
 
 // ------------------------------------------------------------------ project page
 function durText(sec) {
@@ -268,7 +275,8 @@ function trimEditor(c, proj, close, refresh) {
   const box = h('div', { class: 'trim card', style: 'background:var(--bg)' }, h('p', { class: 'muted small' }, 'Loading the words around this clip…'));
   const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
   let s = c.start, e = c.end, lo = 0, hi = 0, wide = false;
-  let layout = c.layout === 'blur' ? 'blur' : 'crop', caps = c.captions;
+  const lay0 = LAYOUT_NAMES[c.layout] ? c.layout : 'auto';
+  let layout = lay0, caps = c.captions;
 
   async function load() {
     const span = wide ? 180 : 60;
@@ -317,14 +325,14 @@ function trimEditor(c, proj, close, refresh) {
         h('button', { class: 'btn sm', type: 'button', onclick: () => play(s, s + 5) }, '▶ First 5s')));
 
     const nb = (label, fn) => h('button', { class: 'btn sm', type: 'button', onclick: fn }, label);
-    const layoutSel = h('select', { 'aria-label': 'Framing', onchange: ev => { layout = ev.target.value; paint(); } }, [['crop', 'Follow face'], ['blur', 'Blur fill']].map(o => h('option', { value: o[0], selected: o[0] === layout }, o[1])));
+    const layoutSel = h('select', { 'aria-label': 'Framing', onchange: ev => { layout = ev.target.value; paint(); } }, LAYOUT_CHOICES.map(o => h('option', { value: o[0], selected: o[0] === layout }, o[1])));
     const capBox = h('input', { type: 'checkbox', checked: caps, onchange: ev => { caps = ev.target.checked; paint(); } });
     const apply = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
       apply.disabled = true;
       try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: s, end: e, layout, captions: caps } }); toast('Re-rendering this clip. It will be ready in a moment.'); close(); refresh(); }
       catch (ex) { toast(ex.message, true); apply.disabled = false; }
     } }, 'Apply and re-render');
-    const reset = h('button', { class: 'btn quiet', type: 'button', onclick: () => { s = c.start; e = c.end; layout = c.layout === 'blur' ? 'blur' : 'crop'; caps = c.captions; layoutSel.value = layout; capBox.checked = caps; paint(); } }, 'Reset');
+    const reset = h('button', { class: 'btn quiet', type: 'button', onclick: () => { s = c.start; e = c.end; layout = lay0; caps = c.captions; layoutSel.value = layout; capBox.checked = caps; paint(); } }, 'Reset');
     const more = h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { wide = true; more.disabled = true; try { await load(); } catch (ex) { toast(ex.message, true); } } }, 'Show more of the video');
 
     function paint() {
@@ -344,7 +352,7 @@ function trimEditor(c, proj, close, refresh) {
       if (e >= hi - 0.05 && hi < (ctx.analyzed[1] || 0) - 0.5) notes.push('Use “Show more of the video” to go further.');
       else if (e >= hi - 0.05) notes.push('That is the end of the part of the video that was analysed.');
       note.textContent = notes.join(' ');
-      apply.disabled = !(Math.abs(s - c.start) > 0.05 || Math.abs(e - c.end) > 0.05 || layout !== (c.layout === 'blur' ? 'blur' : 'crop') || caps !== c.captions);
+      apply.disabled = !(Math.abs(s - c.start) > 0.05 || Math.abs(e - c.end) > 0.05 || layout !== lay0 || caps !== c.captions);
     }
 
     box.replaceChildren(h('div', { class: 'trim-grid' },
@@ -375,6 +383,52 @@ function ring(score) {
     h('div', { class: 'n num', style: `color:${heat(score)}` }, score), h('div', { class: 'lbl' }, 'of 100'));
 }
 
+async function copyToClipboard(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + ' copied'); }
+  catch (e) {
+    const t = h('textarea', { style: 'position:fixed;opacity:0' }, text); document.body.append(t); t.select();
+    try { document.execCommand('copy'); toast(what + ' copied'); } catch (e2) { toast('Could not copy. Select the text and copy it yourself.', true); }
+    t.remove();
+  }
+}
+
+// Caption, two alternatives, hashtags and on-screen title for a clip. Edits save by themselves.
+function captionPanel(c) {
+  const cap = c.cap || { main: '', alts: ['', ''], tags: [], title: '' };
+  const state = { pick: 0 };                       // 0 = main caption, 1 and 2 = the alternatives
+  const texts = [cap.main || '', cap.alts[0] || '', cap.alts[1] || ''];
+  const labels = ['Main caption', 'Funny option', 'Curiosity option'];
+  const tags = h('input', { type: 'text', value: (cap.tags || []).join(' '), 'aria-label': 'Hashtags' });
+  const onScreen = h('input', { type: 'text', value: cap.title || '', 'aria-label': 'On-screen title', maxlength: 120 });
+  const areas = texts.map((t, i) => h('textarea', { rows: 2, 'aria-label': labels[i], onchange: () => { texts[i] = areas[i].value; save(); } }, t));
+  const radios = texts.map((_, i) => h('input', { type: 'radio', name: 'cap-' + c.id, checked: i === 0, 'aria-label': 'Use ' + labels[i], onchange: () => { state.pick = i; } }));
+  const current = () => ({ main: texts[0], alts: [texts[1], texts[2]], tags: tags.value.split(/\s+/).filter(Boolean), title: onScreen.value });
+  let t = null;
+  function save() { clearTimeout(t); t = setTimeout(() => api(`/api/clips/${c.id}`, { method: 'PATCH', body: { cap: current() } }).catch(e => toast(e.message, true)), 300); }
+  tags.onchange = save; onScreen.onchange = save;
+  const tagText = () => current().tags.map(x => x.startsWith('#') ? x : '#' + x).join(' ');
+  const chosen = () => texts[state.pick].trim();
+  const rewrite = h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+    rewrite.disabled = true; rewrite.textContent = 'Writing…';
+    try {
+      const r = await api(`/api/clips/${c.id}/captions`, { method: 'POST' });
+      if (r.cap) { texts[0] = r.cap.main; texts[1] = r.cap.alts[0]; texts[2] = r.cap.alts[1]; areas.forEach((a, i) => { a.value = texts[i]; }); tags.value = r.cap.tags.join(' '); onScreen.value = r.cap.title; c.cap = r.cap; }
+    } catch (ex) { toast(ex.message, true); }
+    rewrite.disabled = false; rewrite.textContent = 'Write new ones';
+  } }, 'Write new ones');
+  const el = h('details', { class: 'mini caps', open: true }, h('summary', null, 'Caption and hashtags'),
+    h('div', { class: 'stack', style: 'gap:10px' },
+      texts.map((_, i) => h('div', { class: 'capopt' }, h('label', { class: 'check', style: 'align-items:center' }, radios[i], h('strong', { class: 'small' }, labels[i] + (i === 0 ? ' (recommended)' : ''))), areas[i])),
+      h('label', { class: 'field' }, 'Hashtags', tags),
+      h('label', { class: 'field' }, 'On-screen title (for your own use or editing)', onScreen),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => copyToClipboard(chosen(), 'Caption') }, 'Copy caption'),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => copyToClipboard(tagText(), 'Hashtags') }, 'Copy hashtags'),
+        h('button', { class: 'btn sm primary', type: 'button', onclick: () => copyToClipboard((chosen() + '\n\n' + tagText()).trim(), 'Caption and hashtags') }, 'Copy everything'),
+        rewrite)));
+  return { el, text: () => (chosen() + (tagText() ? '\n\n' + tagText() : '')).trim(), title: () => onScreen.value.trim() };
+}
+
 function clipCard(c, proj, refresh) {
   const subs = c.subs || {};
   const labels = [['hook', 'Hook'], ['flow', 'Flow'], ['value', 'Value'], ['trend', 'Trend']];
@@ -386,6 +440,7 @@ function clipCard(c, proj, refresh) {
     : (c.status === 'error' ? h('span', { class: 'err' }, 'Render failed: ' + (c.error || 'unknown error')) : h('span', null, c.status === 'rendering' ? 'Rendering…' : 'Waiting in line…')));
 
   const pubs = h('div', { class: 'pubs' });
+  const capsP = c.cap ? captionPanel(c) : null;
   const trimHost = h('div');
   const trimBtn = h('button', { class: 'btn', type: 'button', disabled: !ready, 'aria-expanded': 'false', onclick: () => {
     const open = trimBtn.getAttribute('aria-expanded') === 'true';
@@ -397,6 +452,7 @@ function clipCard(c, proj, refresh) {
   const shape = !ready || !c.w ? null : (c.w === 1080 && c.h === 1920
     ? h('span', { class: 'chip ok', title: 'Vertical, ready for TikTok, Reels and Shorts' }, '9:16 · 1080×1920')
     : h('span', { class: 'chip bad' }, `${c.w}×${c.h}: being fixed to 9:16…`));
+  const lay = ready && c.used ? h('span', { class: 'chip', title: 'How this clip was framed' }, (c.layout === 'auto' ? 'Auto → ' : '') + (LAYOUT_NAMES[c.used] || c.used)) : null;
 
   const el = h('article', { class: 'card clip', id: 'clip-' + c.id },
     vid,
@@ -404,14 +460,15 @@ function clipCard(c, proj, refresh) {
       h('div', { class: 'clip-top' },
         h('div', { class: 'stack', style: 'gap:8px;min-width:0' }, title,
           h('div', { class: 'row wrap small muted' }, h('span', { class: 'num' }, `${fmt(c.start)} – ${fmt(c.end)} in the source`), h('span', null, '·'), h('span', { class: 'num' }, Math.round(c.duration) + 's'),
-            h('span', { class: 'chip', style: `color:${heat(c.score)}` }, verdict(c.score)), shape)),
+            h('span', { class: 'chip', style: `color:${heat(c.score)}` }, verdict(c.score)), shape, lay)),
         ring(c.score)),
       h('div', { class: 'subs' }, labels.map(([k, l]) => h('div', { class: 'sub' }, h('span', { class: 'muted' }, l),
         h('div', { class: 'bar' }, h('i', { style: `width:${subs[k] || 0}%;background:${heat(subs[k] || 0)}` })), h('span', { class: 'num' }, subs[k] ?? '–')))),
       c.reasons.length > 0 && h('div', { class: 'reasons' }, c.reasons.map(r => h('span', { class: 'chip' + (r.startsWith('⚠') ? ' warn' : '') }, r))),
+      capsP && capsP.el,
       h('details', { class: 'mini' }, h('summary', null, 'Transcript'), h('p', { class: 'transcript' }, c.transcript)),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn primary', disabled: !ready, onclick: () => openPublish(c, proj, () => loadPubs()) }, 'Publish'),
+        h('button', { class: 'btn primary', disabled: !ready, onclick: () => openPublish(c, proj, () => loadPubs(), capsP) }, 'Publish'),
         h('a', { class: 'btn', href: ready ? `/media/clip/${c.id}?dl=1` : null, 'aria-disabled': String(!ready), style: ready ? '' : 'opacity:.5;pointer-events:none' }, 'Download'),
         trimBtn),
       trimHost,
@@ -443,7 +500,11 @@ async function renderProject(id) {
       h('div', { class: 'row wrap', style: 'align-items:flex-start' },
         h('div', { class: 'page-head', style: 'margin:0;min-width:0;flex:1' }, h('h1', { style: 'font-size:28px;word-break:break-word' }, p.title || 'Untitled'),
           h('p', { class: 'muted small' }, p.duration ? `${fmt(p.duration)} source · ` : '', p.kind === 'url' ? p.source : 'Uploaded file')),
-        ['done', 'error'].includes(p.status) && h('button', { class: 'btn danger sm', onclick: async () => { if (!confirm('Delete this project and its clips?')) return; await api('/api/projects/' + id, { method: 'DELETE' }); location.hash = '#/'; } }, 'Delete')));
+        h('button', { class: 'btn danger sm', disabled: p.status === 'cancelling', onclick: async () => {
+          const busy = !['done', 'error'].includes(p.status);
+          if (!confirm(busy ? 'Cancel this and throw it away? Anything downloaded so far is deleted.' : 'Delete this project and its clips?')) return;
+          try { await api('/api/projects/' + id, { method: 'DELETE' }); stopPolling(); toast(busy ? 'Cancelled.' : 'Deleted.'); location.hash = '#/'; } catch (ex) { toast(ex.message, true); }
+        } }, !['done', 'error'].includes(p.status) ? (p.status === 'cancelling' ? 'Cancelling…' : 'Cancel') : 'Delete')));
     const working = !['done', 'error'].includes(p.status);
     if (p.status === 'done' && p.timings && p.timings.total) head.append(h('p', { class: 'small muted', style: 'margin-top:6px' }, timingsLine(p.timings)));
     if (working) {
@@ -468,7 +529,7 @@ async function renderProject(id) {
     const ids = new Set(p.clips.map(c => c.id));
     for (const [cid, v] of cards) if (!ids.has(cid)) { v.el.remove(); cards.delete(cid); }
     p.clips.forEach((c, i) => {
-      const sig = [c.status, c.version, c.score, c.layout, c.captions, c.start, c.end, c.w, c.h].join('|');
+      const sig = [c.status, c.version, c.score, c.layout, c.captions, c.start, c.end, c.w, c.h, c.used, c.cap ? 1 : 0].join('|');
       const old = cards.get(c.id);
       if (!old || old.sig !== sig) {
         const el = clipCard(c, p, refresh);
@@ -487,12 +548,12 @@ async function renderProject(id) {
 }
 
 // ------------------------------------------------------------------ publish modal
-async function openPublish(clip, proj, onDone) {
+async function openPublish(clip, proj, onDone, capsP) {
   const conns = await api('/api/connections');
   const by = Object.fromEntries(conns.map(c => [c.platform, c]));
   const picked = { youtube: !!by.youtube.connected, tiktok: false };
-  const title = h('input', { type: 'text', value: clip.title || '', maxlength: 100, 'aria-label': 'Title' });
-  const desc = h('textarea', { 'aria-label': 'Description' }, '#shorts #fyp');
+  const title = h('input', { type: 'text', value: (capsP && capsP.title()) || clip.title || '', maxlength: 100, 'aria-label': 'Title' });
+  const desc = h('textarea', { 'aria-label': 'Description', rows: 5 }, (capsP && capsP.text()) || '#shorts #fyp');
   const ytPriv = h('select', null, [['private', 'Private'], ['unlisted', 'Unlisted'], ['public', 'Public']].map(o => h('option', { value: o[0] }, o[1])));
   const ttMode = h('select', null, [['direct', 'Post now'], ['draft', 'Send to my TikTok drafts']].map(o => h('option', { value: o[0] }, o[1])));
   const ttPriv = h('select', null, [['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']].map(o => h('option', { value: o[0] }, o[1])));
