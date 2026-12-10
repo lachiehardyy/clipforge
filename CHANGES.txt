@@ -1,3 +1,6 @@
+2026-12-10 21 - Fix: "ClipForge is not responding" when opening the app.
+- The ClipForge app now hands off instantly and starts ClipForge in the background, so the Mac no longer thinks it has frozen. The app updates itself to this new version the next time ClipForge starts.
+
 2026-12-10 20 - Open ClipForge without Terminal: one-click app install.
 - Settings has a new "Open ClipForge without Terminal" card with an Install button. It puts a normal ClipForge app in your Applications folder, so you can open it from Spotlight (Cmd + Space, type ClipForge) and never need Terminal again.
 - On a Mac, ClipForge also tries to install that app by itself the next time it starts.

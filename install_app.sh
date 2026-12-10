@@ -23,23 +23,10 @@ PLIST
 
 cat > "$DEST/Contents/MacOS/ClipForge" <<LAUNCHER
 #!/bin/bash
-APPDIR="$APPDIR"
-PORT="$PORT"
-URL="http://localhost:\$PORT"
-up() { curl -s -m 2 -o /dev/null "\$URL/api/me"; }
-if [ ! -x "\$APPDIR/.venv/bin/python" ]; then
-  osascript -e 'display dialog "ClipForge cannot find its folder. If you moved it, open Terminal and run start.command from the new location once." buttons {"OK"} with icon caution' >/dev/null 2>&1
-  exit 1
-fi
-mkdir -p "\$APPDIR/data"
-[ -f "\$APPDIR/check_update.sh" ] && bash "\$APPDIR/check_update.sh" "\$PORT" >> "\$APPDIR/data/update.log" 2>&1
-if ! up; then
-  cd "\$APPDIR"
-  NO_BROWSER=1 PORT="\$PORT" nohup "\$APPDIR/.venv/bin/python" app.py >> data/server.log 2>&1 &
-  disown 2>/dev/null
-  for i in \$(seq 1 60); do up && break; sleep 0.5; done
-fi
-open "\$URL"
+# launcher-v2: hands off to launch.sh and returns at once, so macOS never reports the app as "not responding"
+nohup /bin/bash "$APPDIR/launch.sh" "$PORT" >/dev/null 2>&1 &
+disown 2>/dev/null
+exit 0
 LAUNCHER
 chmod +x "$DEST/Contents/MacOS/ClipForge"
 

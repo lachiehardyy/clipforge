@@ -626,7 +626,11 @@ def main():
 
 def _auto_install_launcher():
     try:
-        if sys.platform == "darwin" and not LAUNCHER.exists() and (APP_ROOT / ".venv" / "bin" / "python").exists():
+        if sys.platform != "darwin" or not (APP_ROOT / ".venv" / "bin" / "python").exists():
+            return
+        exe = LAUNCHER / "Contents" / "MacOS" / "ClipForge"
+        # install it if missing, and replace an older launcher with the current one
+        if not exe.exists() or "launcher-v2" not in exe.read_text(errors="ignore"):
             _install_launcher()
     except Exception:
         pass
