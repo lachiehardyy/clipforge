@@ -550,6 +550,41 @@ def update_apply(user=Depends(current_user)):
         raise HTTPException(400, str(e))
 
 
+# ------------------------------------------------------------ Mac launcher (so Terminal is never needed)
+
+APP_ROOT = Path(__file__).resolve().parent
+LAUNCHER = Path(os.environ.get("APP_DEST") or (Path.home() / "Applications")) / "ClipForge.app"
+
+
+def _install_launcher():
+    """Make ~/Applications/ClipForge.app, a normal Mac app that starts ClipForge in the background."""
+    r = subprocess.run(["bash", str(APP_ROOT / "install_app.sh"), str(APP_ROOT), str(PORT)],
+                       capture_output=True, text=True, timeout=120)
+    return r.returncode == 0 and LAUNCHER.exists()
+
+
+@app.get("/api/launcher")
+def launcher_status(user=Depends(current_user)):
+    return {"mac": sys.platform == "darwin", "installed": LAUNCHER.exists(), "path": str(LAUNCHER)}
+
+
+@app.post("/api/launcher")
+def launcher_install(request: Request, user=Depends(current_user)):
+    if request.headers.get("x-clipforge") != "1":
+        raise HTTPException(403, "Not allowed.")
+    if sys.platform != "darwin":
+        raise HTTPException(400, "This is only for Mac.")
+    if not (APP_ROOT / ".venv" / "bin" / "python").exists():
+        raise HTTPException(400, "ClipForge was not started from its own folder, so the app can't be made automatically.")
+    try:
+        ok = _install_launcher()
+    except Exception as e:
+        raise HTTPException(500, f"Could not install the app: {e}")
+    if not ok:
+        raise HTTPException(500, "Could not install the app.")
+    return {"ok": True, "path": str(LAUNCHER)}
+
+
 # ------------------------------------------------------------ quit
 
 @app.post("/api/quit")
@@ -589,5 +624,14 @@ def main():
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
 
 
+def _auto_install_launcher():
+    try:
+        if sys.platform == "darwin" and not LAUNCHER.exists() and (APP_ROOT / ".venv" / "bin" / "python").exists():
+            _install_launcher()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    threading.Thread(target=_auto_install_launcher, daemon=True).start()
     main()

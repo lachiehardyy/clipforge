@@ -748,6 +748,7 @@ async function renderSettings() {
         h('p', { class: 'muted small' }, `Speech runs on your ${hl.device === 'cuda' ? 'graphics card' : 'processor'}. ${hl.device === 'cuda' ? '' : 'An NVIDIA graphics card makes transcription many times faster.'}`),
         h('p', { class: 'muted small' }, 'Add your own trending topics (one per line) to data/trends.txt to boost matching clips in the Trend score.')),
       updatesCard(s, up),
+      launcherCard(),
       h('section', { class: 'card stack' }, h('h2', null, 'Stop ClipForge'),
         h('p', { class: 'muted small' }, 'ClipForge keeps running quietly in the background after you close this tab. Quit it here if you want it fully stopped; open it again any time from Spotlight.'),
         h('button', { class: 'btn danger', onclick: async () => {
@@ -755,6 +756,31 @@ async function renderSettings() {
           try { await fetch('/api/quit', { method: 'POST', headers: { 'X-ClipForge': '1' } }); } catch (e) { /* server already gone */ }
           appEl.replaceChildren(h('div', { class: 'auth-form', style: 'min-height:100vh' }, h('div', { class: 'stack', style: 'max-width:380px' }, h('h2', null, 'ClipForge has stopped'), h('p', { class: 'muted' }, 'You can close this tab. To start it again, press Cmd + Space, type ClipForge, and press Enter.'))));
         } }, 'Quit ClipForge'))));
+}
+
+// "Open from Spotlight, no Terminal": installs or repairs the ClipForge app in Applications
+function launcherCard() {
+  const box = h('section', { class: 'card stack' }, h('h2', null, 'Open ClipForge without Terminal'), h('p', { class: 'muted small' }, 'Checking…'));
+  (async () => {
+    let st;
+    try { st = await api('/api/launcher'); } catch (e) { box.replaceChildren(); box.style.display = 'none'; return; }
+    if (!st.mac) { box.style.display = 'none'; return; }
+    const msg = h('p', { class: 'muted small' });
+    const btn = h('button', { class: 'btn' + (st.installed ? '' : ' primary'), type: 'button', onclick: async () => {
+      btn.disabled = true; msg.textContent = 'Installing…';
+      try {
+        await fetch('/api/launcher', { method: 'POST', headers: { 'X-ClipForge': '1' }, credentials: 'same-origin' }).then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Failed'); });
+        msg.textContent = 'Done. Now quit ClipForge below, close the Terminal window, and from then on press Cmd + Space, type ClipForge and press Enter.';
+        btn.textContent = 'Reinstall the app';
+      } catch (ex) { msg.textContent = ex.message; }
+      btn.disabled = false;
+    } }, st.installed ? 'Reinstall the app' : 'Install the ClipForge app');
+    msg.textContent = st.installed
+      ? 'The ClipForge app is installed. Open it with Cmd + Space, type ClipForge, press Enter. No Terminal needed. If you started ClipForge from Terminal this time, quit it below and close Terminal first.'
+      : 'Not installed yet. Install it here, then you can open ClipForge from Spotlight without ever using Terminal.';
+    box.replaceChildren(h('h2', null, 'Open ClipForge without Terminal'), msg, h('div', { class: 'row' }, btn));
+  })();
+  return box;
 }
 
 // ------------------------------------------------------------------ router

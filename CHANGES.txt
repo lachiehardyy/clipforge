@@ -1,3 +1,7 @@
+2026-12-10 20 - Open ClipForge without Terminal: one-click app install.
+- Settings has a new "Open ClipForge without Terminal" card with an Install button. It puts a normal ClipForge app in your Applications folder, so you can open it from Spotlight (Cmd + Space, type ClipForge) and never need Terminal again.
+- On a Mac, ClipForge also tries to install that app by itself the next time it starts.
+
 2026-12-10 18 - Smarter clip finder for streamers, "what I'm looking for" box, text cards, clips end on finished sentences.
 - Clip finder rebuilt around how Speed / Kai / Adin style clips work: big reactions, shouting and sudden loud moments, laughing, fails, money on the line, drama, Gen Z slang and catchphrases. It now also listens to how LOUD things get, not just the words.
 - Clips start and end on whole sentences (no more cutting people off mid-sentence) and finish right after the reaction.
