@@ -11,6 +11,11 @@ up() { curl -s -m 2 -o /dev/null "$URL/api/me"; }
 
 if up; then open "$URL"; exit 0; fi
 
+# an update that was downloaded but not applied yet (e.g. the last update was interrupted): apply it first,
+# while nothing is running, so it can never stop a server that has just started
+mkdir -p "$APPDIR/data" 2>/dev/null
+[ -f "$APPDIR/check_update.sh" ] && bash "$APPDIR/check_update.sh" "$PORT" >> "$APPDIR/data/update.log" 2>&1
+
 if [ ! -x "$APPDIR/.venv/bin/python" ]; then
   osascript -e 'display dialog "ClipForge cannot find its folder. If you moved it, open Terminal and run start.command from the new location once." buttons {"OK"} with icon caution' >/dev/null 2>&1
   exit 1
@@ -25,5 +30,3 @@ if up; then
 else
   osascript -e 'display dialog "ClipForge did not start. Details are in the ClipForge folder, data/server.log." buttons {"OK"} with icon caution' >/dev/null 2>&1
 fi
-# look for an update in the background (never delays opening)
-[ -f "$APPDIR/check_update.sh" ] && bash "$APPDIR/check_update.sh" "$PORT" >> data/update.log 2>&1

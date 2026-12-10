@@ -1,3 +1,7 @@
+2026-12-11 09 - Fix: an interrupted update could leave ClipForge stopped.
+- Opening ClipForge (from Spotlight or start.command) now finishes any update that was downloaded but not applied before it starts, instead of applying it afterwards and stopping the app.
+- The "taking longer than expected" screen now says what to send if it happens again.
+
 2026-12-11 08 - Creator monitoring, campaigns, watermarks, a Library, and learning from your approvals.
 - Creators (new page): add Kick, Twitch or YouTube streamers by name or link. ClipForge checks each active creator once a day at 6:00 am Perth time (changeable in Settings), finds their latest livestream replay, skips streams it has already processed, and sends the newest one to the clip finder. Pause, resume or remove a creator any time; clips already made are kept. "Check now" scans on demand. Failed checks and failed downloads retry on their own (up to 3 tries for a download).
 - Permission first: nothing downloads automatically until you tick "I have permission" for that creator. Without it ClipForge only lists their streams. Each platform is labelled with what can really be automated (Kick is "best effort").

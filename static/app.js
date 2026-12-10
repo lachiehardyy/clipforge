@@ -127,7 +127,7 @@ async function doUpdate() {
   const started = Date.now();
   const t = setInterval(async () => {
     try { const r = await fetch('/api/me', { cache: 'no-store' }); const j = await r.json(); if (j.version > oldV) { clearInterval(t); location.reload(); return; } } catch (e) { /* server restarting */ }
-    if (Date.now() - started > 240000) { clearInterval(t); msg.textContent = 'This is taking longer than expected. Open ClipForge again from Spotlight to finish the update.'; }
+    if (Date.now() - started > 240000) { clearInterval(t); msg.textContent = 'This is taking longer than expected. Open ClipForge again from Spotlight (Cmd + Space, type ClipForge). If it still does not open, tell Claude and attach data/update.log and data/server.log from your ClipForge folder.'; }
   }, 1500);
 }
 

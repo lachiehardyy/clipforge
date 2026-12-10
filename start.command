@@ -62,4 +62,7 @@ if [ "$(uname)" = "Darwin" ] && [ ! -d "$HOME/Applications/ClipForge.app" ]; the
   fi
 fi
 
+# apply an update that was downloaded but not finished (nothing is running yet)
+mkdir -p data
+[ -f ./check_update.sh ] && bash ./check_update.sh "${PORT:-8765}" >> data/update.log 2>&1
 exec .venv/bin/python app.py
