@@ -1,3 +1,5 @@
+2026-12-10 23 - Settings now shows exactly what is installed for opening ClipForge without Terminal, plus the start-up logs.
+
 2026-12-10 22 - The ClipForge app now writes a small log (Library/Logs/ClipForge-launcher.log) so start-up problems can be diagnosed.
 
 2026-12-10 21 - Fix: "ClipForge is not responding" when opening the app.

@@ -565,7 +565,19 @@ def _install_launcher():
 
 @app.get("/api/launcher")
 def launcher_status(user=Depends(current_user)):
-    return {"mac": sys.platform == "darwin", "installed": LAUNCHER.exists(), "path": str(LAUNCHER)}
+    exe = LAUNCHER / "Contents" / "MacOS" / "ClipForge"
+
+    def tail(p, n=12):
+        try:
+            return "\n".join(Path(p).read_text(errors="ignore").splitlines()[-n:])
+        except Exception:
+            return ""
+    return {"mac": sys.platform == "darwin", "installed": LAUNCHER.exists(), "path": str(LAUNCHER),
+            "folder": str(APP_ROOT), "launcher_ok": exe.exists() and "launcher-v2" in exe.read_text(errors="ignore")
+            if exe.exists() else False, "has_launch_sh": (APP_ROOT / "launch.sh").exists(),
+            "has_venv": (APP_ROOT / ".venv" / "bin" / "python").exists(), "port": PORT,
+            "launcher_log": tail(Path.home() / "Library" / "Logs" / "ClipForge-launcher.log"),
+            "server_log": tail(APP_ROOT / "data" / "server.log")}
 
 
 @app.post("/api/launcher")

@@ -778,7 +778,13 @@ function launcherCard() {
     msg.textContent = st.installed
       ? 'The ClipForge app is installed. Open it with Cmd + Space, type ClipForge, press Enter. No Terminal needed. If you started ClipForge from Terminal this time, quit it below and close Terminal first.'
       : 'Not installed yet. Install it here, then you can open ClipForge from Spotlight without ever using Terminal.';
-    box.replaceChildren(h('h2', null, 'Open ClipForge without Terminal'), msg, h('div', { class: 'row' }, btn));
+    const rows = [['App in Applications', st.installed ? 'yes' : 'NO'], ['Launcher is the fixed version', st.launcher_ok ? 'yes' : 'NO'],
+      ['Start script present', st.has_launch_sh ? 'yes' : 'NO'], ['ClipForge environment found', st.has_venv ? 'yes' : 'NO'], ['ClipForge folder', st.folder], ['App location', st.path]];
+    const details = h('details', { class: 'mini' }, h('summary', null, 'Details (send me a screenshot of this if it doesn’t work)'),
+      h('div', { class: 'stack', style: 'gap:6px;font-size:13px' }, rows.map(r => h('div', null, h('strong', null, r[0] + ': '), h('span', { style: 'word-break:break-all' }, r[1]))),
+        st.launcher_log && h('pre', { style: 'white-space:pre-wrap;font-size:12px;max-height:160px;overflow:auto' }, 'Launcher log:\n' + st.launcher_log),
+        st.server_log && h('pre', { style: 'white-space:pre-wrap;font-size:12px;max-height:160px;overflow:auto' }, 'Server log:\n' + st.server_log)));
+    box.replaceChildren(h('h2', null, 'Open ClipForge without Terminal'), msg, h('div', { class: 'row' }, btn), details);
   })();
   return box;
 }
