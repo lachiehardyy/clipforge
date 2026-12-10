@@ -1,3 +1,5 @@
+2026-12-10 22 - The ClipForge app now writes a small log (Library/Logs/ClipForge-launcher.log) so start-up problems can be diagnosed.
+
 2026-12-10 21 - Fix: "ClipForge is not responding" when opening the app.
 - The ClipForge app now hands off instantly and starts ClipForge in the background, so the Mac no longer thinks it has frozen. The app updates itself to this new version the next time ClipForge starts.
 

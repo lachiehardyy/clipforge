@@ -1,6 +1,9 @@
 #!/bin/bash
 # Started (in the background) by the ClipForge app. Starts ClipForge if it isn't running, then opens it in the browser.
 # The logic lives here, not in the app, so it can be fixed by an in-app update.
+mkdir -p "$HOME/Library/Logs" 2>/dev/null
+exec >> "$HOME/Library/Logs/ClipForge-launcher.log" 2>&1
+echo "--- $(date) launching"
 APPDIR="$(cd "$(dirname "$0")" && pwd)"
 PORT="${1:-8765}"
 URL="http://localhost:$PORT"
