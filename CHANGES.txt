@@ -1,3 +1,6 @@
+2026-12-10 24 - Fix for the ClipForge app not opening: one-click move out of Downloads.
+- macOS blocks background apps from reading the Downloads, Documents and Desktop folders. If ClipForge lives in one of them, Settings now shows a button that moves it to your home folder and reopens it. After that, Spotlight works with no Terminal.
+
 2026-12-10 23 - Settings now shows exactly what is installed for opening ClipForge without Terminal, plus the start-up logs.
 
 2026-12-10 22 - The ClipForge app now writes a small log (Library/Logs/ClipForge-launcher.log) so start-up problems can be diagnosed.

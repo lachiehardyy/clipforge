@@ -563,6 +563,34 @@ def _install_launcher():
     return r.returncode == 0 and LAUNCHER.exists()
 
 
+def _in_protected_folder():
+    """macOS stops background apps (like the ClipForge app) from reading Downloads, Documents and Desktop."""
+    try:
+        parts = APP_ROOT.relative_to(Path.home()).parts
+    except ValueError:
+        return False
+    return bool(parts) and (parts[0] in ("Downloads", "Documents", "Desktop") or "Mobile Documents" in parts)
+
+
+@app.post("/api/relocate")
+def relocate(request: Request, user=Depends(current_user)):
+    """Move the ClipForge folder to ~/ClipForge and restart from there (the fix for the app not opening)."""
+    if request.headers.get("x-clipforge") != "1":
+        raise HTTPException(403, "Not allowed.")
+    dest = Path.home() / "ClipForge"
+    if sys.platform != "darwin" or not _in_protected_folder():
+        raise HTTPException(400, "ClipForge is already in a good place.")
+    if dest.exists():
+        raise HTTPException(400, f"{dest} already exists. Rename or remove it first.")
+    import tempfile
+    script = Path(tempfile.gettempdir()) / "clipforge_move_home.sh"
+    shutil.copyfile(APP_ROOT / "move_home.sh", script)
+    subprocess.Popen(["bash", str(script), str(APP_ROOT), str(dest), str(PORT)], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+    return {"ok": True, "to": str(dest)}
+
+
 @app.get("/api/launcher")
 def launcher_status(user=Depends(current_user)):
     exe = LAUNCHER / "Contents" / "MacOS" / "ClipForge"
@@ -576,6 +604,7 @@ def launcher_status(user=Depends(current_user)):
             "folder": str(APP_ROOT), "launcher_ok": exe.exists() and "launcher-v2" in exe.read_text(errors="ignore")
             if exe.exists() else False, "has_launch_sh": (APP_ROOT / "launch.sh").exists(),
             "has_venv": (APP_ROOT / ".venv" / "bin" / "python").exists(), "port": PORT,
+            "protected": _in_protected_folder(), "new_home": str(Path.home() / "ClipForge"),
             "launcher_log": tail(Path.home() / "Library" / "Logs" / "ClipForge-launcher.log"),
             "server_log": tail(APP_ROOT / "data" / "server.log")}
 

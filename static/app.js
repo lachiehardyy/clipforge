@@ -784,7 +784,24 @@ function launcherCard() {
       h('div', { class: 'stack', style: 'gap:6px;font-size:13px' }, rows.map(r => h('div', null, h('strong', null, r[0] + ': '), h('span', { style: 'word-break:break-all' }, r[1]))),
         st.launcher_log && h('pre', { style: 'white-space:pre-wrap;font-size:12px;max-height:160px;overflow:auto' }, 'Launcher log:\n' + st.launcher_log),
         st.server_log && h('pre', { style: 'white-space:pre-wrap;font-size:12px;max-height:160px;overflow:auto' }, 'Server log:\n' + st.server_log)));
-    box.replaceChildren(h('h2', null, 'Open ClipForge without Terminal'), msg, h('div', { class: 'row' }, btn), details);
+    let fix = null;
+    if (st.protected) {
+      const fixBtn = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        if (!confirm('ClipForge will restart and move itself to ' + st.new_home + '. Your clips and accounts move with it. This takes about a minute. Continue?')) return;
+        fixBtn.disabled = true;
+        try {
+          const r = await fetch('/api/relocate', { method: 'POST', headers: { 'X-ClipForge': '1' }, credentials: 'same-origin' });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Failed');
+          appEl.replaceChildren(h('div', { class: 'auth-form', style: 'min-height:100vh' }, h('div', { class: 'stack', style: 'max-width:420px' }, h('h2', null, 'Moving ClipForge…'),
+            h('p', { class: 'muted' }, 'ClipForge is moving to a place macOS lets it start from. It will reopen in Chrome by itself in about a minute. If it doesn’t, press Cmd + Space, type ClipForge and press Enter. You can then close Terminal.'))));
+        } catch (ex) { toast(ex.message, true); fixBtn.disabled = false; }
+      } }, 'Fix it: move ClipForge to a safe place');
+      fix = h('div', { class: 'stack', style: 'gap:8px;border:1px solid var(--danger);border-radius:12px;padding:14px' },
+        h('strong', null, 'This is why the app won’t open on its own'),
+        h('p', { class: 'small muted' }, 'ClipForge is in your Downloads, Documents or Desktop folder. macOS blocks background apps from reading those folders, so the ClipForge app can’t start it (Terminal is allowed, which is why that works). Moving it fixes this.'),
+        fixBtn);
+    }
+    box.replaceChildren(h('h2', null, 'Open ClipForge without Terminal'), fix, msg, h('div', { class: 'row' }, btn), details);
   })();
   return box;
 }
