@@ -18,11 +18,14 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Respon
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+import api2
 import captions
 import db
 import engine
+import monitor
 import pipeline
 import publish
+import rules
 import updater
 
 HERE = Path(__file__).parent
@@ -50,13 +53,16 @@ def _refresh_downloader():
 
 
 threading.Thread(target=_refresh_downloader, daemon=True).start()
+if not os.environ.get("CLIPFORGE_NO_MONITOR"):
+    monitor.start()
 
 app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
 _oauth_states = {}
 
-SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token"}
+SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret"}
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
-                "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token"}
+                "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
+                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes"}
 
 
 # ------------------------------------------------------------ auth
@@ -185,6 +191,8 @@ def _project_json(p, with_clips=False):
     out = {k: p[k] for k in ("id", "title", "source", "kind", "status", "progress", "message",
                              "duration", "error", "created")}
     out["opts"] = json.loads(p["options"] or "{}")
+    out["creator_id"], out["creator_name"], out["platform"] = p.get("creator_id"), p.get("creator_name"), p.get("platform")
+    out["campaign_id"], out["stream_id"], out["profile_id"] = p.get("campaign_id"), p.get("stream_id"), p.get("profile_id")
     out["has_thumb"] = bool(p["thumb"])
     out["analyzed"] = list(_analyzed(p))
     out["timings"] = json.loads(p["timings"]) if p.get("timings") else None
@@ -203,7 +211,10 @@ def _clip_json(c):
             "captions": bool(c["captions"]), "status": c["status"], "error": c["error"],
             "version": c["version"], "has_thumb": bool(c["thumb"]), "w": c.get("w"), "h": c.get("h"),
             "used": c.get("used"), "cap": json.loads(c["cap"]) if c.get("cap") else None,
-            "cards": json.loads(c["cards"]) if c.get("cards") else []}
+            "cards": json.loads(c["cards"]) if c.get("cards") else [], "decision": c.get("decision"),
+            "qa": c.get("qa"), "checks": json.loads(c["checks"]) if c.get("checks") else [],
+            "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
+            "project_id": c.get("project_id")}
 
 
 def _clean_opts(o):
@@ -217,6 +228,21 @@ def _clean_opts(o):
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8],
             "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True))}
+
+
+def _with_context(user, body, opts):
+    """Add the chosen campaign / instruction profile (if any) to a new project's settings."""
+    camp = db.q("SELECT * FROM campaigns WHERE id=? AND user_id=?", (body.get("campaign_id"), user["id"]), one=True) \
+        if str(body.get("campaign_id") or "").isdigit() else None
+    prof = db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (body.get("profile_id"), user["id"]), one=True) \
+        if str(body.get("profile_id") or "").isdigit() else None
+    if not camp and not prof:
+        return opts, None, None
+    ctx = {"user_id": user["id"], "creator": None, "campaign": camp, "profile": prof or (
+        db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (camp.get("profile_id"), user["id"]), one=True)
+        if camp and camp.get("profile_id") else None), "extra": ""}
+    return rules.project_options(user["id"], ctx, opts.get("brief", ""), base=opts), (camp or {}).get("id"), \
+        (ctx["profile"] or {}).get("id")
 
 
 def _clean_cards(raw, limit=120.0):
@@ -249,29 +275,33 @@ async def project_from_url(request: Request, user=Depends(current_user)):
     if not body.get("rights"):
         raise HTTPException(400, "Confirm you have the right to clip this video.")
     opts = _clean_opts(body.get("options") or {})
-    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created) "
-               "VALUES(?,?,?,?,?,?,?,?,?)",
-               (user["id"], url, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time()))
+    opts, camp_id, prof_id = _with_context(user, body, opts)
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+               "campaign_id, profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (user["id"], url, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time(),
+                camp_id, prof_id))
     pipeline.submit(pipeline.run_project, pid)
     return {"id": pid}
 
 
 @app.post("/api/projects/upload")
 async def project_from_upload(file: UploadFile = File(...), options: str = Form("{}"), rights: str = Form(""),
-                              user=Depends(current_user)):
+                              campaign_id: str = Form(""), profile_id: str = Form(""), user=Depends(current_user)):
     if rights != "1":
         raise HTTPException(400, "Confirm you have the right to clip this video.")
     try:
         opts = _clean_opts(json.loads(options))
     except ValueError:
         opts = _clean_opts({})
+    opts, camp_id, prof_id = _with_context(user, {"campaign_id": campaign_id, "profile_id": profile_id}, opts)
     name = Path(file.filename or "video").name
     ext = Path(name).suffix.lower()
     if ext not in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts"):
         raise HTTPException(400, "Upload a video file (mp4, mov, mkv, webm…).")
-    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created) "
-               "VALUES(?,?,?,?,?,?,?,?,?)",
-               (user["id"], name, name, "file", "queued", 0, "Waiting to start…", json.dumps(opts), time.time()))
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+               "campaign_id, profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (user["id"], name, name, "file", "queued", 0, "Waiting to start…", json.dumps(opts), time.time(),
+                camp_id, prof_id))
     pdir = pipeline.project_dir(pid)
     pdir.mkdir(parents=True, exist_ok=True)
     dest = pdir / f"source{ext}"
@@ -312,6 +342,9 @@ def delete_project(pid: int, user=Depends(current_user)):
         pipeline.cancel(pid)
         db.update("projects", pid, status="cancelling", message="Cancelling…")
         return {"ok": True, "cancelling": True}
+    monitor.project_removed(pid)
+    db.x("DELETE FROM feedback WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
+    db.x("DELETE FROM clip_versions WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
     db.x("DELETE FROM projects WHERE id=?", (pid,))
@@ -369,6 +402,31 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
     extra = {"transcript": text} if text else {}
     if "cards" in body:
         extra["cards"] = json.dumps(_clean_cards(body["cards"], t1 - t0 + 1))
+    pipeline.snapshot_current(cid)          # keep the render you have now so you can go back to it
+    if "wm" in body:
+        wm = body["wm"]
+        if wm is None or wm == "inherit":
+            extra["wm"] = None
+        elif isinstance(wm, dict) and wm.get("mode") == "off":
+            extra["wm"] = json.dumps({"mode": "off"})
+        elif isinstance(wm, dict) and wm.get("mode") == "on":
+            if not db.q("SELECT id FROM watermarks WHERE id=? AND user_id=?", (wm.get("id"), user["id"]), one=True):
+                raise HTTPException(400, "Pick one of your watermarks.")
+            clean = {"mode": "on", "id": int(wm["id"])}
+            if wm.get("pos") in rules.POSITIONS:
+                clean["pos"] = wm["pos"]
+            for k, lo, hi in (("size", 0.05, 0.9), ("opacity", 0.05, 1.0), ("start", 0, 3600), ("duration", 0, 3600)):
+                if wm.get(k) not in (None, ""):
+                    try:
+                        clean[k] = max(lo, min(hi, float(wm[k])))
+                    except (TypeError, ValueError):
+                        pass
+            extra["wm"] = json.dumps(clean)
+    if "cap_pos" in body:
+        try:
+            extra["cap_pos"] = None if body["cap_pos"] in (None, "") else int(max(5, min(70, float(body["cap_pos"]))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Caption position must be a number.")
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
@@ -386,6 +444,9 @@ async def refind(pid: int, request: Request, user=Depends(current_user)):
     body = await request.json()
     keep = {k: v for k, v in _clean_opts({**json.loads(p["options"] or "{}"), **body}).items()
             if k in ("brief", "count", "target", "layout", "cards", "captions")}
+    ctx = rules.context_for_project(p)
+    if ctx["campaign"] or ctx["profile"] or ctx["extra"]:      # the saved instructions stay; your note is added to them
+        keep["brief"] = rules.brief_text(ctx, str(body.get("brief") or "").strip()[:1500])
     db.update("projects", pid, status="analyzing", progress=0.1, message="Looking again with your notes…", error=None)
     pipeline.submit(pipeline.run_refind, pid, keep)
     return {"ok": True}
@@ -411,6 +472,9 @@ def _media(rel, ctype, filename=None):
     if DATA not in path.parents or not path.exists():
         raise HTTPException(404, "File not found.")
     return FileResponse(path, media_type=ctype, filename=filename)
+
+
+api2.register(app, current_user, _clip_json, _project_json, DATA, _media)
 
 
 @app.get("/media/clip/{cid}")
@@ -514,6 +578,13 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
     platforms = [p for p in body.get("platforms", []) if p in publish.PLATFORMS]
     if not platforms:
         raise HTTPException(400, "Pick at least one platform.")
+    if c.get("qa") == "fail" and not body.get("override"):
+        raise HTTPException(400, "This clip doesn't meet its campaign's rules yet. Fix the items marked in red, or publish anyway.")
+    proj = db.get_project(c["project_id"])
+    for p in platforms:
+        ok, why = rules.platform_allowed(proj, p)
+        if not ok and not body.get("override"):
+            raise HTTPException(400, why)
     for p in platforms:
         if not db.get_connection(user["id"], p):
             raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")
@@ -643,7 +714,7 @@ def index():
     # the version in the file addresses forces the browser to fetch fresh files after every update
     v = updater.current_version()
     html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
-    html = html.replace("/static/style.css", f"/static/style.css?v={v}").replace("/static/app.js", f"/static/app.js?v={v}")
+    html = html.replace("/static/style.css", f"/static/style.css?v={v}").replace("/static/app.js", f"/static/app.js?v={v}").replace("/static/app2.js", f"/static/app2.js?v={v}")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 

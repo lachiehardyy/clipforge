@@ -588,7 +588,7 @@ def score_candidate(c, target, trend_re, tl=None, brief=None):
     c["subs"] = subs
     c["reasons"] = reasons[:5]
     c["flags"] = flags[:3]
-    c["total"] = _clamp(sum(subs[k] * w for k, w in WEIGHTS.items()))
+    c["total"] = _clamp(sum(subs[k] * w for k, w in ((brief or {}).get("weights") or WEIGHTS).items()))
     c["auto_title"] = make_title(c)
     return c
 

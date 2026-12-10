@@ -52,6 +52,14 @@ Each clip gets four sub-scores and a weighted total:
 
 It is an estimate from the transcript, not a prediction of views. It can't see the visuals or how a creator's audience behaves. Use it to shortlist, then trust your eye. For a second opinion, install [Ollama](https://ollama.com), run `ollama pull llama3.1:8b`, and enter that name in **Settings**.
 
+## Creators, campaigns and the library
+- **Creators** monitors streamers on Kick, Twitch and YouTube. Platform support: YouTube and Twitch replays are downloaded with yt-dlp (Twitch listing can use the official API if you add free keys in Settings). Kick has no official video API, so it is best effort. When a platform blocks a download, upload the video yourself.
+- Nothing downloads automatically until you confirm you have permission for that creator. A campaign listing is not permission.
+- The daily scan (Perth time) only runs while ClipForge is open and catches up the next time you open it.
+- **Campaigns** hold rules (length, hashtags, attribution, watermark, instructions). Clips are checked against them. Editing and content rules are listed on each clip for you to confirm by eye, as a program can't judge them.
+- **Library** lists all clips. Approving and rejecting teaches ClipForge simple word and score patterns. It is a nudge, not a guarantee.
+- Not built yet: removing dead air and jump cuts automatically, background-noise reduction, caption fonts and colours, and understanding what is on screen (picking moments from the picture).
+
 ## Publish to YouTube and TikTok
 
 Open **Connections**. You bring your own developer keys from each platform (free), which is why there are no per-post fees. Each card lists the steps and shows the exact redirect address to register.

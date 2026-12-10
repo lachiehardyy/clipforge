@@ -1,0 +1,567 @@
+"""API for creators, streams, campaigns, instruction profiles, watermarks, the clip library, approve/reject and learning."""
+import json
+import re
+import threading
+import time
+from datetime import datetime
+
+from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+
+import db
+import monitor
+import rules
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _own(table, rid, user):
+    row = db.q(f"SELECT * FROM {table} WHERE id=? AND user_id=?", (rid, user["id"]), one=True)
+    if not row:
+        raise HTTPException(404, "Not found.")
+    return row
+
+
+def _fk(table, rid, user, what):
+    """An optional reference to one of this person's own rows (or None)."""
+    if rid in (None, "", 0, "0"):
+        return None
+    try:
+        rid = int(rid)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"Pick a valid {what}.")
+    if not db.q(f"SELECT id FROM {table} WHERE id=? AND user_id=?", (rid, user["id"]), one=True):
+        raise HTTPException(400, f"That {what} no longer exists.")
+    return rid
+
+
+def _num(v, lo, hi, default):
+    try:
+        return max(lo, min(hi, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def stream_json(s):
+    return {k: s[k] for k in ("id", "title", "url", "started", "duration", "state", "status", "project_id", "error",
+                              "attempts", "next_try", "platform")}
+
+
+def creator_json(c):
+    latest = db.q("SELECT * FROM streams WHERE creator_id=? ORDER BY COALESCE(started, found) DESC LIMIT 1", (c["id"],), one=True)
+    n_done = db.q("SELECT COUNT(*) AS n FROM streams WHERE creator_id=? AND status='done'", (c["id"],), one=True)["n"]
+    st = db.get_settings(c["user_id"])
+    hour = st.get("scan_hour")
+    hour = int(hour) if str(hour or "").isdigit() and int(hour) < 24 else monitor.DEFAULT_SCAN_HOUR
+    out = {k: c[k] for k in ("id", "name", "platform", "handle", "url", "channel_id", "status", "permission",
+                             "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
+                             "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
+    out["automation"] = monitor.AUTOMATION[c["platform"]]
+    out["latest"] = stream_json(latest) if latest else None
+    out["processed"] = n_done
+    out["next_scan"] = c["next_retry"] or (monitor.next_scan(time.time(), hour) if c["status"] == "active" else None)
+    out["busy"] = c["id"] in monitor._scan_busy
+    return out
+
+
+def register(app, current_user, clip_json, project_json, DATA, media):
+    # ------------------------------------------------------------------ monitor summary + inbox
+    @app.get("/api/monitor")
+    def monitor_info(user=Depends(current_user)):
+        st = db.get_settings(user["id"])
+        hour = st.get("scan_hour")
+        hour = int(hour) if str(hour or "").isdigit() and int(hour) < 24 else monitor.DEFAULT_SCAN_HOUR
+        return {"tz": "Australia/Perth", "scan_hour": hour, "next_scan": monitor.next_scan(time.time(), hour),
+                "next_scan_text": monitor.perth_str(monitor.next_scan(time.time(), hour)),
+                "platforms": monitor.AUTOMATION, "twitch_api": bool(st.get("twitch_client_id") and st.get("twitch_client_secret")),
+                "min_minutes": float(st.get("min_stream_minutes") or monitor.DEFAULT_MIN_MIN),
+                "unread": db.q("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND seen=0", (user["id"],), one=True)["n"]}
+
+    @app.get("/api/notifications")
+    def notifications(user=Depends(current_user)):
+        return db.q("SELECT id, text, link, seen, created FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30",
+                    (user["id"],))
+
+    @app.post("/api/notifications/seen")
+    def notifications_seen(user=Depends(current_user)):
+        db.x("UPDATE notifications SET seen=1 WHERE user_id=?", (user["id"],))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ creators
+    @app.get("/api/creators")
+    def list_creators(user=Depends(current_user)):
+        return [creator_json(c) for c in db.q("SELECT * FROM creators WHERE user_id=? ORDER BY id", (user["id"],))]
+
+    def _scan_bg(cid):
+        threading.Thread(target=monitor.scan_creator, args=(cid, True), daemon=True).start()
+
+    @app.post("/api/creators")
+    async def add_creator(request: Request, user=Depends(current_user)):
+        body = await request.json()
+        try:
+            plat, handle, url = monitor.parse_creator(body.get("name") or body.get("url"), body.get("platform"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if db.q("SELECT id FROM creators WHERE user_id=? AND platform=? AND LOWER(handle)=?",
+                (user["id"], plat, handle.lower()), one=True):
+            raise HTTPException(400, "You already added that creator.")
+        st = db.get_settings(user["id"])
+        info, problem = monitor.identify(plat, handle, url, st)
+        verified = 1 if info else 0
+        if problem and problem[0] == "notfound":
+            raise HTTPException(400, problem[1])
+        info = info or {}
+        cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, "
+                   "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (user["id"], info.get("name") or body.get("display") or handle.lstrip("@"), plat, handle, url,
+                    str(info["channel_id"]) if info.get("channel_id") else None, "active",
+                    1 if body.get("permission") else 0, str(body.get("permission_note") or "")[:400],
+                    0 if body.get("auto") is False else 1,
+                    _fk("campaigns", body.get("campaign_id"), user, "campaign"),
+                    _fk("profiles", body.get("profile_id"), user, "instruction profile"),
+                    _fk("watermarks", body.get("watermark_id"), user, "watermark"),
+                    str(body.get("instructions") or "")[:2000], verified, time.time()))
+        _scan_bg(cid)          # a new creator is monitored straight away
+        out = creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
+        out["warning"] = None if verified else (problem[1] if problem else "Could not confirm the account yet.")
+        return out
+
+    @app.patch("/api/creators/{cid}")
+    async def patch_creator(cid: int, request: Request, user=Depends(current_user)):
+        c = _own("creators", cid, user)
+        b = await request.json()
+        f = {}
+        if "name" in b:
+            f["name"] = str(b["name"]).strip()[:80] or c["name"]
+        if b.get("status") in ("active", "paused"):
+            f["status"] = b["status"]
+        if "permission" in b:
+            f["permission"] = 1 if b["permission"] else 0
+        if "permission_note" in b:
+            f["permission_note"] = str(b["permission_note"])[:400]
+        if "auto" in b:
+            f["auto"] = 1 if b["auto"] else 0
+        if "instructions" in b:
+            f["instructions"] = str(b["instructions"])[:2000]
+        for key, table, what in (("campaign_id", "campaigns", "campaign"), ("profile_id", "profiles", "instruction profile"),
+                                 ("watermark_id", "watermarks", "watermark")):
+            if key in b:
+                f[key] = _fk(table, b[key], user, what)
+        if f.get("permission") and not (f.get("permission_note") or c["permission_note"]):
+            f["permission_note"] = "Confirmed by you on " + datetime.now().strftime("%d %b %Y")
+        if f:
+            db.update("creators", cid, **f)
+        if f.get("status") == "active" and c["status"] != "active" or ("permission" in f and f["permission"]):
+            _scan_bg(cid)
+        return creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
+
+    @app.delete("/api/creators/{cid}")
+    def delete_creator(cid: int, user=Depends(current_user)):
+        """Stop monitoring. Projects and clips made from this creator's streams are kept."""
+        _own("creators", cid, user)
+        db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
+        db.x("DELETE FROM creators WHERE id=?", (cid,))
+        return {"ok": True}
+
+    @app.post("/api/creators/{cid}/scan")
+    def scan_one(cid: int, user=Depends(current_user)):
+        _own("creators", cid, user)
+        if cid in monitor._scan_busy:
+            return {"busy": True}
+        _scan_bg(cid)
+        return {"started": True}
+
+    @app.post("/api/creators/scan")
+    def scan_every(user=Depends(current_user)):
+        ids = [c["id"] for c in db.q("SELECT id FROM creators WHERE user_id=? AND status='active'", (user["id"],))]
+        for i in ids:
+            _scan_bg(i)
+        return {"started": len(ids)}
+
+    @app.get("/api/creators/{cid}/streams")
+    def creator_streams(cid: int, user=Depends(current_user)):
+        _own("creators", cid, user)
+        rows = db.q("SELECT * FROM streams WHERE creator_id=? ORDER BY COALESCE(started, found) DESC LIMIT 30", (cid,))
+        return [stream_json(s) for s in rows]
+
+    @app.post("/api/streams/{sid}/process")
+    async def process_stream(sid: int, request: Request, user=Depends(current_user)):
+        s = _own("streams", sid, user)
+        body = await request.json()
+        if not body.get("rights"):
+            raise HTTPException(400, "Confirm you have permission to clip this stream.")
+        if s["state"] == "live":
+            raise HTTPException(400, "This stream is still live. Try again once it has ended and the replay is up.")
+        if s["state"] == "upcoming":
+            raise HTTPException(400, "This stream has not started yet.")
+        if s["project_id"] and db.get_project(s["project_id"]):
+            raise HTTPException(400, "This stream has already been processed.")
+        pid = monitor.queue_stream(sid)
+        return {"project_id": pid}
+
+    @app.post("/api/streams/{sid}/retry")
+    def retry_stream(sid: int, user=Depends(current_user)):
+        _own("streams", sid, user)
+        monitor.retry_now(sid)
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ campaigns
+    def campaign_json(c):
+        crs = db.q("SELECT id, name, platform FROM creators WHERE campaign_id=? AND user_id=?", (c["id"], c["user_id"]))
+        n = db.q("SELECT COUNT(*) AS n FROM clips k JOIN projects p ON p.id=k.project_id WHERE p.campaign_id=?",
+                 (c["id"],), one=True)["n"]
+        out = {k: c[k] for k in ("id", "name", "url", "start_date", "end_date", "platforms", "min_len", "max_len",
+                                 "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
+                                 "instructions", "active")}
+        out["creators"] = crs
+        out["clips"] = n
+        return out
+
+    def _campaign_fields(b, user, partial):
+        f = {}
+        for k, lim in (("name", 120), ("url", 400), ("platforms", 120), ("attribution", 400), ("hashtags", 300),
+                       ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
+            if k in b or not partial:
+                f[k] = str(b.get(k) or "").strip()[:lim]
+        for k in ("start_date", "end_date"):
+            if k in b or not partial:
+                v = str(b.get(k) or "").strip()
+                if v and not DATE_RE.match(v):
+                    raise HTTPException(400, "Dates look like 2026-12-31.")
+                f[k] = v
+        for k in ("min_len", "max_len"):
+            if k in b or not partial:
+                f[k] = _num(b.get(k), 0, 600, 0) if b.get(k) not in (None, "") else 0
+        if "active" in b:
+            f["active"] = 1 if b["active"] else 0
+        if "watermark_id" in b or not partial:
+            f["watermark_id"] = _fk("watermarks", b.get("watermark_id"), user, "watermark")
+        if "profile_id" in b or not partial:
+            f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
+        return f
+
+    @app.get("/api/campaigns")
+    def list_campaigns(user=Depends(current_user)):
+        return [campaign_json(c) for c in db.q("SELECT * FROM campaigns WHERE user_id=? ORDER BY id", (user["id"],))]
+
+    @app.post("/api/campaigns")
+    async def add_campaign(request: Request, user=Depends(current_user)):
+        f = _campaign_fields(await request.json(), user, False)
+        if not f["name"]:
+            raise HTTPException(400, "Give the campaign a name.")
+        if f["min_len"] and f["max_len"] and f["min_len"] > f["max_len"]:
+            raise HTTPException(400, "The minimum length is longer than the maximum.")
+        cid = db.x("INSERT INTO campaigns(user_id, " + ", ".join(f) + ", created) VALUES(?," + ",".join("?" * len(f)) + ",?)",
+                   (user["id"], *f.values(), time.time()))
+        return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+
+    @app.patch("/api/campaigns/{cid}")
+    async def patch_campaign(cid: int, request: Request, user=Depends(current_user)):
+        c = _own("campaigns", cid, user)
+        f = _campaign_fields(await request.json(), user, True)
+        lo, hi = f.get("min_len", c["min_len"]), f.get("max_len", c["max_len"])
+        if lo and hi and lo > hi:
+            raise HTTPException(400, "The minimum length is longer than the maximum.")
+        if "name" in f and not f["name"]:
+            raise HTTPException(400, "Give the campaign a name.")
+        if f:
+            db.update("campaigns", cid, **f)
+        return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+
+    @app.delete("/api/campaigns/{cid}")
+    def delete_campaign(cid: int, user=Depends(current_user)):
+        _own("campaigns", cid, user)
+        db.x("UPDATE creators SET campaign_id=NULL WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
+        db.x("DELETE FROM campaigns WHERE id=?", (cid,))
+        return {"ok": True}
+
+    @app.post("/api/campaigns/{cid}/creators")
+    async def campaign_creators(cid: int, request: Request, user=Depends(current_user)):
+        """Choose which creators belong to this campaign. They start being monitored with its rules;
+        optionally everyone else is paused (switching campaigns)."""
+        _own("campaigns", cid, user)
+        b = await request.json()
+        ids = {int(i) for i in (b.get("creator_ids") or []) if str(i).isdigit()}
+        mine = {c["id"]: c for c in db.q("SELECT * FROM creators WHERE user_id=?", (user["id"],))}
+        for i, c in mine.items():
+            if i in ids:
+                db.update("creators", i, campaign_id=cid, status="active")
+                if c["campaign_id"] != cid or c["status"] != "active":
+                    _scan_bg(i)
+            else:
+                if c["campaign_id"] == cid:
+                    db.update("creators", i, campaign_id=None)
+                if b.get("pause_others"):
+                    db.update("creators", i, status="paused")
+        return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+
+    # ------------------------------------------------------------------ instruction profiles
+    def profile_json(p):
+        out = {k: p[k] for k in ("id", "name", "instructions", "avoid")}
+        out["priorities"] = rules._j(p["priorities"], {})
+        out["used_by"] = db.q("SELECT COUNT(*) AS n FROM creators WHERE profile_id=?", (p["id"],), one=True)["n"] + \
+            db.q("SELECT COUNT(*) AS n FROM campaigns WHERE profile_id=?", (p["id"],), one=True)["n"]
+        return out
+
+    def _profile_fields(b, partial):
+        f = {}
+        for k, lim in (("name", 80), ("instructions", 3000), ("avoid", 1500)):
+            if k in b or not partial:
+                f[k] = str(b.get(k) or "").strip()[:lim]
+        if "priorities" in b or not partial:
+            pr = b.get("priorities") if isinstance(b.get("priorities"), dict) else {}
+            f["priorities"] = json.dumps({k: int(_num(v, 0, 3, 1)) for k, v in pr.items() if k in rules.PRIORITY_KEYS})
+        return f
+
+    @app.get("/api/profiles")
+    def list_profiles(user=Depends(current_user)):
+        return {"profiles": [profile_json(p) for p in db.q("SELECT * FROM profiles WHERE user_id=? ORDER BY id", (user["id"],))],
+                "priority_keys": rules.PRIORITY_KEYS}
+
+    @app.post("/api/profiles")
+    async def add_profile(request: Request, user=Depends(current_user)):
+        f = _profile_fields(await request.json(), False)
+        if not f["name"]:
+            raise HTTPException(400, "Give the profile a name.")
+        pid = db.x("INSERT INTO profiles(user_id, name, instructions, avoid, priorities, created) VALUES(?,?,?,?,?,?)",
+                   (user["id"], f["name"], f["instructions"], f["avoid"], f["priorities"], time.time()))
+        return profile_json(db.q("SELECT * FROM profiles WHERE id=?", (pid,), one=True))
+
+    @app.patch("/api/profiles/{pid}")
+    async def patch_profile(pid: int, request: Request, user=Depends(current_user)):
+        _own("profiles", pid, user)
+        f = _profile_fields(await request.json(), True)
+        if "name" in f and not f["name"]:
+            raise HTTPException(400, "Give the profile a name.")
+        if f:
+            db.update("profiles", pid, **f)
+        return profile_json(db.q("SELECT * FROM profiles WHERE id=?", (pid,), one=True))
+
+    @app.delete("/api/profiles/{pid}")
+    def delete_profile(pid: int, user=Depends(current_user)):
+        _own("profiles", pid, user)
+        db.x("UPDATE creators SET profile_id=NULL WHERE profile_id=? AND user_id=?", (pid, user["id"]))
+        db.x("UPDATE campaigns SET profile_id=NULL WHERE profile_id=? AND user_id=?", (pid, user["id"]))
+        db.x("DELETE FROM profiles WHERE id=?", (pid,))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ watermarks
+    def wm_json(w):
+        out = {k: w[k] for k in ("id", "name", "kind", "text", "size", "pos", "opacity", "start", "duration", "enabled")}
+        out["used_by"] = db.q("SELECT COUNT(*) AS n FROM creators WHERE watermark_id=?", (w["id"],), one=True)["n"] + \
+            db.q("SELECT COUNT(*) AS n FROM campaigns WHERE watermark_id=?", (w["id"],), one=True)["n"]
+        return out
+
+    def _wm_fields(b):
+        f = {"size": _num(b.get("size"), 0.05, 0.9, 0.25), "opacity": _num(b.get("opacity"), 0.05, 1.0, 0.8),
+             "start": _num(b.get("start"), 0, 3600, 0), "duration": _num(b.get("duration"), 0, 3600, 0),
+             "pos": b.get("pos") if b.get("pos") in rules.POSITIONS else "tr"}
+        if "enabled" in b:
+            f["enabled"] = 1 if str(b["enabled"]).lower() not in ("0", "false", "") else 0
+        return f
+
+    @app.get("/api/watermarks")
+    def list_watermarks(user=Depends(current_user)):
+        return [wm_json(w) for w in db.q("SELECT * FROM watermarks WHERE user_id=? ORDER BY id", (user["id"],))]
+
+    @app.post("/api/watermarks")
+    async def add_watermark(name: str = Form(""), kind: str = Form("image"), text: str = Form(""),
+                            size: str = Form("0.25"), pos: str = Form("tr"), opacity: str = Form("0.8"),
+                            start: str = Form("0"), duration: str = Form("0"), file: UploadFile = File(None),
+                            user=Depends(current_user)):
+        name = name.strip()[:80]
+        if not name:
+            raise HTTPException(400, "Give the watermark a name.")
+        f = _wm_fields({"size": size, "pos": pos, "opacity": opacity, "start": start, "duration": duration})
+        if kind == "text":
+            text = re.sub(r"\s+", " ", text).strip()[:60]
+            if not text:
+                raise HTTPException(400, "Type the watermark text.")
+            wid = db.x("INSERT INTO watermarks(user_id, name, kind, text, size, pos, opacity, start, duration, created) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?)", (user["id"], name, "text", text, f["size"], f["pos"], f["opacity"],
+                                                        f["start"], f["duration"], time.time()))
+        else:
+            if file is None or not file.filename:
+                raise HTTPException(400, "Choose a PNG file for the watermark.")
+            raw = file.file.read(6 * 1024 * 1024 + 1)
+            if len(raw) > 6 * 1024 * 1024:
+                raise HTTPException(400, "That image is over 6 MB. Use a smaller PNG.")
+            from io import BytesIO
+            from PIL import Image
+            try:
+                im = Image.open(BytesIO(raw))
+                if im.format != "PNG":
+                    raise ValueError
+                im = im.convert("RGBA")
+            except Exception:
+                raise HTTPException(400, "That isn't a PNG image. Export your logo as a transparent PNG.")
+            if im.width > 1200:
+                im = im.resize((1200, max(1, int(im.height * 1200 / im.width))))
+            wid = db.x("INSERT INTO watermarks(user_id, name, kind, size, pos, opacity, start, duration, created) "
+                       "VALUES(?,?,?,?,?,?,?,?,?)", (user["id"], name, "image", f["size"], f["pos"], f["opacity"],
+                                                     f["start"], f["duration"], time.time()))
+            rel = f"watermarks/wm_{wid}.png"
+            im.save(DATA / rel)
+            db.update("watermarks", wid, file=rel)
+        return wm_json(db.q("SELECT * FROM watermarks WHERE id=?", (wid,), one=True))
+
+    @app.patch("/api/watermarks/{wid}")
+    async def patch_watermark(wid: int, request: Request, user=Depends(current_user)):
+        w = _own("watermarks", wid, user)
+        b = await request.json()
+        merged = {**{k: w[k] for k in ("size", "pos", "opacity", "start", "duration")}, **b}
+        f = _wm_fields(merged)
+        if "enabled" in b:
+            f["enabled"] = 1 if b["enabled"] else 0
+        if "name" in b and str(b["name"]).strip():
+            f["name"] = str(b["name"]).strip()[:80]
+        if w["kind"] == "text" and "text" in b:
+            t = re.sub(r"\s+", " ", str(b["text"])).strip()[:60]
+            if not t:
+                raise HTTPException(400, "Type the watermark text.")
+            f["text"] = t
+        db.update("watermarks", wid, **f)
+        return wm_json(db.q("SELECT * FROM watermarks WHERE id=?", (wid,), one=True))
+
+    @app.delete("/api/watermarks/{wid}")
+    def delete_watermark(wid: int, user=Depends(current_user)):
+        w = _own("watermarks", wid, user)
+        db.x("UPDATE creators SET watermark_id=NULL WHERE watermark_id=? AND user_id=?", (wid, user["id"]))
+        db.x("UPDATE campaigns SET watermark_id=NULL WHERE watermark_id=? AND user_id=?", (wid, user["id"]))
+        if w["file"]:
+            (DATA / w["file"]).unlink(missing_ok=True)
+        db.x("DELETE FROM watermarks WHERE id=?", (wid,))
+        return {"ok": True}
+
+    @app.get("/media/watermark/{wid}")
+    def media_watermark(wid: int, user=Depends(current_user)):
+        w = _own("watermarks", wid, user)
+        path = rules.text_png(w["text"]) if w["kind"] == "text" else DATA / (w["file"] or "")
+        if not path or not path.exists():
+            raise HTTPException(404, "No image.")
+        return FileResponse(path, media_type="image/png")
+
+    # ------------------------------------------------------------------ library
+    def _day(s, end=False):
+        if not DATE_RE.match(s or ""):
+            return None
+        t = datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=monitor.PERTH).timestamp()
+        return t + 86400 if end else t
+
+    @app.get("/api/library")
+    def library(creator_id: int = 0, campaign_id: int = 0, status: str = "", q: str = "", date_from: str = "",
+                date_to: str = "", sort: str = "newest", limit: int = 60, offset: int = 0, user=Depends(current_user)):
+        where, args = ["p.user_id=?"], [user["id"]]
+        if creator_id:
+            where.append("p.creator_id=?"); args.append(creator_id)
+        if campaign_id:
+            where.append("p.campaign_id=?"); args.append(campaign_id)
+        if status == "approved":
+            where.append("c.decision='approved'")
+        elif status == "rejected":
+            where.append("c.decision='rejected'")
+        elif status == "pending":
+            where.append("c.decision IS NULL AND c.status='ready'")
+        elif status == "needs_fixes":
+            where.append("c.qa='fail'")
+        elif status in ("ready", "queued", "rendering", "error"):
+            where.append("c.status=?"); args.append(status)
+        if q.strip():
+            where.append("(c.title LIKE ? OR c.transcript LIKE ? OR p.title LIKE ?)")
+            args += [f"%{q.strip()}%"] * 3
+        d0, d1 = _day(date_from), _day(date_to, True)
+        if d0:
+            where.append("c.created>=?"); args.append(d0)
+        if d1:
+            where.append("c.created<?"); args.append(d1)
+        order = "c.score DESC, c.id DESC" if sort == "score" else "c.created DESC, c.id DESC"
+        base = ("FROM clips c JOIN projects p ON p.id=c.project_id LEFT JOIN creators cr ON cr.id=p.creator_id "
+                "LEFT JOIN campaigns cp ON cp.id=p.campaign_id WHERE " + " AND ".join(where))
+        total = db.q("SELECT COUNT(*) AS n " + base, args, one=True)["n"]
+        rows = db.q("SELECT c.*, p.title AS ptitle, p.id AS pid, p.creator_name AS pcname, p.platform AS pplat, "
+                    "cr.name AS cname, cr.platform AS cplat, cp.name AS campname " + base +
+                    f" ORDER BY {order} LIMIT ? OFFSET ?", [*args, max(1, min(limit, 200)), max(0, offset)])
+        out = []
+        for r in rows:
+            j = clip_json(r)
+            j.update(project_id=r["pid"], project_title=r["ptitle"], creator=r["cname"] or r["pcname"],
+                     platform=r["cplat"] or r["pplat"], campaign=r["campname"], created=r["created"])
+            out.append(j)
+        return {"total": total, "clips": out}
+
+    @app.delete("/api/clips/{cid}")
+    def delete_clip(cid: int, user=Depends(current_user)):
+        c = db.get_clip(cid, user["id"])
+        if not c:
+            raise HTTPException(404, "Clip not found.")
+        if c["status"] in ("queued", "rendering"):
+            raise HTTPException(400, "Wait for this clip to finish rendering first.")
+        for f in [c["file"], c["thumb"], *[v["file"] for v in db.q("SELECT file FROM clip_versions WHERE clip_id=?", (cid,))],
+                  *[v["thumb"] for v in db.q("SELECT thumb FROM clip_versions WHERE clip_id=?", (cid,))]]:
+            if f:
+                (DATA / f).unlink(missing_ok=True)
+        for t in ("feedback", "clip_versions", "publishes"):
+            db.x(f"DELETE FROM {t} WHERE clip_id=?", (cid,))
+        db.x("DELETE FROM clips WHERE id=?", (cid,))
+        return {"ok": True}
+
+    @app.post("/api/clips/{cid}/decision")
+    async def clip_decision(cid: int, request: Request, user=Depends(current_user)):
+        c = db.get_clip(cid, user["id"])
+        if not c:
+            raise HTTPException(404, "Clip not found.")
+        b = await request.json()
+        v = b.get("verdict")
+        if v not in ("approved", "rejected", "none"):
+            raise HTTPException(400, "Choose approve or reject.")
+        rules.record_feedback(c, user["id"], v, str(b.get("reason") or ""))
+        return {"ok": True, "decision": v if v != "none" else None}
+
+    @app.get("/api/learning")
+    def learning(user=Depends(current_user)):
+        L = rules.learned(user["id"])
+        L["reject_reasons"] = rules.REJECT_REASONS
+        return L
+
+    @app.delete("/api/learning")
+    def reset_learning(user=Depends(current_user)):
+        db.x("DELETE FROM feedback WHERE user_id=?", (user["id"],))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ render history
+    @app.get("/api/clips/{cid}/versions")
+    def clip_versions(cid: int, user=Depends(current_user)):
+        c = db.get_clip(cid, user["id"])
+        if not c:
+            raise HTTPException(404, "Clip not found.")
+        out = []
+        for v in db.q("SELECT * FROM clip_versions WHERE clip_id=? ORDER BY id DESC", (cid,)):
+            s = rules._j(v["settings"], {})
+            out.append({"id": v["id"], "version": v["version"], "created": v["created"], "current": v["file"] == c["file"],
+                        "start": s.get("t0"), "end": s.get("t1"), "layout": s.get("layout"),
+                        "watermark": bool(rules._j(s.get("wm"), None) and rules._j(s.get("wm"), {}).get("mode") == "on"),
+                        "exists": (DATA / v["file"]).exists()})
+        return out
+
+    @app.get("/media/clipversion/{vid}")
+    def media_version(vid: int, user=Depends(current_user)):
+        v = db.q("SELECT v.* FROM clip_versions v JOIN clips c ON c.id=v.clip_id JOIN projects p ON p.id=c.project_id "
+                 "WHERE v.id=? AND p.user_id=?", (vid, user["id"]), one=True)
+        if not v:
+            raise HTTPException(404, "Not found.")
+        return media(v["file"], "video/mp4")
+
+    @app.post("/api/clips/{cid}/revert")
+    async def clip_revert(cid: int, request: Request, user=Depends(current_user)):
+        import pipeline
+        if not db.get_clip(cid, user["id"]):
+            raise HTTPException(404, "Clip not found.")
+        b = await request.json()
+        try:
+            pipeline.revert_clip(cid, int(b.get("version_id")))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Pick a version.")
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}

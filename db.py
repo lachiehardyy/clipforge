@@ -32,9 +32,39 @@ CREATE TABLE IF NOT EXISTS clips(
 CREATE TABLE IF NOT EXISTS publishes(
   id INTEGER PRIMARY KEY, clip_id INTEGER NOT NULL, user_id INTEGER NOT NULL, platform TEXT,
   status TEXT, url TEXT, message TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS creators(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, platform TEXT, handle TEXT, url TEXT,
+  channel_id TEXT, status TEXT DEFAULT 'active', permission INTEGER DEFAULT 0, permission_note TEXT,
+  auto INTEGER DEFAULT 1, campaign_id INTEGER, profile_id INTEGER, watermark_id INTEGER, instructions TEXT,
+  last_check REAL, last_ok REAL, last_status TEXT, last_error TEXT, fails INTEGER DEFAULT 0, next_retry REAL,
+  verified INTEGER DEFAULT 0, created REAL);
+CREATE TABLE IF NOT EXISTS streams(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, creator_id INTEGER NOT NULL, platform TEXT, ext_id TEXT,
+  url TEXT, title TEXT, started REAL, duration REAL, state TEXT, status TEXT, project_id INTEGER, error TEXT,
+  attempts INTEGER DEFAULT 0, next_try REAL, found REAL, UNIQUE(user_id, platform, ext_id));
+CREATE TABLE IF NOT EXISTS campaigns(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, url TEXT, start_date TEXT, end_date TEXT,
+  platforms TEXT, min_len REAL, max_len REAL, watermark_id INTEGER, profile_id INTEGER, attribution TEXT,
+  hashtags TEXT, editing TEXT, restrictions TEXT, instructions TEXT, active INTEGER DEFAULT 1, created REAL);
+CREATE TABLE IF NOT EXISTS profiles(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, instructions TEXT, avoid TEXT,
+  priorities TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS watermarks(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, kind TEXT, text TEXT, file TEXT,
+  size REAL DEFAULT 0.25, pos TEXT DEFAULT 'tr', opacity REAL DEFAULT 0.8, start REAL DEFAULT 0,
+  duration REAL DEFAULT 0, enabled INTEGER DEFAULT 1, created REAL);
+CREATE TABLE IF NOT EXISTS feedback(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, clip_id INTEGER, creator_id INTEGER, verdict TEXT,
+  reason TEXT, transcript TEXT, subs TEXT, score INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS clip_versions(
+  id INTEGER PRIMARY KEY, clip_id INTEGER NOT NULL, version INTEGER, file TEXT, thumb TEXT, settings TEXT,
+  created REAL);
+CREATE TABLE IF NOT EXISTS notifications(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, text TEXT, link TEXT, seen INTEGER DEFAULT 0, created REAL);
 """
 
-TABLES = {"users", "projects", "clips", "publishes"}
+TABLES = {"users", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
+          "watermarks", "feedback", "clip_versions", "notifications"}
 
 
 def init(path):
@@ -47,7 +77,11 @@ def init(path):
     # columns added after the first release (safe to run every start)
     for table, col, decl in (("projects", "timings", "TEXT"), ("projects", "a0", "REAL"), ("projects", "a1", "REAL"),
                              ("clips", "w", "INTEGER"), ("clips", "h", "INTEGER"),
-                             ("clips", "used", "TEXT"), ("clips", "cap", "TEXT"), ("clips", "cards", "TEXT")):
+                             ("clips", "used", "TEXT"), ("clips", "cap", "TEXT"), ("clips", "cards", "TEXT"),
+                             ("projects", "creator_id", "INTEGER"), ("projects", "stream_id", "INTEGER"),
+                             ("projects", "campaign_id", "INTEGER"), ("projects", "creator_name", "TEXT"), ("projects", "platform", "TEXT"), ("projects", "profile_id", "INTEGER"),
+                             ("clips", "decision", "TEXT"), ("clips", "wm", "TEXT"), ("clips", "qa", "TEXT"),
+                             ("clips", "checks", "TEXT"), ("clips", "cap_pos", "INTEGER")):
         try:
             x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError:

@@ -571,9 +571,12 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
 LAYOUTS = ("auto", "crop", "blur", "split")
 
 
-def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None):
+def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
+                watermark=None, cap_pct=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
+    watermark: {path,size,pos,opacity,start,duration} burned in last, so it can be changed later by re-rendering.
+    cap_pct: caption height as a percent of the frame measured from the bottom (None = automatic).
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
     layout = layout if layout in LAYOUTS else "auto"
     if layout == "original":
@@ -611,16 +614,25 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         td = Path(td)
         if use_caps:
             # with a face camera below, the captions sit on the line between the game and the face
+            mv = int(SPLIT_BOT * 0.4) if layout == "split" else None
+            if cap_pct is not None:
+                mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
             build_ass(words if captions else [], cut_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=int(SPLIT_BOT * 0.4) if layout == "split" else None, cards=cards,
-                      card_y=SPLIT_TOP if layout == "split" else None)
-            graph = base + ";[base]ass=subs.ass[v]"
+                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None)
+            graph = base + ";[base]ass=subs.ass[v0]"
         else:
-            graph = base + ";[base]null[v]"
+            graph = base + ";[base]null[v0]"
+        wm_in = []
+        if watermark and Path(watermark["path"]).exists():
+            wm_in = ["-loop", "1", "-i", str(Path(watermark["path"]).resolve())]
+            graph += ";" + watermark_filter(watermark, dur)
+        else:
+            graph += ";[v0]null[v]"
+        af = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if has_filter("loudnorm") else []
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
-            cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()),
-                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", *enc,
+            cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in,
+                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", *enc, *af,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
                 run(cmd, cwd=td, cancel=cancel)
@@ -633,6 +645,18 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
     if (w, h) != (OUT_W, OUT_H):
         raise RuntimeError(f"The clip came out {w}x{h}, not {OUT_W}x{OUT_H} (9:16). It was not saved.")
     return layout
+
+
+def watermark_filter(wm, dur):
+    """ffmpeg graph piece: scale the watermark, set its opacity, overlay it at a grid position for a time window."""
+    mx, my_t, my_b = int(OUT_W * 0.04), int(OUT_H * 0.06), int(OUT_H * 0.10)
+    col = {"l": f"{mx}", "c": "(W-w)/2", "r": f"W-w-{mx}"}[wm["pos"][1]]
+    row = {"t": f"{my_t}", "m": "(H-h)/2", "b": f"H-h-{my_b}"}[wm["pos"][0]]
+    s0 = float(wm.get("start") or 0)
+    s1 = s0 + float(wm["duration"]) if wm.get("duration") else dur + 1
+    return (f"[1:v]format=rgba,scale=w={max(16, int(OUT_W * float(wm['size'])) // 2 * 2)}:h=-2,"
+            f"colorchannelmixer=aa={float(wm['opacity']):.2f}[wmk];"
+            f"[v0][wmk]overlay=x={col}:y={row}:enable='between(t,{s0:.2f},{s1:.2f})':shortest=1:format=auto[v]")
 
 
 def thumbnail(video, at, out_path, width=360):

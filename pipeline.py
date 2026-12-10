@@ -10,6 +10,7 @@ from pathlib import Path
 import db
 import captions
 import engine
+import rules
 import scoring
 
 DATA = None
@@ -20,6 +21,7 @@ def init(data_dir):
     global DATA
     DATA = Path(data_dir)
     (DATA / "projects").mkdir(parents=True, exist_ok=True)
+    rules.init(DATA)
     # anything that was mid-flight when the app closed can't resume
     for p in db.q("SELECT id FROM projects WHERE status NOT IN ('done','error')"):
         db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",
@@ -41,6 +43,13 @@ def is_cancelled(pid):
 
 
 def _discard(pid):
+    try:
+        import monitor
+        monitor.project_removed(pid)
+    except Exception:
+        traceback.print_exc()
+    db.x("DELETE FROM feedback WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
+    db.x("DELETE FROM clip_versions WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
     db.x("DELETE FROM projects WHERE id=?", (pid,))
@@ -111,6 +120,15 @@ def run_project(pid):
     except Exception as e:
         traceback.print_exc()
         db.update("projects", pid, status="error", error=str(e)[:600], message="Failed")
+    _tell_monitor()
+
+
+def _tell_monitor():
+    try:
+        import monitor
+        monitor.reconcile()
+    except Exception:
+        traceback.print_exc()
 
 
 def _existing_source(pdir):
@@ -295,8 +313,19 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
     """Find the moments worth clipping. Uses what is said, how loud it is, and what the creator asked for."""
     target = float(opts.get("target") or 30)
     brief = scoring.parse_brief(opts.get("brief") or "")
+    prow = db.get_project(pid) or {}
+    for k, lvl in (opts.get("priorities") or {}).items():       # priorities from the instruction profile
+        if k in brief["style"] and str(lvl).isdigit():
+            brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
+    brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
     tl = scoring.build_timeline(words, _load_energy(pdir), brief["style"], t_end=r1)
-    cands = scoring.build_candidates(words, max(8.0, target * 0.35), target * 1.7, tl)
+    lo_len, hi_len = max(8.0, target * 0.35), target * 1.7
+    if opts.get("min_len"):
+        lo_len = max(lo_len, float(opts["min_len"]))
+    if opts.get("max_len"):          # a campaign's maximum is a hard limit
+        hi_len = float(opts["max_len"]) - 0.6          # (the render adds a half-second tail)
+        lo_len = min(lo_len, hi_len * 0.6)
+    cands = scoring.build_candidates(words, lo_len, hi_len, tl)
     if exclude:
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
     if not cands:
@@ -389,7 +418,38 @@ def run_refind(pid, new_opts):
 
 # ---------------------------------------------------------------- clip rendering
 
+KEEP_VERSIONS = 6
+
+
+def _settings_of(c):
+    return {"t0": c["t0"], "t1": c["t1"], "layout": c["layout"], "captions": c["captions"], "cards": c.get("cards"),
+            "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used")}
+
+
+def snapshot_current(cid):
+    """Record the render a clip has right now as a version (once), before it is replaced."""
+    c = db.get_clip(cid)
+    if not c or not c["file"]:
+        return
+    if db.q("SELECT id FROM clip_versions WHERE clip_id=? AND file=?", (cid, c["file"]), one=True):
+        return
+    db.x("INSERT INTO clip_versions(clip_id, version, file, thumb, settings, created) VALUES(?,?,?,?,?,?)",
+         (cid, c["version"] or 1, c["file"], c["thumb"], json.dumps(_settings_of(c)), time.time()))
+
+
+def _prune_versions(cid):
+    c = db.get_clip(cid)
+    rows = db.q("SELECT * FROM clip_versions WHERE clip_id=? ORDER BY id DESC", (cid,))
+    for r in rows[KEEP_VERSIONS:]:
+        if r["file"] != c["file"]:
+            for f in (r["file"], r["thumb"]):
+                if f:
+                    (DATA / f).unlink(missing_ok=True)
+            db.x("DELETE FROM clip_versions WHERE id=?", (r["id"],))
+
+
 def render_clip_row(cid):
+    snapshot_current(cid)
     c = db.get_clip(cid)
     p = db.get_project(c["project_id"])
     pdir = project_dir(p["id"])
@@ -402,24 +462,62 @@ def render_clip_row(cid):
             words = [w for w in json.loads(tp.read_text()) if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)
-        out = cdir / f"{cid}.mp4"
+        top = db.q("SELECT MAX(version) AS v FROM clip_versions WHERE clip_id=?", (cid,), one=True)["v"] or 0
+        ver = max(c["version"] or 0, top) + 1          # always a new number, even after going back to an older version
+        out = cdir / f"{cid}_v{ver}.mp4"
         try:
             cards = json.loads(c.get("cards") or "[]")
         except Exception:
             cards = []
+        wm = rules.watermark_spec(c, p)       # applied last, so changing it later only needs a re-render
         used = engine.render_clip(src, c["t0"], c["t1"], words, out, c["layout"], bool(c["captions"]),
-                                  cancel=lambda: p["id"] in _cancelled, cards=cards)
+                                  cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
+                                  cap_pct=c.get("cap_pos"))
         w, h, _ = engine.probe(out)
-        thumb = cdir / f"{cid}.jpg"
+        thumb = cdir / f"{cid}_v{ver}.jpg"
         try:
             engine.thumbnail(out, (c["t1"] - c["t0"]) * 0.3, thumb)
         except Exception:
             pass
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h, used=used,
-                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=(c["version"] or 0) + 1)
+                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver)
+        c = db.get_clip(cid)
+        db.x("INSERT INTO clip_versions(clip_id, version, file, thumb, settings, created) VALUES(?,?,?,?,?,?)",
+             (cid, ver, c["file"], c["thumb"], json.dumps(_settings_of(c)), time.time()))
+        _prune_versions(cid)
+        run_checks(cid)
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
+
+
+def revert_clip(cid, version_id):
+    """Go back to an earlier render: the old file and the settings that made it. No re-render needed."""
+    c = db.get_clip(cid)
+    v = db.q("SELECT * FROM clip_versions WHERE id=? AND clip_id=?", (version_id, cid), one=True)
+    if not v or not (DATA / v["file"]).exists():
+        raise RuntimeError("That version's file is no longer there.")
+    snapshot_current(cid)
+    s = json.loads(v["settings"] or "{}")
+    keep = {k: s[k] for k in ("t0", "t1", "layout", "captions", "cards", "wm", "cap_pos", "used") if k in s}
+    db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", **keep)
+    try:
+        w, h, _ = engine.probe(DATA / v["file"])
+        db.update("clips", cid, w=w, h=h)
+    except Exception:
+        pass
+    run_checks(cid)
+
+
+def run_checks(cid):
+    """Check the clip against its campaign rules. Records the result; the clip stays playable either way."""
+    try:
+        c = db.get_clip(cid)
+        p = db.get_project(c["project_id"])
+        qa, checks = rules.validate_clip(c, p)
+        db.update("clips", cid, qa=qa, checks=json.dumps(checks))
+    except Exception:
+        traceback.print_exc()
 
 
 def write_captions(cid, force=False):
@@ -432,7 +530,9 @@ def write_captions(cid, force=False):
         model = st.get("ollama_model")
         host = "http://localhost:11434" if model and scoring.ollama_available("http://localhost:11434") else None
         cap = captions.generate(c["transcript"] or "", c["title"] or "", host, model if host else None)
+        cap = rules.apply_campaign_to_caps(cap, rules.context_for_project(db.get_project(c["project_id"])))
         db.update("clips", cid, cap=json.dumps(cap))
+        run_checks(cid)
     except Exception:
         traceback.print_exc()
 

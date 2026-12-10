@@ -31,6 +31,9 @@ function icon(name) {
     film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 10h4M4 14h4M16 10h4M16 14h4',
     link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 4v6M7 14v6',
+    grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5',
+    flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   };
   return svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, svg('path', { d: paths[name] }));
 }
@@ -88,12 +91,16 @@ function shell(active, ...content) {
     h('nav', { class: 'rail', 'aria-label': 'Main' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, svg('svg', { viewBox: '0 0 32 32', width: 16, height: 16 }, svg('path', { d: 'M11 8l12 8-12 8z', fill: '#1d0a14' }))), 'ClipForge'),
       link('projects', '#/', 'Projects', 'film'),
+      link('library', '#/library', 'Library', 'grid'),
+      link('creators', '#/creators', 'Creators', 'users'),
+      link('campaigns', '#/campaigns', 'Campaigns', 'flag'),
       link('connections', '#/connections', 'Connections', 'link'),
       link('settings', '#/settings', 'Settings', 'sliders'),
       h('div', { class: 'rail-foot' }, h('span', { class: 'small muted', style: 'overflow:hidden;text-overflow:ellipsis' }, state.user.username), h('span', { class: 'spacer' }),
         h('button', { class: 'btn quiet sm', onclick: async () => { await api('/api/logout', { method: 'POST' }); state.user = null; route(); } }, 'Log out'))),
     h('main', { class: 'main' }, h('div', { id: 'update-slot' }), ...content)));
   paintUpdate();
+  paintBadge();
   if (!state.updateAt || Date.now() - state.updateAt > 600000) checkUpdate(false);
 }
 
@@ -165,6 +172,7 @@ function statusChip(p) {
 }
 
 async function renderHome() {
+  const picks = await composerPicks();
   const opts = { target: 30, count: 0, layout: 'auto', captions: true, cards: true, brief: '' };
   let file = null;
   const err = h('p', { class: 'err', role: 'alert' });
@@ -211,16 +219,18 @@ async function renderHome() {
       let r;
       if (file) {
         const fd = new FormData(); fd.append('file', file); fd.append('options', JSON.stringify(o)); fd.append('rights', '1');
+        for (const [k, v] of Object.entries(picks.values())) fd.append(k, v);
         bar.style.display = 'block'; upCancel.style.display = '';
         r = await uploadFile('/api/projects/upload', fd, f => { bar.firstChild.style.width = (f * 100) + '%'; go.textContent = 'Uploading ' + Math.round(f * 100) + '%'; }, upCtl);
       } else {
-        r = await api('/api/projects/url', { method: 'POST', body: { url: url.value.trim(), options: o, rights: true } });
+        r = await api('/api/projects/url', { method: 'POST', body: { url: url.value.trim(), options: o, rights: true, ...picks.values() } });
       }
       location.hash = '#/p/' + r.id;
     } catch (ex) { err.textContent = ex.message; go.disabled = false; go.textContent = 'Find clips'; bar.style.display = 'none'; upCancel.style.display = 'none'; }
   } },
     h('div', { class: 'url-row' }, url, go),
     drop, bar, upCancel,
+    picks.el,
     h('label', { class: 'field' }, h('span', null, 'What are you looking for? ', h('span', { class: 'muted small' }, '(optional: this creator’s style, topics, moments to find or skip)')), brief),
     h('div', { class: 'opts' },
       h('div', { class: 'field' }, 'Clip length', segment('target', [[15, '15s'], [30, '30s'], [45, '45s'], [60, '60s']])),
@@ -505,6 +515,7 @@ function clipCard(c, proj, refresh) {
       c.reasons.length > 0 && h('div', { class: 'reasons' }, c.reasons.map(r => h('span', { class: 'chip' + (r.startsWith('⚠') ? ' warn' : '') }, r))),
       capsP && capsP.el,
       cardsP,
+      ...clipExtras(c, proj, refresh),
       h('details', { class: 'mini' }, h('summary', null, 'Transcript'), h('p', { class: 'transcript' }, c.transcript)),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', disabled: !ready, onclick: () => openPublish(c, proj, () => loadPubs(), capsP) }, 'Publish'),
@@ -650,7 +661,9 @@ async function openPublish(clip, proj, onDone, capsP) {
     if (!rights.checked) { err.textContent = 'Confirm you have the right to post this content.'; return; }
     go.disabled = true;
     try {
-      await api(`/api/clips/${clip.id}/publish`, { method: 'POST', body: { platforms, rights: true, title: title.value, description: desc.value, yt_privacy: ytPriv.value, tt_mode: ttMode.value, tt_privacy: ttPriv.value } });
+      const pubBody = { platforms, rights: true, title: title.value, description: desc.value, yt_privacy: ytPriv.value, tt_mode: ttMode.value, tt_privacy: ttPriv.value };
+      try { await api(`/api/clips/${clip.id}/publish`, { method: 'POST', body: pubBody }); }
+      catch (ex) { if (/campaign/i.test(ex.message) && confirm(ex.message + '\n\nPublish anyway?')) await api(`/api/clips/${clip.id}/publish`, { method: 'POST', body: { ...pubBody, override: true } }); else throw ex; }
       const tick = async () => {
         const rows = (await api(`/api/clips/${clip.id}/publishes`)).slice(0, platforms.length);
         results.replaceChildren(...rows.map(p => h('div', { class: 'row small' },
@@ -747,6 +760,7 @@ async function renderSettings() {
         h('div', { class: 'row' }, h('span', { class: 'chip ' + (hl.captions ? 'ok' : 'bad') }, hl.captions ? 'Captions available' : 'Captions unavailable on this ffmpeg build')),
         h('p', { class: 'muted small' }, `Speech runs on your ${hl.device === 'cuda' ? 'graphics card' : 'processor'}. ${hl.device === 'cuda' ? '' : 'An NVIDIA graphics card makes transcription many times faster.'}`),
         h('p', { class: 'muted small' }, 'Add your own trending topics (one per line) to data/trends.txt to boost matching clips in the Trend score.')),
+      monitorSettingsCard(s),
       updatesCard(s, up),
       launcherCard(),
       h('section', { class: 'card stack' }, h('h2', null, 'Stop ClipForge'),
@@ -815,6 +829,9 @@ async function route() {
   try {
     if (path === '/connections') await renderConnections(q);
     else if (path === '/settings') await renderSettings();
+    else if (path === '/creators') await renderCreators();
+    else if (path === '/campaigns') await renderCampaigns(q);
+    else if (path === '/library') await renderLibrary();
     else if (path.startsWith('/p/')) await renderProject(+path.slice(3));
     else await renderHome();
   } catch (e) { toast(e.message, true); }

@@ -1,3 +1,14 @@
+2026-12-11 08 - Creator monitoring, campaigns, watermarks, a Library, and learning from your approvals.
+- Creators (new page): add Kick, Twitch or YouTube streamers by name or link. ClipForge checks each active creator once a day at 6:00 am Perth time (changeable in Settings), finds their latest livestream replay, skips streams it has already processed, and sends the newest one to the clip finder. Pause, resume or remove a creator any time; clips already made are kept. "Check now" scans on demand. Failed checks and failed downloads retry on their own (up to 3 tries for a download).
+- Permission first: nothing downloads automatically until you tick "I have permission" for that creator. Without it ClipForge only lists their streams. Each platform is labelled with what can really be automated (Kick is "best effort").
+- The daily scan only runs while ClipForge is open. If it was closed at scan time it catches up when you open it, and you get a notification when clips are ready.
+- Campaigns (new page): name, link, dates, platforms, clip length limits, required hashtags, attribution, editing and content rules, watermark, AI instructions and creators. Switching campaign can pause every other creator. Length limits are hard limits for the clip finder, and every clip is checked against its campaign (length, 9:16, watermark, hashtags, attribution, permission, dates) before it counts as meeting the rules. Publishing a clip that fails asks you first.
+- AI instruction profiles: save reusable plain-English instructions, things to avoid and priorities (funny, reactions, drama, money). Assign them to creators or campaigns. They stack: profile, campaign, creator, then the note you type for one video.
+- Watermarks: upload a transparent PNG or type text. Set size, position, opacity and when it shows. Assign to creators or campaigns. On any finished clip you can add, change or remove it and re-render from the saved footage, with no download.
+- Library (new page): every clip with filters for creator, campaign, status and date, plus search. Approve or reject clips (with a reason). ClipForge learns word and score patterns from this and adjusts future picks. It never edits your saved instructions, and you can see or reset what it learned.
+- Render history: each re-render keeps the previous version (last 6). Preview or restore any of them.
+- Clip finder, renderer and settings: caption height can be changed per clip. Audio is levelled for steady loudness. Settings gets a Creator monitoring card (daily time, minimum stream length, optional Twitch API keys).
+
 2026-12-10 24 - Fix for the ClipForge app not opening: one-click move out of Downloads.
 - macOS blocks background apps from reading the Downloads, Documents and Desktop folders. If ClipForge lives in one of them, Settings now shows a button that moves it to your home folder and reopens it. After that, Spotlight works with no Terminal.
 

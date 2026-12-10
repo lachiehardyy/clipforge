@@ -1,0 +1,530 @@
+"""Creator monitoring: find each creator's latest livestream replay, once a day (Australia/Perth) or on demand,
+without ever processing the same stream twice, and hand new ones to the normal clip pipeline.
+
+What can be automated (checked against each platform's public tools, see README):
+  - YouTube: a channel's Streams tab is readable and downloadable with yt-dlp.
+  - Twitch : the official API (Helix) lists a channel's past broadcasts; there is no official download, so the
+             download itself uses yt-dlp. Helix needs a free Client ID/Secret (Settings); without them yt-dlp lists them.
+  - Kick   : no official video download. yt-dlp can read public Kick videos, so it is "best effort".
+Nothing downloads automatically until the person confirms they have permission for that creator."""
+import json
+import re
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import db
+
+PERTH = ZoneInfo("Australia/Perth")
+PLATFORMS = ("youtube", "twitch", "kick")
+AUTOMATION = {      # what the app can really do per platform (shown in the UI, never overstated)
+    "youtube": {"level": "auto", "label": "Automatic", "how": "Streams tab + yt-dlp download"},
+    "twitch": {"level": "auto", "label": "Automatic (public replays)",
+               "how": "Official API lists broadcasts (needs a free Client ID/Secret); yt-dlp downloads public replays"},
+    "kick": {"level": "best", "label": "Best effort",
+             "how": "No official video API; public videos are read and downloaded with yt-dlp and can break"},
+}
+MAX_ATTEMPTS = 3
+DEFAULT_SCAN_HOUR = 6          # 6am Perth
+DEFAULT_MIN_MIN = 20           # ignore streams shorter than this (minutes)
+_started = False
+_scan_busy = set()
+_busy_lock = threading.Lock()
+DATA = None
+
+
+# ------------------------------------------------------------------ small helpers
+
+def now():
+    return time.time()
+
+
+def perth_str(ts):
+    return datetime.fromtimestamp(ts, PERTH).strftime("%a %d %b, %I:%M %p").replace(" 0", " ") if ts else ""
+
+
+def backoff(n, base=900):
+    """15 min, 30 min, 1 h ... capped at 6 h."""
+    return min(base * (2 ** max(0, n - 1)), 6 * 3600)
+
+
+def scheduled_before(ts, hour):
+    """The most recent daily scan time (Perth) at or before ts."""
+    dt = datetime.fromtimestamp(ts, PERTH)
+    t = dt.replace(hour=int(hour), minute=0, second=0, microsecond=0)
+    if t > dt:
+        t -= timedelta(days=1)
+    return t.timestamp()
+
+
+def next_scan(ts, hour):
+    return scheduled_before(ts, hour) + 86400
+
+
+def notify(user_id, text, link=""):
+    db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)", (user_id, text, link, now()))
+    try:
+        import subprocess
+        import sys
+        if sys.platform == "darwin":
+            t = text.replace('"', "'").replace("\\", "")[:180]
+            subprocess.Popen(["osascript", "-e", f'display notification "{t}" with title "ClipForge"'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ links and names
+
+_YT_ID = re.compile(r"(?:v=|youtu\.be/|/live/|/shorts/)([\w-]{11})")
+_TW_ID = re.compile(r"twitch\.tv/(?:[\w]+/)?videos/(\d+)")
+_KICK_ID = re.compile(r"kick\.com/(?:[\w-]+/)?videos/([0-9a-f-]{36})", re.I)
+
+
+def video_key(url):
+    """(platform, id) for a link to one video, so the same stream is recognised however its link was written."""
+    url = url or ""
+    for plat, rx in (("youtube", _YT_ID), ("twitch", _TW_ID), ("kick", _KICK_ID)):
+        m = rx.search(url)
+        if m:
+            return plat, m.group(1).lower() if plat == "kick" else m.group(1)
+    return None
+
+
+def parse_creator(text, platform=None):
+    """A name, @handle or channel link -> (platform, handle, canonical channel url). Raises ValueError if unclear."""
+    t = (text or "").strip()
+    if not t:
+        raise ValueError("Type a streamer's name or paste their channel link.")
+    low = t.lower()
+    m = re.search(r"(?:https?://)?(?:www\.|m\.)?(twitch\.tv|kick\.com|youtube\.com|youtu\.be)/([^?#]*)", low)
+    if m:
+        host, path = m.group(1), t[m.start(2):m.end(2)].strip("/")
+        parts = [p for p in path.split("/") if p]
+        if host == "twitch.tv":
+            if not parts or parts[0] in ("videos", "directory", "downloads", "p"):
+                raise ValueError("That Twitch link is not a channel. Use twitch.tv/channelname.")
+            return "twitch", parts[0].lower(), f"https://www.twitch.tv/{parts[0].lower()}"
+        if host == "kick.com":
+            if not parts or parts[0] in ("video", "categories", "search", "auth"):
+                raise ValueError("That Kick link is not a channel. Use kick.com/channelname.")
+            return "kick", parts[0].lower(), f"https://kick.com/{parts[0].lower()}"
+        if parts and (parts[0].startswith("@") or parts[0] in ("channel", "c", "user")):
+            if parts[0].startswith("@"):
+                return "youtube", parts[0], f"https://www.youtube.com/{parts[0]}"
+            if len(parts) > 1:
+                return "youtube", parts[1], f"https://www.youtube.com/{parts[0]}/{parts[1]}"
+        raise ValueError("That YouTube link is a video, not a channel. Paste the channel link (youtube.com/@name).")
+    plat = (platform or "").lower()
+    if plat not in PLATFORMS:
+        if t.startswith("@"):
+            plat = "youtube"
+        else:
+            raise ValueError("Pick which platform this streamer is on (Kick, Twitch or YouTube).")
+    name = re.sub(r"[^\w.\-@]", "", t.lstrip("@")).strip()
+    if not name:
+        raise ValueError("That name has no usable characters.")
+    if plat == "youtube":
+        return plat, "@" + name, f"https://www.youtube.com/@{name}"
+    if plat == "twitch":
+        return plat, name.lower(), f"https://www.twitch.tv/{name.lower()}"
+    return plat, name.lower(), f"https://kick.com/{name.lower()}"
+
+
+def friendly(e):
+    s = str(e)
+    low = s.lower()
+    if any(k in low for k in ("does not exist", "not found", "404", "no such", "unable to find")):
+        return "Could not find that channel. Check the spelling."
+    if any(k in low for k in ("403", "forbidden", "blocked", "refused")):
+        return "The platform refused the request. It may be blocking automated access or need a login. It will retry."
+    if any(k in low for k in ("private", "members-only", "members only", "sign in", "login required", "age-restricted",
+                              "confirm your age")):
+        return "The platform wouldn't let ClipForge read this (private, members-only or needs a login)."
+    if any(k in low for k in ("timed out", "timeout", "connection", "network", "name or service", "temporary failure")):
+        return "Couldn't reach the platform (connection problem). It will retry by itself."
+    if "429" in low or "rate" in low:
+        return "The platform asked ClipForge to slow down. It will retry later."
+    return re.sub(r"\x1b\[[0-9;]*m|ERROR:\s*", "", s)[:240]
+
+
+# ------------------------------------------------------------------ talking to the platforms
+
+def _ydl(extra=None):
+    import engine
+    return engine._ydl_base({"skip_download": True, "noplaylist": False, **(extra or {})})
+
+
+def ytdlp_list(url, n=6):
+    """Newest-first entries of a channel/videos page (no download)."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL(_ydl({"extract_flat": "in_playlist", "playlistend": n})) as y:
+        info = y.extract_info(url, download=False)
+    return info or {}, [e for e in (info or {}).get("entries") or [] if e]
+
+
+def ytdlp_info(url):
+    import yt_dlp
+    with yt_dlp.YoutubeDL(_ydl({"noplaylist": True})) as y:
+        return y.extract_info(url, download=False) or {}
+
+
+def _state_of(info):
+    ls = (info.get("live_status") or "").lower()
+    if ls == "is_live" or info.get("is_live"):
+        return "live"
+    if ls == "is_upcoming":
+        return "upcoming"
+    if ls in ("was_live", "post_live", "not_live"):
+        return "replay"
+    return "replay" if info.get("duration") else "unknown"
+
+
+def _norm(info, fallback_url=""):
+    url = info.get("webpage_url") or info.get("url") or fallback_url
+    if url and not url.startswith("http"):
+        url = fallback_url or url
+    ts = info.get("release_timestamp") or info.get("timestamp")
+    return {"ext_id": str(info.get("id") or ""), "url": url, "title": info.get("title") or "Untitled stream",
+            "started": float(ts) if ts else None, "duration": float(info["duration"]) if info.get("duration") else None,
+            "state": _state_of(info)}
+
+
+def _is_live_ytdlp(url):
+    """True / False / None (unknown) for 'is this channel live right now' on Twitch and Kick."""
+    try:
+        info = ytdlp_info(url)
+        return bool(info.get("is_live", True))
+    except Exception as e:
+        low = str(e).lower()
+        if any(k in low for k in ("offline", "not live", "not currently live", "is not currently", "isn't live")):
+            return False
+        return None
+
+
+_tw_token = {"tok": None, "exp": 0, "key": None}
+
+
+def _twitch_headers(st):
+    import requests
+    cid, sec = st.get("twitch_client_id"), st.get("twitch_client_secret")
+    if not (cid and sec):
+        return None
+    if _tw_token["tok"] and _tw_token["exp"] > now() + 60 and _tw_token["key"] == cid:
+        return {"Client-Id": cid, "Authorization": "Bearer " + _tw_token["tok"]}
+    r = requests.post("https://id.twitch.tv/oauth2/token", timeout=20,
+                      data={"client_id": cid, "client_secret": sec, "grant_type": "client_credentials"})
+    r.raise_for_status()
+    j = r.json()
+    _tw_token.update(tok=j["access_token"], exp=now() + j.get("expires_in", 3600), key=cid)
+    return {"Client-Id": cid, "Authorization": "Bearer " + j["access_token"]}
+
+
+def _iso(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def _twitch_dur(s):
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", s or "")
+    if not m or not any(m.groups()):
+        return None
+    h, mi, se = (int(x or 0) for x in m.groups())
+    return h * 3600 + mi * 60 + se
+
+
+def twitch_api(creator, st):
+    """Official route: past broadcasts (type=archive) and whether the channel is live. None if no API keys."""
+    import requests
+    hd = _twitch_headers(st)
+    if not hd:
+        return None
+    base = "https://api.twitch.tv/helix"
+    u = requests.get(f"{base}/users", params={"login": creator["handle"]}, headers=hd, timeout=20)
+    u.raise_for_status()
+    data = u.json().get("data") or []
+    if not data:
+        raise RuntimeError("Could not find that channel on Twitch.")
+    uid = data[0]["id"]
+    v = requests.get(f"{base}/videos", params={"user_id": uid, "type": "archive", "first": 8}, headers=hd, timeout=20)
+    v.raise_for_status()
+    live = bool((requests.get(f"{base}/streams", params={"user_id": uid}, headers=hd, timeout=20).json().get("data")))
+    items = []
+    for x in v.json().get("data") or []:
+        items.append({"ext_id": str(x["id"]), "url": x["url"], "title": x.get("title") or "Untitled stream",
+                      "started": _iso(x.get("created_at")), "duration": _twitch_dur(x.get("duration")), "state": "replay"})
+    return items, live, {"channel_id": uid, "name": data[0].get("display_name")}
+
+
+def list_streams(creator, st):
+    """-> (items newest first, live_now or None, info). Every item: ext_id,url,title,started,duration,state."""
+    plat, url = creator["platform"], creator["url"]
+    if plat == "twitch":
+        got = twitch_api(creator, st)
+        if got:
+            items, live, info = got
+            if live and items:
+                items = items[1:]            # the newest archive is the broadcast still in progress
+            return items, live, info
+        live = _is_live_ytdlp(url)
+        pl, ents = ytdlp_list(url + "/videos?filter=archives&sort=time", 6)
+        info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
+    elif plat == "kick":
+        live = _is_live_ytdlp(url)
+        pl, ents = ytdlp_list(url + "/videos", 6)
+        info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
+    else:
+        pl, ents = ytdlp_list(url.rstrip("/") + "/streams", 6)
+        live = None
+        info = {"channel_id": pl.get("channel_id") or pl.get("id") or creator.get("channel_id"),
+                "name": pl.get("channel") or pl.get("uploader") or pl.get("title")}
+    items = []
+    for e in ents[:4]:                         # full details only for the newest few (timestamps, length, live state)
+        link = e.get("url") or e.get("webpage_url") or ""
+        try:
+            items.append(_norm(ytdlp_info(link), link))
+        except Exception:
+            items.append(_norm(e, link))
+    if plat == "youtube":
+        live = any(i["state"] == "live" for i in items)
+    elif live and items:
+        items = items[1:]                      # drop the in-progress broadcast
+    items = [i for i in items if i["ext_id"] and i["url"]]
+    items.sort(key=lambda i: i["started"] or 0, reverse=True)
+    return items, live, info
+
+
+def identify(plat, handle, url, st):
+    """Confirm the account exists and get its canonical name/id. -> (info dict, problem or None)."""
+    try:
+        if plat == "twitch":
+            got = twitch_api({"handle": handle, "platform": plat, "url": url}, st)
+            if got:
+                return got[2], None
+        pl, _ = ytdlp_list(url + ("/streams" if plat == "youtube" else "/videos"), 1)
+        return {"channel_id": pl.get("channel_id") or pl.get("id"),
+                "name": pl.get("channel") or pl.get("uploader") or pl.get("title")}, None
+    except Exception as e:
+        msg = friendly(e)
+        return None, ("notfound" if msg.startswith("Could not find") else "other", msg)
+
+
+# ------------------------------------------------------------------ scanning
+
+def _settings(user_id):
+    return db.get_settings(user_id)
+
+
+def _min_seconds(st):
+    try:
+        return max(1, float(st.get("min_stream_minutes") or DEFAULT_MIN_MIN)) * 60
+    except ValueError:
+        return DEFAULT_MIN_MIN * 60
+
+
+def _project_for(user_id, plat, ext_id):
+    """A project the person already made from this video (so a manually added link is never processed twice)."""
+    for p in db.q("SELECT id, source, status FROM projects WHERE user_id=? AND kind='url'", (user_id,)):
+        k = video_key(p["source"])
+        if k and k == (plat, ext_id):
+            return p
+    return None
+
+
+def _upsert(creator, it):
+    row = db.q("SELECT * FROM streams WHERE user_id=? AND platform=? AND ext_id=?",
+               (creator["user_id"], creator["platform"], it["ext_id"]), one=True)
+    if row:
+        fields = {"title": it["title"], "duration": it["duration"] or row["duration"], "state": it["state"],
+                  "started": it["started"] or row["started"]}
+        if row["status"] in ("live_wait", "upcoming") and it["state"] == "replay":
+            fields["status"] = "found"
+        db.update("streams", row["id"], **fields)
+        return db.q("SELECT * FROM streams WHERE id=?", (row["id"],), one=True)
+    status = {"live": "live_wait", "upcoming": "upcoming"}.get(it["state"], "found")
+    sid = db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, started, duration, state, status, "
+               "found) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               (creator["user_id"], creator["id"], creator["platform"], it["ext_id"], it["url"], it["title"],
+                it["started"], it["duration"], it["state"], status, now()))
+    prior = _project_for(creator["user_id"], creator["platform"], it["ext_id"])
+    if prior:        # already processed by hand: record the link, never queue it again
+        db.update("streams", sid, project_id=prior["id"],
+                  status="done" if prior["status"] == "done" else "processing")
+    return db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
+
+
+def eligible(stream, st):
+    return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
+            and stream["status"] in ("found", "waiting_permission"))
+
+
+def scan_creator(cid, manual=False):
+    """Check one creator now. Returns a short result dict. Safe to call from any thread; one scan per creator at a time."""
+    with _busy_lock:
+        if cid in _scan_busy:
+            return {"busy": True}
+        _scan_busy.add(cid)
+    try:
+        c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
+        if not c:
+            return {"error": "gone"}
+        if c["status"] != "active" and not manual:
+            return {"skipped": "paused"}
+        st = _settings(c["user_id"])
+        db.update("creators", cid, last_check=now(), last_status="checking")
+        try:
+            items, live, info = list_streams(c, st)
+        except Exception as e:
+            traceback.print_exc()
+            fails = (c["fails"] or 0) + 1
+            db.update("creators", cid, fails=fails, last_status="error", last_error=friendly(e),
+                      next_retry=now() + backoff(fails) if fails <= 6 else None)
+            return {"error": friendly(e)}
+        fields = {"fails": 0, "last_ok": now(), "last_error": None, "next_retry": None,
+                  "last_status": "live" if live else "ok", "verified": 1}
+        if info.get("channel_id") and not c["channel_id"]:
+            fields["channel_id"] = str(info["channel_id"])
+        if info.get("name") and (not c["name"] or c["name"] == c["handle"]):
+            fields["name"] = info["name"]
+        db.update("creators", cid, **fields)
+        c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
+        rows = [_upsert(c, it) for it in items]
+        queued = None
+        cand = next((r for r in rows if r["state"] == "replay"), None)     # newest replay wins
+        if cand is not None and eligible(cand, st):
+            if c["permission"] and c["auto"]:
+                queued = queue_stream(cand["id"])
+            else:
+                db.update("streams", cand["id"], status="waiting_permission" if not c["permission"] else "found")
+        return {"found": len(rows), "live": bool(live), "queued": queued}
+    finally:
+        with _busy_lock:
+            _scan_busy.discard(cid)
+
+
+def scan_all(user_id=None, manual=False):
+    q = "SELECT id FROM creators WHERE status='active'" + (" AND user_id=?" if user_id else "")
+    out = {}
+    for r in db.q(q, (user_id,) if user_id else ()):
+        out[r["id"]] = scan_creator(r["id"], manual)
+    return out
+
+
+# ------------------------------------------------------------------ handing streams to the clip pipeline
+
+def queue_stream(sid, force_rights=False):
+    """Create the project for a stream (once) and start it. Returns the project id, or None if it was already made."""
+    import rules
+    import pipeline
+    s = db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
+    if not s:
+        return None
+    if s["project_id"]:
+        p = db.get_project(s["project_id"])
+        if p:
+            return None
+    c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
+    ctx = rules.context_for_creator(c)
+    opts = rules.project_options(c["user_id"], ctx)
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+               "creator_id, stream_id, campaign_id, profile_id, creator_name, platform) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
+                c["id"], sid, ctx.get("campaign_id"), ctx.get("profile_id"), c["name"] or c["handle"], c["platform"]))
+    db.update("streams", sid, project_id=pid, status="processing", error=None)
+    pipeline.submit(pipeline.run_project, pid)
+    return pid
+
+
+def reconcile():
+    """Bring stream rows in line with their projects; retry failures with a delay; tell the person when clips are ready."""
+    import pipeline
+    for s in db.q("SELECT * FROM streams WHERE status IN ('processing','error') AND project_id IS NOT NULL"):
+        p = db.get_project(s["project_id"])
+        c = db.q("SELECT name, handle FROM creators WHERE id=?", (s["creator_id"],), one=True) or {}
+        who = c.get("name") or c.get("handle") or "your creator"
+        if not p:
+            if s["status"] == "processing":
+                db.update("streams", s["id"], status="skipped", project_id=None)
+            continue
+        if s["status"] == "processing" and p["status"] == "done":
+            n = db.q("SELECT COUNT(*) AS n FROM clips WHERE project_id=?", (p["id"],), one=True)["n"]
+            db.update("streams", s["id"], status="done", error=None)
+            notify(s["user_id"], f"{n} clips ready to review from {who}: {s['title'][:80]}", f"#/p/{p['id']}")
+        elif s["status"] == "processing" and p["status"] == "error":
+            att = (s["attempts"] or 0) + 1
+            if att < MAX_ATTEMPTS:
+                db.update("streams", s["id"], status="error", attempts=att, error=p["error"],
+                          next_try=now() + backoff(att, 300))
+            else:
+                db.update("streams", s["id"], status="error", attempts=att, error=p["error"], next_try=None)
+                notify(s["user_id"], f"Gave up on a stream from {who} after {att} tries: {(p['error'] or '')[:120]}",
+                       f"#/p/{p['id']}")
+        elif s["status"] == "error" and s["next_try"] and s["next_try"] <= now() and (s["attempts"] or 0) < MAX_ATTEMPTS:
+            if p["status"] == "error":
+                db.update("projects", p["id"], status="queued", progress=0, message="Trying again…", error=None)
+                db.update("streams", s["id"], status="processing", next_try=None)
+                pipeline.submit(pipeline.run_project, p["id"])
+
+
+def project_removed(pid):
+    """The person deleted or cancelled a project: remember it, and never put that stream back in the queue by itself."""
+    db.x("UPDATE streams SET status='skipped', project_id=NULL WHERE project_id=?", (pid,))
+
+
+def retry_now(sid):
+    s = db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
+    if s and s["project_id"]:
+        db.update("streams", sid, attempts=0, next_try=now(), status="error")
+        reconcile()
+
+
+# ------------------------------------------------------------------ the daily schedule
+
+def due_creators(ts=None):
+    """Active creators whose daily scan time has passed without a check, or whose retry time has arrived."""
+    ts = ts or now()
+    out = []
+    for c in db.q("SELECT * FROM creators WHERE status='active'"):
+        hour = _settings(c["user_id"]).get("scan_hour")
+        hour = int(hour) if str(hour or "").isdigit() and 0 <= int(hour) <= 23 else DEFAULT_SCAN_HOUR
+        sched = scheduled_before(ts, hour)
+        if c["next_retry"]:
+            if c["next_retry"] <= ts:
+                out.append(c["id"])
+        elif (c["last_check"] or 0) < sched:
+            out.append(c["id"])
+    return out
+
+
+def tick():
+    for cid in due_creators():
+        try:
+            scan_creator(cid)
+        except Exception:
+            traceback.print_exc()
+    try:
+        reconcile()
+    except Exception:
+        traceback.print_exc()
+
+
+def _loop():
+    time.sleep(20)       # let the app finish starting; a missed daily scan (Mac was asleep) runs now
+    while True:
+        try:
+            tick()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60)
+
+
+def start():
+    global _started
+    if _started:
+        return
+    _started = True
+    threading.Thread(target=_loop, daemon=True, name="monitor").start()

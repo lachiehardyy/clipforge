@@ -8,3 +8,5 @@ yt-dlp[default]
 deno
 opencv-python-headless<5
 imageio-ffmpeg
+pillow
+tzdata

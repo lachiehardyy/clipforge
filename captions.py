@@ -191,4 +191,6 @@ def clean(c):
     if isinstance(tags, str):
         tags = tags.split()
     out["tags"] = [("#" + t.lstrip("#"))[:40] for t in (str(x).strip() for x in tags) if t.lstrip("#")][:10]
+    if c.get("attribution"):
+        out["attribution"] = str(c["attribution"])[:300]
     return out
