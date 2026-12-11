@@ -58,9 +58,11 @@ if [ "$(uname)" = "Darwin" ] && [ ! -d "$HOME/Applications/ClipForge.app" ]; the
     echo " (A Finder window will show it. Drag it to your Dock if you like.)"
     echo "================================================================"
     echo
-    open -R "$APP_PATH" 2>/dev/null
+    [ -z "$CLIPFORGE_SETUP_ONLY" ] && open -R "$APP_PATH" 2>/dev/null
   fi
 fi
+
+[ -n "$CLIPFORGE_SETUP_ONLY" ] && exit 0   # used by install.sh: set up only, don't start here
 
 # apply an update that was downloaded but not finished (nothing is running yet)
 mkdir -p data

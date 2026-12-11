@@ -1,3 +1,6 @@
+2026-12-11 12 - One-line installer for Mac.
+- install.sh sets ClipForge up in ~/ClipForge (a folder the ClipForge app is allowed to start), carries over your data, builds the app and opens it. start.command gained a setup-only mode for it.
+
 2026-12-11 11 - Post to YouTube by hand too.
 - Publish window: "Post to YouTube Shorts by hand" downloads the clip, copies the title and description, opens YouTube's upload page, and lets you mark it as posted. Same as the TikTok option, no Google project needed.
 
