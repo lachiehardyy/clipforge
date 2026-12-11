@@ -651,7 +651,17 @@ async function openPublish(clip, proj, onDone, capsP) {
       platRow('youtube', 'YouTube Shorts', [h('label', { class: 'field' }, 'Visibility', ytPriv), h('p', { class: 'small muted' }, 'Until Google approves your API project, YouTube keeps uploads private.')]),
       platRow('tiktok', 'TikTok', [h('label', { class: 'field' }, 'How', ttMode), h('label', { class: 'field' }, 'Who can watch', ttPriv), h('p', { class: 'small muted' }, 'Until TikTok approves your app, direct posts are limited to “Only me”.')]),
       h('label', { class: 'check' }, rights, h('span', { class: 'small muted' }, 'I own this content or have permission to post it.')),
-      err, results, go));
+      err, results, go,
+      h('details', { class: 'mini', open: !by.tiktok.connected },
+        h('summary', null, 'Post to TikTok by hand (no connection needed)'),
+        h('div', { class: 'stack', style: 'gap:10px' },
+          h('p', { class: 'small muted' }, 'Works with any TikTok account, as long as you are signed in to TikTok in this browser. ClipForge gets the video and the caption ready; you upload it.'),
+          h('ol', { class: 'small', style: 'margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px' },
+            h('li', null, h('a', { class: 'btn sm', href: `/media/clip/${clip.id}?dl=1` }, 'Download the clip')),
+            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => copyToClipboard([desc.value.trim(), (clip.cap && clip.cap.attribution) || ''].filter(Boolean).join('\n\n'), 'Caption and hashtags') }, 'Copy caption and hashtags')),
+            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => window.open('https://www.tiktok.com/tiktokstudio/upload', '_blank', 'noopener') }, 'Open TikTok upload page'), ' then choose the downloaded file and paste the caption.'),
+            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api(`/api/clips/${clip.id}/manual-publish`, { method: 'POST', body: { platform: 'tiktok' } }); toast('Noted. It will show as posted by hand.'); } catch (ex) { toast(ex.message, true); } } }, 'I posted it'))),
+          h('p', { class: 'small muted' }, 'On your phone instead? AirDrop the downloaded clip to yourself and post it from the TikTok app.')))));
   document.body.append(scrim); document.addEventListener('keydown', onKey);
 
   go.onclick = async () => {
@@ -700,7 +710,8 @@ async function renderConnections(q) {
       h('li', null, 'Open ', h('b', null, 'developers.tiktok.com'), ' and create an app.'),
       h('li', null, 'Add ', h('b', null, 'Login Kit'), ' and ', h('b', null, 'Content Posting API'), ' with scopes user.info.basic, video.publish and video.upload.'),
       h('li', null, 'TikTok needs an ', h('b', null, 'https'), ' redirect address. Use a tunnel (for example Cloudflare Tunnel), put its address in Settings → Public address, then register the redirect below.'),
-      h('li', null, 'Copy the client key and secret into the boxes here.')];
+      h('li', null, 'Copy the client key and secret into the boxes here.'),
+      h('li', null, h('b', null, 'Don’t want to set this up?'), ' You don’t have to. Open any clip → Publish → “Post to TikTok by hand” and ClipForge prepares the video and caption for you.')];
     return h('section', { class: 'card stack' },
       h('div', { class: 'row' }, h('h2', null, c.label), h('span', { class: 'spacer' }),
         c.connected ? h('span', { class: 'chip ok' }, 'Connected as ' + c.account) : h('span', { class: 'chip' }, 'Not connected')),

@@ -567,6 +567,21 @@ def disconnect(platform: str, user=Depends(current_user)):
 
 # ------------------------------------------------------------ publishing
 
+@app.post("/api/clips/{cid}/manual-publish")
+async def manual_publish(cid: int, request: Request, user=Depends(current_user)):
+    """Note that you posted this clip yourself (e.g. uploaded it in the TikTok app or website)."""
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    body = await request.json()
+    plat = body.get("platform")
+    if plat not in ("tiktok", "youtube"):
+        raise HTTPException(400, "Pick TikTok or YouTube.")
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
+         (cid, user["id"], plat, "done", "Posted by hand", time.time()))
+    return {"ok": True}
+
+
 @app.post("/api/clips/{cid}/publish")
 async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
     c = db.get_clip(cid, user["id"])

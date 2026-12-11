@@ -1,3 +1,6 @@
+2026-12-11 10 - Post to TikTok without connecting an account.
+- Publish window: "Post to TikTok by hand" downloads the clip, copies the caption and hashtags, opens TikTok's upload page, and lets you mark the clip as posted. No developer account, tunnel or app approval needed. The connected option is still there for people who set it up.
+
 2026-12-11 09 - Fix: an interrupted update could leave ClipForge stopped.
 - Opening ClipForge (from Spotlight or start.command) now finishes any update that was downloaded but not applied before it starts, instead of applying it afterwards and stopping the app.
 - The "taking longer than expected" screen now says what to send if it happens again.
