@@ -644,6 +644,18 @@ async function openPublish(clip, proj, onDone, capsP) {
       h('div', { style: 'flex-basis:100%' }, extraBox));
   }
 
+  function handBlock(plat, label, url, openLabel, open, getText, copyWhat, note) {
+    return h('details', { class: 'mini', open },
+      h('summary', null, `Post to ${label} by hand (no connection needed)`),
+      h('div', { class: 'stack', style: 'gap:10px' },
+        h('p', { class: 'small muted' }, note + ' ClipForge gets the video and text ready; you upload it.'),
+        h('ol', { class: 'small', style: 'margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px' },
+          h('li', null, h('a', { class: 'btn sm', href: `/media/clip/${clip.id}?dl=1` }, 'Download the clip')),
+          h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => copyToClipboard(getText(), copyWhat) }, 'Copy ' + copyWhat.toLowerCase())),
+          h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => window.open(url, '_blank', 'noopener') }, openLabel), ' then choose the downloaded file and paste the text.'),
+          h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api(`/api/clips/${clip.id}/manual-publish`, { method: 'POST', body: { platform: plat } }); toast('Noted. It will show as posted by hand.'); } catch (ex) { toast(ex.message, true); } } }, 'I posted it')))));
+  }
+
   const scrim = h('div', { class: 'scrim', onclick: e => { if (e.target === scrim) close(); } },
     h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Publish clip' },
       h('div', { class: 'row' }, h('h2', null, 'Publish clip'), h('span', { class: 'spacer' }), h('button', { class: 'btn quiet sm', onclick: close }, 'Close')),
@@ -652,16 +664,12 @@ async function openPublish(clip, proj, onDone, capsP) {
       platRow('tiktok', 'TikTok', [h('label', { class: 'field' }, 'How', ttMode), h('label', { class: 'field' }, 'Who can watch', ttPriv), h('p', { class: 'small muted' }, 'Until TikTok approves your app, direct posts are limited to “Only me”.')]),
       h('label', { class: 'check' }, rights, h('span', { class: 'small muted' }, 'I own this content or have permission to post it.')),
       err, results, go,
-      h('details', { class: 'mini', open: !by.tiktok.connected },
-        h('summary', null, 'Post to TikTok by hand (no connection needed)'),
-        h('div', { class: 'stack', style: 'gap:10px' },
-          h('p', { class: 'small muted' }, 'Works with any TikTok account, as long as you are signed in to TikTok in this browser. ClipForge gets the video and the caption ready; you upload it.'),
-          h('ol', { class: 'small', style: 'margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px' },
-            h('li', null, h('a', { class: 'btn sm', href: `/media/clip/${clip.id}?dl=1` }, 'Download the clip')),
-            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => copyToClipboard([desc.value.trim(), (clip.cap && clip.cap.attribution) || ''].filter(Boolean).join('\n\n'), 'Caption and hashtags') }, 'Copy caption and hashtags')),
-            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: () => window.open('https://www.tiktok.com/tiktokstudio/upload', '_blank', 'noopener') }, 'Open TikTok upload page'), ' then choose the downloaded file and paste the caption.'),
-            h('li', null, h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api(`/api/clips/${clip.id}/manual-publish`, { method: 'POST', body: { platform: 'tiktok' } }); toast('Noted. It will show as posted by hand.'); } catch (ex) { toast(ex.message, true); } } }, 'I posted it'))),
-          h('p', { class: 'small muted' }, 'On your phone instead? AirDrop the downloaded clip to yourself and post it from the TikTok app.')))));
+      handBlock('tiktok', 'TikTok', 'https://www.tiktok.com/tiktokstudio/upload', 'Open TikTok upload page', !by.tiktok.connected,
+        () => [desc.value.trim(), (clip.cap && clip.cap.attribution) || ''].filter(Boolean).join('\n\n'), 'Caption and hashtags',
+        'Works with any TikTok account, as long as you are signed in to TikTok in this browser. On your phone instead? AirDrop the downloaded clip to yourself and post it from the TikTok app.'),
+      handBlock('youtube', 'YouTube Shorts', 'https://www.youtube.com/upload', 'Open YouTube upload page', !by.youtube.connected,
+        () => title.value.trim() + '\n\n' + desc.value.trim(), 'Title and description',
+        'Works with any YouTube channel you are signed in to in this browser. Vertical clips under 3 minutes are posted as Shorts automatically.')));
   document.body.append(scrim); document.addEventListener('keydown', onKey);
 
   go.onclick = async () => {

@@ -1,3 +1,6 @@
+2026-12-11 11 - Post to YouTube by hand too.
+- Publish window: "Post to YouTube Shorts by hand" downloads the clip, copies the title and description, opens YouTube's upload page, and lets you mark it as posted. Same as the TikTok option, no Google project needed.
+
 2026-12-11 10 - Post to TikTok without connecting an account.
 - Publish window: "Post to TikTok by hand" downloads the clip, copies the caption and hashtags, opens TikTok's upload page, and lets you mark the clip as posted. No developer account, tunnel or app approval needed. The connected option is still there for people who set it up.
 
