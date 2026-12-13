@@ -554,3 +554,180 @@ function monitorSettingsCard(s) {
       await api('/api/settings', { method: 'PUT', body: { twitch_client_id: id.value, twitch_client_secret: sec.value, scan_hour: String(hour.value), min_stream_minutes: String(mins.value) } });
       toast('Saved'); } }, 'Save'));
 }
+
+// ------------------------------------------------------------------ the three-stage pipeline panel (project page)
+const STAGE_ORDER = ['probe', 'stage1', 'stage2', 'final', 'done'];
+const CRIT_NAMES = { hook: 'Opening hook', entertainment: 'Entertainment', retention: 'Retention', engagement: 'Engagement',
+  context: 'Context & clarity', payoff: 'Payoff', shortform: 'Short-form fit', campaign: 'Campaign fit' };
+const AGENT_LABEL = { conversation: 'Conversation & Humour', audio: 'Audio & Reaction', visual: 'Visual', selector: 'Viral Clip Selection' };
+const pipeOpen = new Set();
+
+function mbText(b) {
+  if (b == null) return '–';
+  const mb = b / 1e6;
+  return mb >= 1000 ? (mb / 1000).toFixed(2) + ' GB' : mb >= 10 ? Math.round(mb) + ' MB' : mb.toFixed(1) + ' MB';
+}
+function hmsText(t) {
+  t = Math.max(0, Math.round(t || 0));
+  const hh = Math.floor(t / 3600), mm = Math.floor(t % 3600 / 60), ss = t % 60;
+  return (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
+}
+function stageState(st, name) {
+  const cur = STAGE_ORDER.indexOf(st.stage || (st.status === 'done' ? 'done' : 'probe'));
+  const mine = STAGE_ORDER.indexOf(name);
+  if (st.status === 'error' && cur === mine) return 'bad';
+  if (cur > mine) return 'ok';
+  if (cur === mine) return 'warn';
+  return '';
+}
+function methodChip(st) {
+  const kind = st.mode === 'stream_first' ? 'ok' : st.mode === 'full_download' ? 'warn' : '';
+  const text = st.mode === 'stream_first' ? (st.label || 'Remote analysis') : st.mode === 'full_download' ? 'Full download, then analysis' : 'Working out how to read this video…';
+  return chipEl(text, kind, st.mode === 'full_download' && st.fallback ? 'Why: ' + st.fallback.reason : '');
+}
+
+function stage1Panel(st) {
+  const s = st.stage1, state = stageState(st, 'stage1');
+  const cells = (s.coverage || []).map(c => h('i', { class: 'sec ' + c.status, title: `${c.label} · ${c.status}${c.moments != null ? ' · ' + c.moments + ' spots' : ''}${c.error ? ' · ' + c.error : ''}` }));
+  return h('section', { class: 'card stack stagebox' },
+    h('div', { class: 'row' }, h('h3', null, 'Stage 1 · Discovery scan'), h('span', { class: 'spacer' }), chipEl(state === 'ok' ? 'Done' : state === 'warn' ? 'Running' : state === 'bad' ? 'Stopped' : 'Waiting', state)),
+    h('p', { class: 'small' }, h('strong', null, st.title || 'This recording'), st.creator ? ' · ' + st.creator : ''),
+    h('div', { class: 'kv' }, kv('Recording length', st.duration ? hmsText(st.duration) : '–'), kv('Sections', `${s.sections_done} of ${s.sections_total}${s.cached ? ` (${s.cached} reused)` : ''}`),
+      kv('Spots found', s.moments), kv('Shortlisted', s.shortlist != null ? s.shortlist : '–')),
+    h('div', { class: 'progress' }, h('i', { style: `width:${Math.max(2, (s.progress || 0) * 100)}%` })),
+    cells.length ? h('div', { class: 'seccells', 'aria-label': 'Which parts of the recording have been scanned' }, cells) : null,
+    h('p', { class: 'small muted' }, s.asr ? `Listened with: ${s.asr === 'captions' ? 'the platform’s own captions' : 'speech recognition (fast model)'}.` : 'Listens to the audio only, in overlapping sections.',
+      s.frames ? ` ${s.frames} sparse frames checked for on-screen activity.` : ''),
+    s.failed ? h('p', { class: 'small err' }, `${s.failed} section(s) could not be read and are marked as gaps, not skipped silently.`) : null);
+}
+function kv(k, v) { return h('div', null, h('span', { class: 'muted small' }, k), h('strong', { class: 'num' }, String(v))); }
+
+function critBars(crit) {
+  return h('div', { class: 'crit' }, Object.keys(CRIT_NAMES).filter(k => crit && crit[k] != null).map(k =>
+    h('div', { class: 'crow' }, h('span', { class: 'small' }, CRIT_NAMES[k]), h('span', { class: 'bar' }, h('i', { style: `width:${crit[k]}%;background:${heat(crit[k])}` })), h('span', { class: 'num small' }, crit[k]))));
+}
+
+function stage2Panel(st, id, refresh) {
+  const s = st.stage2, state = stageState(st, 'stage2');
+  const rows = s.candidates.map(c => {
+    const open = pipeOpen.has('c' + c.id);
+    const chip = c.status === 'accepted' ? chipEl('Accepted', 'ok') : c.status === 'rejected' ? chipEl('Rejected', 'bad') : c.status === 'reviewing' ? chipEl('Reviewing', 'warn') : c.status === 'failed' ? chipEl('Failed', 'bad') : chipEl('Found');
+    return h('details', { class: 'cand', open, ontoggle: e => e.target.open ? pipeOpen.add('c' + c.id) : pipeOpen.delete('c' + c.id) },
+      h('summary', null, h('span', { class: 'num' }, hmsText(c.t0) + '–' + hmsText(c.t1)), h('span', { class: 'cscore', style: `color:${heat(c.score ?? c.initial)}` }, c.score ?? '~' + c.initial), chip,
+        h('span', { class: 'small muted ctext' }, c.description || '')),
+      h('div', { class: 'stack', style: 'gap:8px;padding:8px 0 4px' },
+        c.transcript ? h('p', { class: 'small', style: 'font-style:italic' }, '“' + c.transcript + '”') : null,
+        h('p', { class: 'small muted' }, 'Why: ' + (c.why || '–')),
+        c.reasons && c.reasons.length ? h('p', { class: 'small muted' }, 'Signals: ' + c.reasons.join(' · ')) : null,
+        c.audio ? h('p', { class: 'small muted' }, 'Audio: ' + (typeof c.audio === 'string' ? c.audio : JSON.stringify(c.audio))) : null,
+        c.criteria ? critBars(c.criteria) : null,
+        Object.entries(c.agents || {}).map(([k, a]) => h('p', { class: 'small' }, h('strong', null, (AGENT_LABEL[k] || k) + ': '), (a.notes || []).join('; ') || (a.error || '–'))),
+        c.how ? h('p', { class: 'small muted' }, 'Transcript for this moment: ' + c.how) : null,
+        c.status === 'rejected' && !c.clip_id ? h('button', { class: 'btn sm', type: 'button', onclick: async ev => {
+          ev.target.disabled = true;
+          try { await api(`/api/candidates/${c.id}/produce`, { method: 'POST' }); toast('Making this clip (no analysis repeated)…'); refresh(); } catch (ex) { toast(ex.message, true); ev.target.disabled = false; }
+        } }, 'Make this clip anyway') : null));
+  });
+  return h('section', { class: 'card stack stagebox' },
+    h('div', { class: 'row' }, h('h3', null, 'Stage 2 · Deep analysis'), h('span', { class: 'spacer' }), chipEl(state === 'ok' ? 'Done' : state === 'warn' ? 'Running' : state === 'bad' ? 'Stopped' : 'Waiting', state)),
+    h('div', { class: 'kv' }, kv('Moments', s.total), kv('Reviewed', `${s.reviewed} of ${s.total}`), kv('Accepted', s.accepted), kv('Rejected', s.rejected)),
+    h('p', { class: 'small muted' }, `Quality bar: ${s.threshold ?? '–'} / 100. ${s.agents_running.length ? 'Analysts working now: ' + s.agents_running.map(a => a.label).join(', ') : s.agents_total ? `${s.agents_done} analyst reports filed.` : 'Four analysts (conversation, audio, visual, selection) share one case file per moment.'}`),
+    s.strongest.length ? h('div', { class: 'stack', style: 'gap:4px' }, h('span', { class: 'small muted' }, 'Strongest so far'),
+      s.strongest.map(c => h('div', { class: 'row small' }, h('span', { class: 'cscore', style: `color:${heat(c.score)}` }, c.score), h('span', { class: 'num' }, hmsText(c.t0)), h('span', { class: 'ctext' }, c.description || '')))) : null,
+    rows.length ? h('div', { class: 'candlist' }, rows) : null);
+}
+
+function finalPanel(st) {
+  const f = st.final, d = st.data, state = stageState(st, 'final');
+  const segs = f.segments.map(x => h('div', { class: 'row small' }, h('span', { class: 'num' }, x.label), h('span', { class: 'spacer' }),
+    h('span', { class: 'muted' }, x.status === 'done' && x.info ? `${mbText(x.info.bytes)} · ${x.info.method || ''}` : x.status)));
+  return h('section', { class: 'card stack stagebox' },
+    h('div', { class: 'row' }, h('h3', null, 'Final · Clip production'), h('span', { class: 'spacer' }), chipEl(state === 'ok' ? 'Done' : state === 'warn' ? 'Running' : state === 'bad' ? 'Stopped' : 'Waiting', state)),
+    h('div', { class: 'kv' }, kv('Selected', f.total), kv('Completed', f.ready), kv('Rendering', f.rendering + f.waiting), kv('Failed', f.failed)),
+    f.retrieving.length ? h('p', { class: 'small' }, 'Retrieving now: ' + f.retrieving.map(x => x.label).join(', ')) : null,
+    f.clips.length ? h('div', { class: 'stack', style: 'gap:4px' }, f.clips.map(c => h('div', { class: 'row small' },
+      h('span', { class: 'num' }, hmsText(c.t0) + '–' + hmsText(c.t1)), h('span', { class: 'ctext' }, c.title || ''), h('span', { class: 'spacer' }),
+      c.status === 'ready' ? chipEl('Ready', 'ok') : c.status === 'error' ? chipEl('Failed', 'bad', c.error) : chipEl(c.status === 'rendering' ? 'Rendering' : 'Waiting', 'warn')))) : h('p', { class: 'small muted' }, 'Only the moments that clear the bar are fetched and rendered.'),
+    segs.length ? h('details', { class: 'mini' }, h('summary', null, `Footage retrieved for these clips (${segs.length})`), h('div', { class: 'stack', style: 'gap:4px;margin-top:8px' }, segs)) : null,
+    h('p', { class: 'small muted' }, 'Changing a title, caption or watermark re-renders from the kept footage: no new analysis and nothing downloaded again.'),
+    f.failed ? h('p', { class: 'small err' }, f.clips.filter(c => c.status === 'error').map(c => c.error).join(' ')) : null);
+}
+
+function dataLine(st) {
+  const d = st.data;
+  if (st.mode === 'stream_first') {
+    const est = d.full_download_estimate_mb;
+    const pct = est && d.bytes ? Math.round(d.bytes / 1e6 / est * 100) : null;
+    return `Data retrieved so far: ${mbText(d.bytes)}${est ? ` of roughly ${est >= 1000 ? (est / 1000).toFixed(1) + ' GB' : est + ' MB'} for the whole recording${pct != null ? ` (${pct}%)` : ''}` : ''}. Kept on disk: ${mbText(d.cache_bytes)} of the footage actually used.${d.exact ? '' : ' (some byte counts are estimates)'}`;
+  }
+  return '';
+}
+
+function updatePipeline(host, id, refresh) {
+  api(`/api/projects/${id}/pipeline`).then(st => {
+    if (!st.mode) { host.replaceChildren(); return; }
+    const key = JSON.stringify(st);
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    if (st.mode === 'full_download' && !st.fallback && !(st.stage1 && st.stage1.sections_total)) {
+      host.replaceChildren(h('div', { class: 'row', style: 'margin:10px 0 18px;gap:10px' }, methodChip(st),
+        h('span', { class: 'small muted' }, 'This one was analysed the original way: the whole video is downloaded, then analysed. Stream-first is used for links that allow it (Settings → Stream-first analysis).')));
+      return;
+    }
+    const head = h('div', { class: 'stack', style: 'gap:8px;margin:10px 0 14px' },
+      h('div', { class: 'row wrap', style: 'gap:10px' }, methodChip(st),
+        st.verified ? chipEl(`Verified: heard ${st.verified.seconds}s from ${hmsText(st.verified.at)} by ${st.verified.method === 'hls_segments' ? 'HLS segments' : st.verified.method === 'ffmpeg_range' ? 'range request' : st.verified.method}`, 'ok', 'Before relying on a link, ClipForge reads a few seconds from the middle of the recording to prove the audio is really reachable.') : null),
+      st.fallback ? h('p', { class: 'small', style: 'color:var(--heat-3)' }, 'Fell back to a full download. Why: ' + st.fallback.reason) : null,
+      dataLine(st) ? h('p', { class: 'small muted' }, dataLine(st)) : null);
+    const grid = h('div', { class: 'pipegrid' }, stage1Panel(st), stage2Panel(st, id, refresh), finalPanel(st));
+    const stalled = st.stage1.gaps && st.stage1.gaps.length;
+    host.replaceChildren(h('details', { class: 'pipe', open: pipeOpen.has('pipe') || ['probe', 'stage1', 'stage2', 'final'].includes(st.stage) || st.status === 'error', ontoggle: e => e.target.open ? pipeOpen.add('pipe') : pipeOpen.delete('pipe') },
+      h('summary', null, 'How ClipForge analysed this recording (three stages)'), head, grid,
+      stalled ? h('p', { class: 'small err' }, 'Parts of the recording that could not be scanned: ' + st.stage1.gaps.map(g => hmsText(g[0]) + '–' + hmsText(g[1])).join(', ')) : null));
+  }).catch(() => {});
+}
+
+function probeText(r) {
+  const L = [r.verdict || '', r.title ? `Video: ${r.title}${r.duration ? ' (' + hmsText(r.duration) + ')' : ''}` : '', r.platform ? 'Source type: ' + r.platform : ''];
+  (r.steps || []).forEach(x => L.push(`${x.ok ? '✓' : '✗'} ${x.step}${x.ok ? '' : ': ' + (x.error || '')}${x.bytes != null ? ' · ' + mbText(x.bytes) + ' retrieved' : ''} (${x.seconds}s)`));
+  if (r.full_download_estimate_mb) L.push(`A full download would be roughly ${r.full_download_estimate_mb} MB.`);
+  if (r.advice) L.push('What to do: ' + r.advice);
+  return L.filter(Boolean).join('\n');
+}
+
+// ------------------------------------------------------------------ settings card: stream-first analysis
+function streamSettingsCard(s) {
+  const mode = h('select', null, optionList([['auto', 'Automatic: read it part by part, fall back to a full download only if that’s impossible'], ['stream_first', 'Stream-first only (never download a whole recording)'], ['full_download', 'Always download the whole video first (the older way)']], s.ingest_mode || 'auto'));
+  const fb = h('input', { type: 'checkbox', checked: s.allow_fallback !== '0' });
+  const thr = h('input', { type: 'number', min: 0, max: 95, value: s.quality_threshold || 55, style: 'width:90px' });
+  const sec = h('input', { type: 'number', min: 2, max: 30, value: Math.round((s.section_len || 600) / 60), style: 'width:90px' });
+  const bef = h('input', { type: 'number', min: 0, max: 60, value: s.ctx_before || 12, style: 'width:90px' });
+  const aft = h('input', { type: 'number', min: 0, max: 60, value: s.ctx_after || 10, style: 'width:90px' });
+  const m1 = h('select', null, optionList([['', 'Automatic (fast)'], ['tiny', 'tiny'], ['base', 'base'], ['small', 'small']], s.stage1_model || ''));
+  const m2 = h('select', null, optionList([['', 'Automatic (same as the main speech model)'], ['base', 'base'], ['small', 'small'], ['medium', 'medium'], ['large-v3', 'large-v3']], s.stage2_model || ''));
+  const frames = h('select', null, optionList([['0', 'Off (audio only)'], ['30', 'Every 30 s'], ['60', 'Every minute'], ['120', 'Every 2 min']], s.frame_every || '60'));
+  const vis = h('input', { type: 'checkbox', checked: s.visual_check !== '0' });
+  const maxh = h('select', null, optionList([['720', '720p'], ['1080', '1080p'], ['1440', '1440p'], ['2160', '4K']], s.max_height || '1080'));
+  const pw = h('select', null, optionList([['1', '1 at a time'], ['2', '2 at a time'], ['3', '3 at a time'], ['4', '4 at a time']], s.project_workers || '2'));
+  const probeUrl = h('input', { type: 'text', placeholder: 'Paste a recording link to test it for real' });
+  const probeOut = h('pre', { style: 'white-space:pre-wrap;font-size:12.5px;max-height:260px;overflow:auto;display:none' });
+  return h('section', { class: 'card stack' }, h('h2', null, 'Stream-first analysis'),
+    h('p', { class: 'small muted' }, 'ClipForge looks for clips by reading only the audio (and a few tiny frames) of a recording from the platform, section by section, then fetches just the footage for the clips it picks. It only does this with links that allow it, never with DRM-protected or sign-in-only video.'),
+    field('How to read recordings', mode),
+    h('label', { class: 'row' }, fb, h('span', { class: 'small' }, 'Allow a full download when a recording truly can’t be read part by part (Automatic mode)')),
+    field('Quality bar for clips (0–95)', thr, 'Moments scoring below this are listed as rejected, not rendered. Higher = fewer, better clips.'),
+    field('Section length (minutes)', sec), field('Context kept before a clip (seconds)', bef), field('Context kept after a clip (seconds)', aft),
+    field('Fast scan model (Stage 1)', m1), field('Deep analysis model (Stage 2)', m2), field('Peek at the picture every', frames),
+    h('label', { class: 'row' }, vis, h('span', { class: 'small' }, 'Let the visual analyst look at the strongest moments (fetches a small low-quality copy of just those seconds)')),
+    field('Highest quality to fetch for clips', maxh), field('Recordings processed at once', pw),
+    h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      await api('/api/settings', { method: 'PUT', body: { ingest_mode: mode.value, allow_fallback: fb.checked ? '1' : '0', quality_threshold: String(thr.value), section_len: String(Math.round(sec.value * 60)),
+        ctx_before: String(bef.value), ctx_after: String(aft.value), stage1_model: m1.value, stage2_model: m2.value, frame_every: frames.value, visual_check: vis.checked ? '1' : '0', max_height: maxh.value, project_workers: pw.value } });
+      toast('Saved. Recordings processed at once applies the next time ClipForge starts.'); } }, 'Save'),
+    h('details', { class: 'mini' }, h('summary', null, 'Test a link (what can ClipForge really read from it?)'),
+      h('div', { class: 'stack', style: 'gap:8px;margin-top:10px' }, probeUrl, h('button', { class: 'btn sm', type: 'button', onclick: async ev => {
+        ev.target.disabled = true; probeOut.style.display = ''; probeOut.textContent = 'Trying it for real: finding the video, then listening to 20 seconds from the middle…';
+        try { const r = await api('/api/probe', { method: 'POST', body: { url: probeUrl.value.trim() } }); probeOut.textContent = probeText(r); } catch (ex) { probeOut.textContent = ex.message; }
+        ev.target.disabled = false;
+      } }, 'Test'), probeOut)));
+}

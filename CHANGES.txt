@@ -1,3 +1,13 @@
+2026-12-14 01 - Stream-first analysis: find clips without downloading the whole stream.
+- ClipForge now reads a recording from the platform part by part: it listens to the audio in overlapping sections (in parallel), shortlists the promising moments, studies only those more closely, and fetches just the footage for the clips it keeps. No whole-stream download first, and nothing big left on your disk.
+- Stage 1 (fast scan): covers the whole recording with a fast speech model, loudness and a few tiny frames. Stage 2 (deep analysis): four analysts (conversation and humour, audio and reaction, visual, clip selection) share one case file per moment, score it out of 100 on hook, entertainment, retention, engagement, clarity, payoff, short-form fit and campaign fit, and only moments above your quality bar are made. Rejected ones stay listed with "Make this clip anyway".
+- Final stage: fetches the exact footage (with before/after context you can set), cuts at clean points, then renders as before with captions, text cards, watermark and hashtags.
+- Everything is remembered: change a title, caption or watermark, or trim a clip, and it re-renders from the saved footage with no new analysis and no new download. Scanning the same recording again reuses the saved sections.
+- New dashboard panels on every project show the three stages, how the video was read (remote / HLS segments / range requests / full download), and how much data was really fetched.
+- Settings -> Stream-first analysis: how to read recordings, quality bar, section length, context, models, picture checks, and a "Test a link" button that really tries to listen to a recording and reports what worked.
+- Links that can't be read part by part (or where it fails) fall back to the old full download, unless you switch that off. DRM-protected or sign-in-only video is refused, never worked around.
+- Honest limits: tested end to end on a local streaming test rig and the byte counts are exact there; Twitch, Kick and YouTube themselves could not be reached from the build environment, so use "Test a link" on a real recording to see what each one allows.
+
 2026-12-11 12 - One-line installer for Mac.
 - install.sh sets ClipForge up in ~/ClipForge (a folder the ClipForge app is allowed to start), carries over your data, builds the app and opens it. start.command gained a setup-only mode for it.
 

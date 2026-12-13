@@ -168,7 +168,8 @@ function renderAuth() {
 function statusChip(p) {
   if (p.status === 'done') return h('span', { class: 'chip ok' }, p.clip_count + ' clips');
   if (p.status === 'error') return h('span', { class: 'chip bad' }, 'Failed');
-  return h('span', { class: 'chip warn' }, Math.round((p.progress || 0) * 100) + '%');
+  const st = { probe: 'Checking', stage1: 'Stage 1', stage2: 'Stage 2', final: 'Final' }[p.stage];
+  return h('span', { class: 'chip warn' }, (st ? st + ' · ' : '') + Math.round((p.progress || 0) * 100) + '%');
 }
 
 async function renderHome() {
@@ -327,11 +328,19 @@ function trimEditor(c, proj, close, refresh) {
     const wordBox = h('div', { class: 'words' }, words.length ? words.map(x => x[0]) : h('span', { class: 'muted' }, 'No transcript is available around this clip.'));
 
     // preview of the original footage
-    const vp = h('video', { controls: true, preload: 'metadata', playsinline: true, src: `/media/source/${proj.id}` });
+    const vp = h('video', { controls: true, preload: 'metadata', playsinline: true, src: ctx.stream ? null : `/media/source/${proj.id}` });
+    let off = 0, haveSrc = !ctx.stream;
+    async function needSrc() {
+      if (haveSrc) return;
+      prevHost.append(h('p', { class: 'small muted', id: 'pv-note' }, 'Fetching a small preview of just this part of the recording…'));
+      const r = await api(`/api/clips/${c.id}/preview?before=45&after=45`);
+      off = r.offset; vp.src = r.url; haveSrc = true;
+      const n = prevHost.querySelector('#pv-note'); n && n.remove();
+    }
     let stopAt = null;
     vp.addEventListener('timeupdate', () => { if (stopAt != null && vp.currentTime >= stopAt) { vp.pause(); stopAt = null; } });
     const prevHost = h('div', { class: 'stack', style: 'gap:8px' });
-    const play = (a, b) => { vp.currentTime = Math.max(0, a); stopAt = b; vp.play().catch(() => {}); };
+    const play = async (a, b) => { try { await needSrc(); } catch (ex) { toast(ex.message, true); return; } if (vp.readyState < 1) await new Promise(r => vp.addEventListener('loadedmetadata', r, { once: true })); vp.currentTime = Math.max(0, a - off); stopAt = b - off; vp.play().catch(() => {}); };
     vp.addEventListener('error', () => prevHost.replaceChildren(h('p', { class: 'small muted' }, 'This video type can’t be previewed in the browser. Your changes still apply when you re-render.')));
     prevHost.append(h('strong', { class: 'small' }, 'Preview (original footage)'), vp,
       h('div', { class: 'row wrap' }, h('button', { class: 'btn sm', type: 'button', onclick: () => play(s, e) }, '▶ Play selection'),
@@ -537,9 +546,9 @@ function clipCard(c, proj, refresh) {
 }
 
 async function renderProject(id) {
-  const head = h('div'), prog = h('div'), briefHost = h('div'), stripBox = h('div'), list = h('div');
+  const head = h('div'), prog = h('div'), pipeBox = h('div'), briefHost = h('div'), stripBox = h('div'), list = h('div');
   const cards = new Map();
-  shell('projects', head, prog, briefHost, stripBox, list);
+  shell('projects', head, prog, pipeBox, briefHost, stripBox, list);
   let briefKey = '';
   let busyClips = false;
 
@@ -565,6 +574,8 @@ async function renderProject(id) {
     } else if (p.status === 'error') {
       prog.replaceChildren(h('div', { class: 'card stack', style: 'margin:20px 0;border-color:var(--danger)' }, h('strong', null, 'This project failed'), h('p', { class: 'err' }, p.error || 'Unknown error'), h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: async () => { try { await api(`/api/projects/${id}/retry`, { method: 'POST' }); if (!pollTimer) pollTimer = setInterval(refresh, 2000); refresh(); } catch (ex) { toast(ex.message, true); } } }, 'Try again'))));
     } else prog.replaceChildren();
+
+    updatePipeline(pipeBox, id, refresh);
 
     // "tell me what you're looking for": looks again at the same video (no new download)
     const bk = p.status + '|' + (working ? '' : 1);
@@ -780,6 +791,7 @@ async function renderSettings() {
         h('p', { class: 'muted small' }, `Speech runs on your ${hl.device === 'cuda' ? 'graphics card' : 'processor'}. ${hl.device === 'cuda' ? '' : 'An NVIDIA graphics card makes transcription many times faster.'}`),
         h('p', { class: 'muted small' }, 'Add your own trending topics (one per line) to data/trends.txt to boost matching clips in the Trend score.')),
       monitorSettingsCard(s),
+      streamSettingsCard(s),
       updatesCard(s, up),
       launcherCard(),
       h('section', { class: 'card stack' }, h('h2', null, 'Stop ClipForge'),

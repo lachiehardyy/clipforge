@@ -234,3 +234,28 @@ ul.checks li.manual { color: var(--muted); }
 .playbtn { position: absolute; inset: 0; margin: auto; width: 54px; height: 54px; border-radius: 50%; border: 0; cursor: pointer; background: rgba(0,0,0,.55); color: #fff; font-size: 20px; }
 .playbtn:hover { background: var(--accent); color: var(--accent-ink); }
 @media (max-width: 760px) { .url-row select { max-width: none; } }
+
+/* three-stage pipeline panel */
+details.pipe { margin: 18px 0 8px; }
+details.pipe > summary { cursor: pointer; font-weight: 700; font-family: var(--display); font-size: 17px; }
+.pipegrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .pipegrid { grid-template-columns: 1fr; } }
+.stagebox { padding: 16px; gap: 10px; }
+.stagebox h3 { font-size: 15px; }
+.kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px; }
+.kv > div { display: flex; flex-direction: column; }
+.seccells { display: flex; gap: 2px; flex-wrap: wrap; }
+.seccells i.sec { width: 14px; height: 10px; border-radius: 2px; background: var(--line); }
+.seccells i.sec.running, .seccells i.sec.retrying { background: var(--heat-3); }
+.seccells i.sec.done, .seccells i.sec.cached { background: var(--ok); }
+.seccells i.sec.failed { background: var(--danger); }
+.candlist { display: flex; flex-direction: column; max-height: 420px; overflow: auto; border-top: 1px solid var(--line); }
+details.cand { border-bottom: 1px solid var(--line); padding: 6px 0; }
+details.cand > summary { display: grid; grid-template-columns: auto auto auto 1fr; gap: 8px; align-items: center; cursor: pointer; list-style: none; font-size: 13px; }
+details.cand > summary::-webkit-details-marker { display: none; }
+.cscore { font-weight: 800; min-width: 28px; }
+.ctext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.crit { display: grid; gap: 4px; }
+.crow { display: grid; grid-template-columns: 120px 1fr 28px; gap: 8px; align-items: center; }
+.crow .bar { height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
+.crow .bar i { display: block; height: 100%; }

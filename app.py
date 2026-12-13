@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """ClipForge - local clip studio. Run this file (or double-click start.bat / start.command)."""
+import asyncio
 import json
 import mimetypes
 import os
@@ -22,7 +23,9 @@ import api2
 import captions
 import db
 import engine
+import footage
 import monitor
+import orchestrator
 import pipeline
 import publish
 import rules
@@ -62,7 +65,11 @@ _oauth_states = {}
 SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret"}
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
-                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes"}
+                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes",
+                # stream-first analysis (see orchestrator.config for what each one does)
+                "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
+                "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
+                "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers"}
 
 
 # ------------------------------------------------------------ auth
@@ -196,6 +203,8 @@ def _project_json(p, with_clips=False):
     out["has_thumb"] = bool(p["thumb"])
     out["analyzed"] = list(_analyzed(p))
     out["timings"] = json.loads(p["timings"]) if p.get("timings") else None
+    out["stage"] = p.get("stage")
+    out["mode"] = (json.loads(p.get("ingest") or "{}")).get("mode") or ("full_download" if p.get("src_path") else None)
     clips = db.clips_for(p["id"])
     out["clip_count"] = len(clips)
     out["top_score"] = max([c["score"] or 0 for c in clips], default=None)
@@ -464,7 +473,65 @@ def clip_context(cid: int, before: float = 45, after: float = 45, user=Depends(c
     hi = min(a1 or c["t1"], c["t1"] + min(max(after, 0), 180))
     words = [[w["w"], w["s"], w["e"]] for w in _transcript(p["id"]) if w["e"] >= lo and w["s"] <= hi]
     return {"start": c["t0"], "end": c["t1"], "window": [lo, hi], "analyzed": [a0, a1], "words": words,
-            "duration": p["duration"]}
+            "duration": p["duration"], "stream": footage.is_stream_first(p)}
+
+
+@app.get("/api/clips/{cid}/preview")
+def clip_preview(cid: int, before: float = 45, after: float = 45, user=Depends(current_user)):
+    """Stream-first projects keep no copy of the whole recording. This fetches (once) a small, low-quality piece around the
+    clip for the trim editor and says where in the recording that piece starts."""
+    c = db.get_clip(cid, user["id"])
+    if not c:
+        raise HTTPException(404, "Clip not found.")
+    p = db.get_project(c["project_id"])
+    if p["src_path"]:
+        return {"url": f"/media/source/{p['id']}", "offset": 0.0}
+    a0, a1 = _analyzed(p)
+    lo = max(a0, c["t0"] - min(max(before, 0), 180))
+    hi = min(a1 or c["t1"], c["t1"] + min(max(after, 0), 180))
+    try:
+        path, off = footage.ensure(p["id"], lo, hi, "preview" if footage.source_for(p["id"]).fmt("preview") else "final")
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't fetch a preview: {e}")
+    return {"url": "/media/cache/" + str(Path(path).resolve().relative_to((DATA / "cache").resolve())), "offset": off}
+
+
+@app.get("/media/cache/{rel:path}")
+def media_cache(rel: str, user=Depends(current_user)):
+    path = (DATA / "cache" / rel).resolve()
+    if (DATA / "cache").resolve() not in path.parents or not path.exists() or path.suffix != ".mp4":
+        raise HTTPException(404, "File not found.")
+    return FileResponse(path, media_type="video/mp4")
+
+
+# ------------------------------------------------------------ the three-stage pipeline
+
+@app.get("/api/projects/{pid}/pipeline")
+def project_pipeline(pid: int, user=Depends(current_user)):
+    if not db.get_project(pid, user["id"]):
+        raise HTTPException(404, "Project not found.")
+    return orchestrator.state(pid)
+
+
+@app.post("/api/candidates/{cand_id}/produce")
+def produce_candidate(cand_id: int, user=Depends(current_user)):
+    """Make a clip from a moment that was rejected (below the quality bar). The analysis is not repeated."""
+    cid = orchestrator.make_anyway(cand_id, user["id"])
+    if not cid:
+        raise HTTPException(400, "That moment can't be made into a clip (it already is one, or it isn't yours).")
+    return {"clip_id": cid}
+
+
+@app.post("/api/probe")
+async def probe_link(request: Request, user=Depends(current_user)):
+    """Really try a link: find the video, listen to 20 seconds from the middle by every method that applies, and report what
+    worked, what it cost and what didn't. Nothing is assumed from the web page alone."""
+    import source
+    body = await request.json()
+    url = (body.get("url") or "").strip()
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "Paste a full link that starts with http:// or https://")
+    return await asyncio.to_thread(source.selftest, url, orchestrator.config(db.get_settings(user["id"]))["max_height"])
 
 
 def _media(rel, ctype, filename=None):

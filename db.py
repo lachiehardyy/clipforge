@@ -61,10 +61,22 @@ CREATE TABLE IF NOT EXISTS clip_versions(
   created REAL);
 CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, text TEXT, link TEXT, seen INTEGER DEFAULT 0, created REAL);
+CREATE TABLE IF NOT EXISTS candidates(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, idx INTEGER, t0 REAL, t1 REAL, status TEXT, initial INTEGER,
+  score INTEGER, subs TEXT, s1 TEXT, s2 TEXT, reason TEXT, clip_id INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS jobs(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, kind TEXT, key TEXT, label TEXT, status TEXT,
+  attempts INTEGER DEFAULT 0, error TEXT, info TEXT, started REAL, finished REAL, UNIQUE(project_id, kind, key));
+CREATE TABLE IF NOT EXISTS segments(
+  id INTEGER PRIMARY KEY, source_key TEXT, t0 REAL, t1 REAL, file TEXT, bytes INTEGER, method TEXT, quality TEXT,
+  created REAL, used REAL);
+CREATE INDEX IF NOT EXISTS idx_cand_project ON candidates(project_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id);
+CREATE INDEX IF NOT EXISTS idx_seg_source ON segments(source_key);
 """
 
 TABLES = {"users", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
-          "watermarks", "feedback", "clip_versions", "notifications"}
+          "watermarks", "feedback", "clip_versions", "notifications", "candidates", "jobs", "segments"}
 
 
 def init(path):
@@ -81,7 +93,8 @@ def init(path):
                              ("projects", "creator_id", "INTEGER"), ("projects", "stream_id", "INTEGER"),
                              ("projects", "campaign_id", "INTEGER"), ("projects", "creator_name", "TEXT"), ("projects", "platform", "TEXT"), ("projects", "profile_id", "INTEGER"),
                              ("clips", "decision", "TEXT"), ("clips", "wm", "TEXT"), ("clips", "qa", "TEXT"),
-                             ("clips", "checks", "TEXT"), ("clips", "cap_pos", "INTEGER")):
+                             ("clips", "checks", "TEXT"), ("clips", "cap_pos", "INTEGER"),
+                             ("projects", "ingest", "TEXT"), ("projects", "stage", "TEXT"), ("clips", "candidate_id", "INTEGER")):
         try:
             x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError:

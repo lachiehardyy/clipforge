@@ -435,7 +435,7 @@ def queue_stream(sid, force_rights=False):
                (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
                 c["id"], sid, ctx.get("campaign_id"), ctx.get("profile_id"), c["name"] or c["handle"], c["platform"]))
     db.update("streams", sid, project_id=pid, status="processing", error=None)
-    pipeline.submit(pipeline.run_project, pid)
+    pipeline.submit(pipeline.run_project, pid, prio=5)      # automatic finds wait behind things you started
     return pid
 
 
@@ -467,7 +467,7 @@ def reconcile():
             if p["status"] == "error":
                 db.update("projects", p["id"], status="queued", progress=0, message="Trying again…", error=None)
                 db.update("streams", s["id"], status="processing", next_try=None)
-                pipeline.submit(pipeline.run_project, p["id"])
+                pipeline.submit(pipeline.run_project, p["id"], prio=5)
 
 
 def project_removed(pid):

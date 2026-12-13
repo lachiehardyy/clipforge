@@ -1,4 +1,5 @@
 """Background jobs: turn a source video into scored, rendered 9:16 clips."""
+import itertools
 import json
 import queue
 import shutil
@@ -14,7 +15,8 @@ import rules
 import scoring
 
 DATA = None
-_q = queue.Queue()
+_q = queue.PriorityQueue()
+_seq = itertools.count()
 
 
 def init(data_dir):
@@ -26,7 +28,20 @@ def init(data_dir):
     for p in db.q("SELECT id FROM projects WHERE status NOT IN ('done','error')"):
         db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",
                   message="Interrupted")
-    threading.Thread(target=_worker, daemon=True).start()
+    import footage
+    footage.init(DATA)
+    # several recordings can be worked on at once (stream-first projects share the speech and render limits);
+    # the older full-download path still runs one at a time
+    n = 2
+    try:
+        first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
+        if first:
+            import orchestrator
+            n = orchestrator.config(db.get_settings(first["id"]))["project_workers"]
+    except Exception:
+        traceback.print_exc()
+    for _ in range(n):
+        threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=lambda: (audit_clips(), backfill_captions()), daemon=True).start()
 
 
@@ -52,18 +67,26 @@ def _discard(pid):
     db.x("DELETE FROM clip_versions WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM publishes WHERE clip_id IN (SELECT id FROM clips WHERE project_id=?)", (pid,))
     db.x("DELETE FROM clips WHERE project_id=?", (pid,))
+    db.x("DELETE FROM candidates WHERE project_id=?", (pid,))
+    db.x("DELETE FROM jobs WHERE project_id=?", (pid,))
     db.x("DELETE FROM projects WHERE id=?", (pid,))
     shutil.rmtree(project_dir(pid), ignore_errors=True)
+    try:
+        import footage
+        footage.forget(pid)
+    except Exception:
+        pass
     _cancelled.discard(pid)
 
 
-def submit(fn, *args):
-    _q.put((fn, args))
+def submit(fn, *args, prio=1):
+    """Queue a job. Lower prio runs first: 0 re-renders, 1 things you started, 5 things found by the automatic scan."""
+    _q.put((prio, next(_seq), fn, args))
 
 
 def _worker():
     while True:
-        fn, args = _q.get()
+        _p, _n, fn, args = _q.get()
         try:
             fn(*args)
         except Exception:
@@ -187,8 +210,10 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
             state["trmsg"] = with_eta(m, f, state["t_tr"])
             show()
 
-        words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                         offset=r0, total=r1 - r0, progress=on_tr)
+        import orchestrator
+        with orchestrator.Limits.asr:
+            words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
+                                             offset=r0, total=r1 - r0, progress=on_tr)
         _save_energy(pdir, wav, r0)
         wav.unlink(missing_ok=True)
         T["transcribe"] = time.time() - state["t_tr"]
@@ -207,6 +232,52 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
 
 
 def _run(pid):
+    """Stream-first when the recording allows it (and the settings allow it); otherwise the original full-download flow."""
+    import orchestrator
+    p = db.get_project(pid)
+    st = db.get_settings(p["user_id"])
+    cfg = orchestrator.config(st)
+    pdir = project_dir(pid)
+    pdir.mkdir(parents=True, exist_ok=True)
+    if p["kind"] == "url" and cfg["ingest_mode"] != "full_download" and _existing_source(pdir) is None:
+        lock = threading.Lock()
+        top = [0.0]
+
+        def stop():
+            return pid in _cancelled
+
+        def setp(status, prog, msg):
+            if stop():
+                raise engine.Cancelled()
+            with lock:
+                top[0] = max(top[0], prog)
+                db.update("projects", pid, status=status, progress=round(top[0], 3), message=msg)
+        try:
+            orchestrator.run_stream(pid, setp, stop)
+            return
+        except orchestrator.NotStreamable as e:
+            err = e.err
+            if cfg["ingest_mode"] == "auto" and cfg["allow_fallback"] and e.kind not in ("drm", "login", "live"):
+                why = str(err)[:240]
+                ing = json.loads(db.get_project(pid).get("ingest") or "{}")
+                ing.update(mode="full_download", fallback={"reason": why, "kind": e.kind})
+                db.update("projects", pid, ingest=json.dumps(ing), stage="download")
+                setp("downloading", 0.02, "This recording can't be read part by part, so it is being downloaded in full…")
+            else:
+                raise RuntimeError(str(err) + ((" " + err.advice) if getattr(err, "advice", "") else "") +
+                                   ("" if e.kind in ("drm", "login", "live") else
+                                    " (The full-download fallback is switched off in Settings.)" if cfg["ingest_mode"] == "stream_first" or
+                                    not cfg["allow_fallback"] else ""))
+    if p["kind"] == "url":
+        ing = json.loads(db.get_project(pid).get("ingest") or "{}")
+        if not ing.get("mode"):
+            ing["mode"] = "full_download"
+            db.update("projects", pid, ingest=json.dumps(ing))
+    with orchestrator.Limits.legacy:
+        _run_legacy(pid)
+
+
+def _run_legacy(pid):
     p = db.get_project(pid)
     opts = json.loads(p["options"] or "{}")
     st = db.get_settings(p["user_id"])
@@ -279,8 +350,10 @@ def _run(pid):
             def on_tr(f, m):
                 setp("transcribing", 0.18 + 0.47 * f, with_eta(m, f, began))
 
-            words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                             offset=r0, total=r1 - r0, progress=on_tr)
+            import orchestrator
+            with orchestrator.Limits.asr:
+                words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
+                                                 offset=r0, total=r1 - r0, progress=on_tr)
             _save_energy(pdir, wav, r0)
             wav.unlink(missing_ok=True)
             T["transcribe"] = time.time() - began
@@ -309,8 +382,9 @@ def _run(pid):
     setp("done", 1.0, f"{len(ids)} clips ready")
 
 
-def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
-    """Find the moments worth clipping. Uses what is said, how loud it is, and what the creator asked for."""
+def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
+    """Every plausible moment, scored by the scoring engine: what is said, how loud it is, what the creator asked for.
+    Shared by the original flow and by Stage 1 of the stream-first flow. -> (cands, timeline, brief, lo_len, hi_len)"""
     target = float(opts.get("target") or 30)
     brief = scoring.parse_brief(opts.get("brief") or "")
     prow = db.get_project(pid) or {}
@@ -318,7 +392,7 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
         if k in brief["style"] and str(lvl).isdigit():
             brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
     brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
-    tl = scoring.build_timeline(words, _load_energy(pdir), brief["style"], t_end=r1)
+    tl = scoring.build_timeline(words, energy, brief["style"], t_end=r1)
     lo_len, hi_len = max(8.0, target * 0.35), target * 1.7
     if opts.get("min_len"):
         lo_len = max(lo_len, float(opts["min_len"]))
@@ -328,10 +402,20 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
     cands = scoring.build_candidates(words, lo_len, hi_len, tl)
     if exclude:
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
+    if cands:
+        trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
+        scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
+    else:
+        scoring.score_all([], target, None, tl, brief)
+    return cands, tl, brief, lo_len, hi_len
+
+
+def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
+    """Find the moments worth clipping. Uses what is said, how loud it is, and what the creator asked for."""
+    target = float(opts.get("target") or 30)
+    cands, tl, brief, lo_len, hi_len = score_pool(pid, words, _load_energy(pdir), opts, st, r0, r1, exclude)
     if not cands:
         raise RuntimeError("No usable moments were found. Try a longer clip length.")
-    trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
-    scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
     n = int(opts.get("count") or 0)          # 0 = Auto: only the clips that are clearly worth posting
     limit = n or scoring.auto_count(r1 - r0) * 2
     llm_model = st.get("ollama_model")
@@ -386,6 +470,19 @@ def run_refind(pid, new_opts):
         tpath = pdir / "transcript.json"
         if pid in _cancelled:
             raise engine.Cancelled()
+        import footage
+        if not p["src_path"] and footage.is_stream_first(p):
+            import orchestrator
+            lk, top = threading.Lock(), [0.0]
+
+            def setp2(status, prog, msg):
+                if pid in _cancelled:
+                    raise engine.Cancelled()
+                with lk:
+                    top[0] = max(top[0], prog)
+                    db.update("projects", pid, status=status, progress=round(top[0], 3), message=msg)
+            orchestrator.refind_stream(pid, new_opts, setp2, lambda: pid in _cancelled)
+            return
         if not tpath.exists() or not p["src_path"]:
             raise RuntimeError("This project was made by an older version, so there is no saved transcript. Make it again to use this.")
         opts = {**json.loads(p["options"] or "{}"), **new_opts}
@@ -453,13 +550,22 @@ def render_clip_row(cid):
     c = db.get_clip(cid)
     p = db.get_project(c["project_id"])
     pdir = project_dir(p["id"])
-    src = DATA / p["src_path"]
     db.update("clips", cid, status="rendering", error=None)
     try:
+        off = 0.0
+        if p["src_path"]:
+            src = DATA / p["src_path"]
+        else:       # stream-first: the footage for this clip (plus its context buffer) is fetched once and kept
+            import footage
+            import orchestrator
+            cfg = orchestrator.config(db.get_settings(p["user_id"]))
+            src, off = footage.ensure(p["id"], c["t0"] - cfg["ctx_before"], c["t1"] + cfg["ctx_after"], "final",
+                                      cancel=lambda: p["id"] in _cancelled)
         words = []
         tp = pdir / "transcript.json"
         if tp.exists():
-            words = [w for w in json.loads(tp.read_text()) if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
+            words = [{**w, "s": w["s"] - off, "e": w["e"] - off} for w in json.loads(tp.read_text())
+                     if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)
         top = db.q("SELECT MAX(version) AS v FROM clip_versions WHERE clip_id=?", (cid,), one=True)["v"] or 0
@@ -470,7 +576,7 @@ def render_clip_row(cid):
         except Exception:
             cards = []
         wm = rules.watermark_spec(c, p)       # applied last, so changing it later only needs a re-render
-        used = engine.render_clip(src, c["t0"], c["t1"], words, out, c["layout"], bool(c["captions"]),
+        used = engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
                                   cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                   cap_pct=c.get("cap_pos"))
         w, h, _ = engine.probe(out)
@@ -553,7 +659,14 @@ def audit_clips():
 
 
 def delete_project_files(pid):
+    db.x("DELETE FROM candidates WHERE project_id=?", (pid,))
+    db.x("DELETE FROM jobs WHERE project_id=?", (pid,))
     shutil.rmtree(project_dir(pid), ignore_errors=True)
+    try:
+        import footage
+        footage.forget(pid)
+    except Exception:
+        pass
 
 
 def backfill_captions():
