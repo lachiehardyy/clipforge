@@ -1,3 +1,11 @@
+2026-12-14 03 - Remove dead air with jump cuts.
+- New clips now have the pauses where nobody is talking cut out, so they move faster. Each cut leaves a tiny breath (about a tenth of a second) on each side so it lands between words, and the last word still rings out at the end. Short natural pauses (under half a second) are left alone.
+- Loud moments with no words (a scream, a laugh, a big reaction) are kept. Silence and quiet background music are cut.
+- Captions, text cards and watermarks follow the cuts. Sound and picture stay in step at every cut.
+- Each clip shows how many jump cuts were made and how much dead air was removed, and its length is the finished length. Campaign length checks use the finished length too.
+- Turn it off for a project with "Remove dead air (jump cuts)" under Find clips, or for one clip in its Trim / extend editor. Clips made before this update keep their full length until you tick it there and re-render.
+- Note: cutting the pauses makes clips shorter than the length you picked (a 30 s clip with lots of pauses can come out at 20 s).
+
 2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".
 - Fix: the yt-dlp backup method said "ffmpeg is not installed" on Macs without ffmpeg, even though ClipForge has its own copy. It now finds it.
 - The ffmpeg backup for streams now accepts any segment file type (a guess at the Kick failure, not confirmed).

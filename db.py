@@ -94,7 +94,8 @@ def init(path):
                              ("projects", "campaign_id", "INTEGER"), ("projects", "creator_name", "TEXT"), ("projects", "platform", "TEXT"), ("projects", "profile_id", "INTEGER"),
                              ("clips", "decision", "TEXT"), ("clips", "wm", "TEXT"), ("clips", "qa", "TEXT"),
                              ("clips", "checks", "TEXT"), ("clips", "cap_pos", "INTEGER"),
-                             ("projects", "ingest", "TEXT"), ("projects", "stage", "TEXT"), ("clips", "candidate_id", "INTEGER")):
+                             ("projects", "ingest", "TEXT"), ("projects", "stage", "TEXT"), ("clips", "candidate_id", "INTEGER"),
+                             ("clips", "dead_air", "INTEGER"), ("clips", "jumpcut", "TEXT")):
         try:
             x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError:

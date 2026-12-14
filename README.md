@@ -37,6 +37,8 @@ No GitHub yet? Download a new `ClipForge.zip` and open ClipForge: it notices the
 3. Tick the box confirming you have the right to clip the video, then **Find clips**.
 4. Watch progress on the project page. You can leave and come back.
 
+**Remove dead air (jump cuts)** is on by default. It cuts out pauses where nobody is talking (anything over half a second), leaving a tiny breath either side of each cut. Screams, laughs and loud reactions without words are kept; silence and quiet background music are cut. Clips come out shorter than the length you picked when there were lots of pauses. Turn it off under **Find clips**, or for one clip in its **Trim / extend** editor.
+
 For very long videos (streams, podcasts), use **Analyze only part of the video** (for example `1:00:00` to `2:00:00`) so you aren't waiting on hours of transcription.
 
 ## The score out of 100
@@ -58,7 +60,7 @@ It is an estimate from the transcript, not a prediction of views. It can't see t
 - The daily scan (Perth time) only runs while ClipForge is open and catches up the next time you open it.
 - **Campaigns** hold rules (length, hashtags, attribution, watermark, instructions). Clips are checked against them. Editing and content rules are listed on each clip for you to confirm by eye, as a program can't judge them.
 - **Library** lists all clips. Approving and rejecting teaches ClipForge simple word and score patterns. It is a nudge, not a guarantee.
-- Not built yet: removing dead air and jump cuts automatically, background-noise reduction, caption fonts and colours, and understanding what is on screen (picking moments from the picture).
+- Not built yet: background-noise reduction, caption fonts and colours, and understanding what is on screen (picking moments from the picture).
 
 ## Publish to YouTube and TikTok
 
