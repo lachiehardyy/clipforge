@@ -9,3 +9,4 @@ Update/*.zip
 .env
 frontend/node_modules/
 frontend/tsconfig.tsbuildinfo
+.rig/
