@@ -250,7 +250,8 @@ def _clip_json(c):
             "qa": c.get("qa"), "checks": json.loads(c["checks"]) if c.get("checks") else [],
             "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
             "project_id": c.get("project_id"), "judge": _jload(c.get("judge")), "qc": _jload(c.get("qc")),
-            "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size")}
+            "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size"), "dead_air": bool(c.get("dead_air")),
+            "jumpcut": _jload(c.get("jumpcut"))}
 
 
 def _jload(s):
@@ -272,7 +273,8 @@ def _clean_opts(o):
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8],
             "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True)),
             "cap_style": o.get("cap_style") if o.get("cap_style") in engine.CAPTION_STYLES else None,
-            "cap_size": int(num("cap_size", 50, 160, 100)) if o.get("cap_size") else None}
+            "cap_size": int(num("cap_size", 50, 160, 100)) if o.get("cap_size") else None,
+            "dead_air": bool(o.get("dead_air", True))}
 
 
 def _with_context(user, body, opts):
@@ -495,6 +497,8 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
             extra["cap_size"] = None if body["cap_size"] in (None, "") else int(max(50, min(160, float(body["cap_size"]))))
         except (TypeError, ValueError):
             raise HTTPException(400, "Caption size must be a number.")
+    if "dead_air" in body:
+        extra["dead_air"] = 1 if body["dead_air"] else 0
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
@@ -511,7 +515,7 @@ async def refind(pid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Wait for this project to finish first.")
     body = await request.json()
     keep = {k: v for k, v in _clean_opts({**json.loads(p["options"] or "{}"), **body}).items()
-            if k in ("brief", "count", "target", "layout", "cards", "captions", "cap_style", "cap_size")}
+            if k in ("brief", "count", "target", "layout", "cards", "captions", "cap_style", "cap_size", "dead_air")}
     ctx = rules.context_for_project(p)
     if ctx["campaign"] or ctx["profile"] or ctx["extra"]:      # the saved instructions stay; your note is added to them
         keep["brief"] = rules.brief_text(ctx, str(body.get("brief") or "").strip()[:1500])

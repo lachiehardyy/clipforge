@@ -489,11 +489,11 @@ def _create_clips(pid, picks, opts, base_idx):
         style = want_style if want_style in engine.CAPTION_STYLES else ((jd or {}).get("caption_style") or "bold")
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
-            "captions, status, created, cards, judge, cap_style, cap_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "captions, status, created, cards, judge, cap_style, cap_size, dead_air) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (pid, i, c["start"], c["end"], c["auto_title"], jd["total"] if jd else c["total"], json.dumps(c["subs"]),
              json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
              layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards),
-             json.dumps(jd) if jd else None, style, cap_size)))
+             json.dumps(jd) if jd else None, style, cap_size, 1 if opts.get("dead_air", True) else 0)))
     return ids
 
 
@@ -567,7 +567,8 @@ KEEP_VERSIONS = 6
 def _settings_of(c):
     return {"t0": c["t0"], "t1": c["t1"], "layout": c["layout"], "captions": c["captions"], "cards": c.get("cards"),
             "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used"),
-            "cap_style": c.get("cap_style"), "cap_size": c.get("cap_size")}
+            "cap_style": c.get("cap_style"), "cap_size": c.get("cap_size"), "dead_air": c.get("dead_air"),
+            "jumpcut": c.get("jumpcut")}
 
 
 def snapshot_current(cid):
@@ -623,11 +624,13 @@ def render_clip_row(cid):
         except Exception:
             cards = []
         wm = rules.watermark_spec(c, p)       # applied last, so changing it later only needs a re-render
+        cut = {}
         def do_render():
+            cut.clear()
             return engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
                                       cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                       cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
-                                      cap_size=c.get("cap_size"))
+                                      cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut)
         used = do_render()
         qres = _quality_check(out, c, words, off)
         if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render
@@ -635,15 +638,16 @@ def render_clip_row(cid):
             qres = _quality_check(out, c, words, off)
             if qres:
                 qres["rerendered"] = True
+        jumpcut = json.dumps({"cuts": cut["cuts"], "removed": cut["removed"], "length": cut["length"]}) if cut.get("cuts") else None
         w, h, _ = engine.probe(out)
         thumb = cdir / f"{cid}_v{ver}.jpg"
         try:
-            engine.thumbnail(out, (c["t1"] - c["t0"]) * 0.3, thumb)
+            engine.thumbnail(out, (cut.get("length") or (c["t1"] - c["t0"])) * 0.3, thumb)
         except Exception:
             pass
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h, used=used,
                   thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
-                  qc=json.dumps(qres) if qres else None)
+                  qc=json.dumps(qres) if qres else None, jumpcut=jumpcut)
         c = db.get_clip(cid)
         db.x("INSERT INTO clip_versions(clip_id, version, file, thumb, settings, created) VALUES(?,?,?,?,?,?)",
              (cid, ver, c["file"], c["thumb"], json.dumps(_settings_of(c)), time.time()))
@@ -682,8 +686,10 @@ def revert_clip(cid, version_id):
         raise RuntimeError("That version's file is no longer there.")
     snapshot_current(cid)
     s = json.loads(v["settings"] or "{}")
-    keep = {k: s[k] for k in ("t0", "t1", "layout", "captions", "cards", "wm", "cap_pos", "used", "cap_style", "cap_size")
-            if k in s}
+    keep = {k: s[k] for k in ("t0", "t1", "layout", "captions", "cards", "wm", "cap_pos", "used", "cap_style", "cap_size",
+                              "dead_air", "jumpcut") if k in s}
+    if "dead_air" not in s:             # a render from before dead air removal existed: it has no cuts
+        keep.update(dead_air=0, jumpcut=None)
     db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", qc=None, **keep)
     try:
         w, h, _ = engine.probe(DATA / v["file"])

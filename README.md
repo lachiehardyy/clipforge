@@ -37,6 +37,8 @@ No GitHub yet? Download a new `ClipForge.zip` and open ClipForge: it notices the
 3. Tick the box confirming you have the right to clip the video, then **Find clips**.
 4. Watch progress on the project page. You can leave and come back.
 
+**Remove dead air (jump cuts)** is on by default. It cuts out pauses where nobody is talking (anything over half a second), leaving a tiny breath either side of each cut. Screams, laughs and loud reactions without words are kept; silence and quiet background music are cut. Clips come out shorter than the length you picked when there were lots of pauses. Turn it off under **Find clips**, or for one clip in its **Trim / extend** editor.
+
 For very long videos (streams, podcasts), use **Analyze only part of the video** (for example `1:00:00` to `2:00:00`) so you aren't waiting on hours of transcription.
 
 ## The Viral Judge score
