@@ -1,0 +1,144 @@
+import { useEffect, useRef, useState } from 'react';
+import { useToast } from '../hooks/toast';
+import { api } from '../services/api';
+import { copyText, fmt, when } from '../services/format';
+import type { Caption, Clip, TextCard, Watermark } from '../types';
+import { Button, Check, Chip, Field, Input, Muted, Select, Textarea } from './ui';
+
+export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => void }) {
+  const toast = useToast();
+  const cap0 = c.cap || { main: '', alts: ['', ''], tags: [], title: '' };
+  const [texts, setTexts] = useState([cap0.main || '', cap0.alts?.[0] || '', cap0.alts?.[1] || '']);
+  const [pick, setPick] = useState(0);
+  const [tags, setTags] = useState((cap0.tags || []).join(' ')), [title, setTitle] = useState(cap0.title || '');
+  const [busy, setBusy] = useState(false);
+  const t = useRef<number>(undefined);
+  const current = (tx = texts, tg = tags, ti = title): Caption => ({ main: tx[0], alts: [tx[1], tx[2]], tags: tg.split(/\s+/).filter(Boolean), title: ti, attribution: cap0.attribution });
+  const save = (cap: Caption) => { onCap?.(cap); window.clearTimeout(t.current); t.current = window.setTimeout(() => api(`/api/clips/${c.id}`, { method: 'PATCH', body: { cap } }).catch(e => toast(e.message, true)), 400); };
+  const tagText = () => current().tags.map(x => (x.startsWith('#') ? x : '#' + x)).join(' ');
+  const labels = ['Main caption (recommended)', 'Funny option', 'Curiosity option'];
+  return (
+    <div className="flex flex-col gap-3">
+      {texts.map((tx, i) => (
+        <div key={i} className="flex flex-col gap-1.5">
+          <label className="flex items-center gap-2 text-[13px] font-medium text-zinc-300"><input type="radio" name={'cap' + c.id} checked={pick === i} onChange={() => setPick(i)} className="accent-brand-500" />{labels[i]}</label>
+          <Textarea rows={2} value={tx} onChange={e => { const n = [...texts]; n[i] = e.target.value; setTexts(n); save(current(n)); }} />
+        </div>
+      ))}
+      <Field label="Hashtags"><Input value={tags} onChange={e => { setTags(e.target.value); save(current(texts, e.target.value)); }} /></Field>
+      <Field label="On-screen title"><Input value={title} maxLength={120} onChange={e => { setTitle(e.target.value); save(current(texts, tags, e.target.value)); }} /></Field>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={async () => toast((await copyText(texts[pick])) ? 'Caption copied' : 'Could not copy', false)}>Copy caption</Button>
+        <Button size="sm" onClick={async () => toast((await copyText(tagText())) ? 'Hashtags copied' : 'Could not copy')}>Copy hashtags</Button>
+        <Button size="sm" variant="primary" onClick={async () => toast((await copyText((texts[pick] + '\n\n' + tagText()).trim())) ? 'Caption and hashtags copied' : 'Could not copy')}>Copy everything</Button>
+        <Button size="sm" variant="quiet" busy={busy} onClick={async () => {
+          setBusy(true);
+          try { const r = await api(`/api/clips/${c.id}/captions`, { method: 'POST' }); if (r.cap) { setTexts([r.cap.main, r.cap.alts[0], r.cap.alts[1]]); setTags(r.cap.tags.join(' ')); setTitle(r.cap.title); onCap?.(r.cap); } }
+          catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); }
+        }}>Write new ones</Button>
+      </div>
+    </div>
+  );
+}
+
+export function CardsPanel({ c, getTime, onDone }: { c: Clip; getTime: () => number; onDone: () => void }) {
+  const toast = useToast();
+  const [cards, setCards] = useState<TextCard[]>((c.cards || []).map(x => ({ ...x })));
+  const [dirty, setDirty] = useState(false);
+  const upd = (i: number, k: keyof TextCard, v: string | number) => { const n = [...cards]; (n[i] as unknown as Record<string, unknown>)[k] = v; setCards(n); setDirty(true); };
+  return (
+    <div className="flex flex-col gap-2">
+      <Muted>Times are seconds into the clip. Pause the clip where you want a card, then press Add.</Muted>
+      {cards.length ? cards.map((cd, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2">
+          <Input className="h-8 min-w-[180px] flex-1" value={cd.text} maxLength={90} placeholder="Text on screen" onChange={e => upd(i, 'text', e.target.value)} />
+          <Input className="h-8 w-20" type="number" min={0} step={0.1} value={cd.start} onChange={e => upd(i, 'start', parseFloat(e.target.value) || 0)} aria-label="From (s)" />
+          <Input className="h-8 w-20" type="number" min={0} step={0.1} value={cd.end} onChange={e => upd(i, 'end', parseFloat(e.target.value) || 0)} aria-label="To (s)" />
+          <Button size="sm" variant="quiet" onClick={() => { setCards(cards.filter((_, j) => j !== i)); setDirty(true); }}>Remove</Button>
+        </div>
+      )) : <Muted>No text cards on this clip.</Muted>}
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => { const t = Math.round(getTime() * 10) / 10; setCards([...cards, { text: '', start: t, end: Math.round((t + 3) * 10) / 10 }]); setDirty(true); }}>Add a text card</Button>
+        <Button size="sm" variant="primary" disabled={!dirty} onClick={async () => {
+          try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, cards: cards.filter(x => x.text.trim() && x.end > x.start) } }); toast('Re-rendering with your text.'); setDirty(false); onDone(); }
+          catch (ex) { toast((ex as Error).message, true); }
+        }}>Apply and re-render</Button>
+      </div>
+    </div>
+  );
+}
+
+const CELLS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'];
+export function PosPicker({ value, onPick }: { value: string; onPick: (p: string) => void }) {
+  return <div role="group" aria-label="Position" className="grid w-24 grid-cols-3 gap-1">{CELLS.map(p => <button key={p} type="button" aria-label={p} aria-pressed={p === value} onClick={() => onPick(p)} className={`aspect-square rounded ${p === value ? 'bg-brand-500' : 'bg-ink-700 hover:bg-ink-600'}`} />)}</div>;
+}
+
+export function FinishPanel({ c, onDone }: { c: Clip; onDone: () => void }) {
+  const toast = useToast();
+  const [wms, setWms] = useState<Watermark[] | null>(null);
+  const cur = (c.wm || null) as Record<string, any> | null; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [mode, setMode] = useState(!cur ? 'inherit' : cur.mode === 'off' ? 'off' : String(cur.id));
+  const [st, setSt] = useState({ size: cur?.size ?? 0.25, opacity: cur?.opacity ?? 0.8, pos: cur?.pos ?? 'tr', start: cur?.start ?? 0, duration: cur?.duration ?? 0 });
+  const [capAuto, setCapAuto] = useState(c.cap_pos == null), [capPos, setCapPos] = useState(c.cap_pos ?? 22);
+  useEffect(() => { api<Watermark[]>('/api/watermarks').then(setWms).catch(() => setWms([])); }, []);
+  if (!wms) return <Muted>Loading…</Muted>;
+  const custom = mode !== 'inherit' && mode !== 'off';
+  return (
+    <div className="flex flex-col gap-3">
+      <Field label="Watermark" hint={wms.length ? '' : '(add one under Campaign Manager → Watermarks)'}>
+        <Select value={mode} onChange={e => { setMode(e.target.value); const w = wms.find(x => String(x.id) === e.target.value); if (w) setSt({ size: w.size, opacity: w.opacity, pos: w.pos, start: w.start, duration: w.duration }); }}
+          options={[['inherit', 'Use the creator or campaign default'], ['off', 'No watermark'], ...wms.map(w => [w.id, w.name + (w.enabled ? '' : ' (disabled)')] as [number, string])]} /></Field>
+      {custom && (
+        <div className="flex flex-wrap gap-6">
+          <Field label="Position"><PosPicker value={st.pos} onPick={pos => setSt({ ...st, pos })} /></Field>
+          <div className="flex min-w-[200px] flex-1 flex-col gap-3">
+            <Field label={`Size ${Math.round(st.size * 100)}%`}><input type="range" min={5} max={60} value={Math.round(st.size * 100)} onChange={e => setSt({ ...st, size: +e.target.value / 100 })} className="accent-brand-500" /></Field>
+            <Field label={`Opacity ${Math.round(st.opacity * 100)}%`}><input type="range" min={10} max={100} step={5} value={Math.round(st.opacity * 100)} onChange={e => setSt({ ...st, opacity: +e.target.value / 100 })} className="accent-brand-500" /></Field>
+          </div>
+        </div>
+      )}
+      <Check checked={capAuto} onChange={setCapAuto}>Place captions automatically (middle / lower-middle, inside the safe area)</Check>
+      {!capAuto && <Field label={`Caption height: ${capPos}% from the bottom`}><input type="range" min={5} max={70} value={capPos} onChange={e => setCapPos(+e.target.value)} className="accent-brand-500" /></Field>}
+      <div><Button size="sm" variant="primary" onClick={async () => {
+        const wm = mode === 'off' ? { mode: 'off' } : custom ? { mode: 'on', id: +mode, ...st } : null;
+        try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, wm, cap_pos: capAuto ? null : capPos } }); toast('Re-rendering from the saved footage.'); onDone(); }
+        catch (ex) { toast((ex as Error).message, true); }
+      }}>Apply and re-render</Button></div>
+    </div>
+  );
+}
+
+type Version = { id: number; version: number; created: number; current: boolean; start: number | null; end: number | null; watermark: boolean; exists: boolean };
+export function VersionsPanel({ c, onDone }: { c: Clip; onDone: () => void }) {
+  const toast = useToast();
+  const [vs, setVs] = useState<Version[] | null>(null), [play, setPlay] = useState<number | null>(null);
+  useEffect(() => { api<Version[]>(`/api/clips/${c.id}/versions`).then(setVs).catch(() => setVs([])); }, [c.id, c.version]);
+  if (!vs) return <Muted>Loading…</Muted>;
+  if (vs.length < 2) return <Muted>Only one version so far. Each re-render keeps the previous one (the last 6).</Muted>;
+  return (
+    <div className="flex flex-col gap-2">
+      {vs.map(v => (
+        <div key={v.id} className="flex flex-wrap items-center gap-2 text-[13px]">
+          <strong className="text-white">v{v.version}</strong><span className="text-zinc-500">{when(v.created)}</span>
+          {v.start != null && <span className="num text-zinc-500">{fmt(v.start)}–{fmt(v.end)}</span>}{v.watermark && <Chip>watermark</Chip>}{v.current && <Chip tone="ok">current</Chip>}
+          <span className="flex-1" />
+          {v.exists && <Button size="sm" variant="quiet" onClick={() => setPlay(v.id)}>Preview</Button>}
+          {!v.current && v.exists && <Button size="sm" onClick={async () => { try { await api(`/api/clips/${c.id}/revert`, { method: 'POST', body: { version_id: v.id } }); toast('Restored v' + v.version); onDone(); } catch (ex) { toast((ex as Error).message, true); } }}>Restore</Button>}
+        </div>
+      ))}
+      {play && <video key={play} className="max-h-96 rounded-lg" controls autoPlay playsInline src={`/media/clipversion/${play}`} />}
+    </div>
+  );
+}
+
+export function ChecksList({ c }: { c: Clip }) {
+  if (!c.checks?.length) return <Muted>No campaign rules apply to this clip.</Muted>;
+  return (
+    <ul className="flex flex-col gap-1.5 text-[13px]">
+      {c.checks.map((k, i) => (
+        <li key={i} className="flex gap-2"><span className={k.kind === 'manual' ? 'text-zinc-400' : k.ok ? 'text-emerald-400' : 'text-red-400'}>{k.kind === 'manual' ? '•' : k.ok ? '✓' : '✗'}</span>
+          <span><strong className="text-zinc-200">{k.label}</strong> <span className="text-zinc-400">{k.detail}</span>{k.kind === 'manual' && <span className="text-zinc-500"> (check by eye)</span>}</span></li>
+      ))}
+    </ul>
+  );
+}

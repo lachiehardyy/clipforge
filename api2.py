@@ -57,6 +57,7 @@ def creator_json(c):
     out = {k: c[k] for k in ("id", "name", "platform", "handle", "url", "channel_id", "status", "permission",
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
                              "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
+    out["link_import"] = bool(c.get("link_import"))
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
     out["processed"] = n_done
@@ -150,6 +151,12 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["auto"] = 1 if b["auto"] else 0
         if "instructions" in b:
             f["instructions"] = str(b["instructions"])[:2000]
+        if "link_import" in b:
+            if b["link_import"]:
+                ok, why = permissions.link_import_ok({**c, "link_import": 1})
+                if not ok:
+                    raise HTTPException(400, why)
+            f["link_import"] = 1 if b["link_import"] else 0
         for key, table, what in (("campaign_id", "campaigns", "campaign"), ("profile_id", "profiles", "instruction profile"),
                                  ("watermark_id", "watermarks", "watermark")):
             if key in b:
@@ -207,6 +214,9 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             raise HTTPException(400, "Confirm you have permission to clip this stream.")
         cr = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
         ok, why, _ = permissions.check(s["creator_id"], campaign_id=(cr or {}).get("campaign_id"))
+        if not ok:
+            raise HTTPException(400, why)
+        ok, why = permissions.link_import_ok(cr or {})
         if not ok:
             raise HTTPException(400, why)
         if s["state"] == "live":
@@ -530,7 +540,9 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             where.append("c.created>=?"); args.append(d0)
         if d1:
             where.append("c.created<?"); args.append(d1)
-        order = "c.score DESC, c.id DESC" if sort == "score" else "c.created DESC, c.id DESC"
+        order = {"score": "c.score DESC, c.id DESC", "creator": "COALESCE(cr.name, p.creator_name, '~') COLLATE NOCASE, c.score DESC",
+                 "campaign": "cp.name IS NULL, cp.name COLLATE NOCASE, c.score DESC",
+                 "status": "c.status, c.decision IS NOT NULL, c.score DESC"}.get(sort, "c.created DESC, c.id DESC")
         base = ("FROM clips c JOIN projects p ON p.id=c.project_id LEFT JOIN creators cr ON cr.id=p.creator_id "
                 "LEFT JOIN campaigns cp ON cp.id=p.campaign_id WHERE " + " AND ".join(where))
         total = db.q("SELECT COUNT(*) AS n " + base, args, one=True)["n"]

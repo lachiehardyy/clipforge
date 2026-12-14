@@ -7,3 +7,4 @@ Update/applied/
 Update/*.zip
 .DS_Store
 .env
+frontend/node_modules/

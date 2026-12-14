@@ -1,0 +1,74 @@
+export interface Me { user: { username: string } | null; first_run: boolean; version: number }
+
+export interface Permission {
+  id: number; creator_id: number; basis: 'campaign' | 'direct'; source: string; evidence: string;
+  granted: string | null; expires: string | null; editing: string; status: 'active' | 'revoked';
+  platforms: string[]; campaign_ids: number[]; in_force: boolean;
+  state: 'active' | 'expiring' | 'expired' | 'not_started' | 'revoked'; created: number; revoked_at: number | null;
+}
+
+export interface Stream {
+  id: number; creator_id?: number; creator?: string; title: string; url: string; started: number | null;
+  duration: number | null; state: string; status: string; project_id: number | null; error: string | null;
+  attempts: number; next_try: number | null; platform: string; found?: number;
+}
+
+export interface Creator {
+  id: number; name: string; platform: 'kick' | 'twitch' | 'youtube'; handle: string; url: string; channel_id: string | null;
+  status: 'active' | 'paused'; permission: number; permission_note: string; auto: number; campaign_id: number | null;
+  profile_id: number | null; watermark_id: number | null; instructions: string; last_check: number | null;
+  last_ok: number | null; last_status: string | null; last_error: string | null; fails: number; next_retry: number | null;
+  verified: number; automation: { label: string; level: string; how: string }; latest: Stream | null;
+  processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
+}
+
+export interface Caption { main: string; alts: string[]; tags: string[]; title: string; attribution?: string }
+export interface Check { label: string; ok: boolean; detail: string; kind: 'auto' | 'manual' }
+export interface TextCard { text: string; start: number; end: number }
+
+export interface Clip {
+  id: number; idx: number; start: number; end: number; duration: number; title: string; score: number;
+  subs: Record<string, number>; reasons: string[]; transcript: string; layout: string; captions: boolean;
+  status: 'queued' | 'rendering' | 'ready' | 'error'; error: string | null; version: number; has_thumb: boolean;
+  w: number | null; h: number | null; used: string | null; cap: Caption | null; cards: TextCard[];
+  decision: 'approved' | 'rejected' | null; qa: 'pass' | 'fail' | 'none' | null; checks: Check[];
+  wm: Record<string, unknown> | null; cap_pos: number | null; project_id: number;
+  dead_air?: boolean; jumpcut?: { cuts: number; removed: number; length: number } | null;
+  // library / clip detail extras
+  project_title?: string; creator?: string | null; platform?: string | null; campaign?: string | null; created?: number;
+  project?: Project;
+}
+
+export interface Project {
+  id: number; title: string; source: string; kind: string; status: string; progress: number; message: string;
+  duration: number | null; error: string | null; created: number; opts: Record<string, unknown>;
+  creator_id: number | null; creator_name: string | null; platform: string | null; campaign_id: number | null;
+  stream_id: number | null; profile_id: number | null; has_thumb: boolean; analyzed: [number, number];
+  timings: Record<string, number> | null; stage: string | null; mode: string | null; clip_count: number;
+  top_score: number | null; clips?: Clip[];
+}
+
+export interface Campaign {
+  id: number; name: string; url: string; start_date: string; end_date: string; platforms: string; min_len: number;
+  max_len: number; watermark_id: number | null; profile_id: number | null; attribution: string; hashtags: string;
+  editing: string; restrictions: string; instructions: string; active: number;
+  creators: { id: number; name: string; platform: string }[]; clips: number;
+}
+
+export interface Profile { id: number; name: string; instructions: string; avoid: string; priorities: Record<string, number>; used_by: number }
+export interface Watermark { id: number; name: string; kind: 'image' | 'text'; text: string; size: number; pos: string; opacity: number; start: number; duration: number; enabled: number; used_by: number }
+
+export interface Lookups { campaigns: Campaign[]; profiles: Profile[]; priorityKeys: Record<string, string>; watermarks: Watermark[] }
+
+export interface Overview {
+  creators: number; monitored: number; live: number; new_videos: number; processing_projects: number;
+  processing_clips: number; awaiting_review: number; finished: number; top_score_today: number | null;
+  active_campaigns: number; published: number; views: number | null; earnings: number | null;
+  expiring_permissions: number; unread: number;
+}
+
+export interface Notification { id: number; text: string; link: string; seen: number; created: number }
+export interface Connection { platform: string; label: string; connected: boolean; account: string | null; configured: boolean }
+export interface Publish { id: number; clip_id?: number; platform: string; status: string; url: string | null; message: string; created: number; title?: string; score?: number }
+
+export type Settings = Record<string, string> & { secrets_set: Record<string, boolean>; redirects: Record<string, string> };

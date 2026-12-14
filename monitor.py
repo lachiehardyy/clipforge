@@ -360,7 +360,7 @@ def _upsert(creator, it):
 
 def eligible(stream, st):
     return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
-            and stream["status"] in ("found", "waiting_permission"))
+            and stream["status"] in ("found", "waiting_permission", "import_off"))
 
 
 def scan_creator(cid, manual=False):
@@ -398,10 +398,12 @@ def scan_creator(cid, manual=False):
         cand = next((r for r in rows if r["state"] == "replay"), None)     # newest replay wins
         if cand is not None and eligible(cand, st):
             allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
-            if allowed and c["auto"]:
+            linkable = permissions.link_import_ok(c)[0]
+            if allowed and linkable and c["auto"]:
                 queued = queue_stream(cand["id"])
             else:
-                db.update("streams", cand["id"], status="waiting_permission" if not allowed else "found")
+                db.update("streams", cand["id"], status="waiting_permission" if not allowed
+                          else "import_off" if not linkable else "found")
         return {"found": len(rows), "live": bool(live), "queued": queued}
     finally:
         with _busy_lock:
@@ -432,6 +434,9 @@ def queue_stream(sid, force_rights=False):
     c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
     if not c or not permissions.check(c["id"], campaign_id=c["campaign_id"])[0]:
         db.update("streams", sid, status="waiting_permission")     # never process footage without a recorded basis
+        return None
+    if not permissions.link_import_ok(c)[0]:
+        db.update("streams", sid, status="import_off")             # link import is opt-in per creator
         return None
     ctx = rules.context_for_creator(c)
     opts = rules.project_options(c["user_id"], ctx)

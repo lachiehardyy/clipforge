@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import api2
+import api3
 import captions
 import db
 import engine
@@ -83,7 +84,7 @@ _oauth_states = {}
 SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
-                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes",
+                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes", "link_import_adhoc",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
@@ -301,6 +302,9 @@ async def project_from_url(request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Paste a full link that starts with http:// or https://")
     if not body.get("rights"):
         raise HTTPException(400, "Confirm you have the right to clip this video.")
+    if db.get_settings(user["id"]).get("link_import_adhoc") != "1":
+        raise HTTPException(400, "Importing from links is switched off. Upload the video file instead, or turn on "
+                                 "\"Import from links\" in Settings → Footage sources (only for footage you have permission to use).")
     opts = _clean_opts(body.get("options") or {})
     opts, camp_id, prof_id = _with_context(user, body, opts)
     pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
@@ -332,8 +336,19 @@ async def project_from_upload(file: UploadFile = File(...), options: str = Form(
     pdir = pipeline.project_dir(pid)
     pdir.mkdir(parents=True, exist_ok=True)
     dest = pdir / f"source{ext}"
+    limit = float(os.environ.get("MAX_UPLOAD_GB", "25")) * 1e9
+    written = 0
     with open(dest, "wb") as f:
-        shutil.copyfileobj(file.file, f, 1024 * 1024)
+        while chunk := file.file.read(1024 * 1024):
+            written += len(chunk)
+            if written > limit:
+                break
+            f.write(chunk)
+    if written > limit:
+        dest.unlink(missing_ok=True)
+        db.x("DELETE FROM projects WHERE id=?", (pid,))
+        raise HTTPException(413, f"That file is bigger than the {limit / 1e9:.0f} GB limit. Trim it first, or raise "
+                                 "MAX_UPLOAD_GB in .env.")
     db.update("projects", pid, src_path=str(dest.relative_to(DATA)))
     pipeline.submit(pipeline.run_project, pid)
     return {"id": pid}
@@ -560,6 +575,7 @@ def _media(rel, ctype, filename=None):
 
 
 api2.register(app, current_user, _clip_json, _project_json, DATA, _media)
+api3.register(app, current_user, _clip_json, _project_json, db.user_for_session, DATA)
 
 
 @app.get("/media/clip/{cid}")
@@ -816,6 +832,17 @@ def quit_app(request: Request):
 
 @app.get("/")
 def index():
+    """The React dashboard (built into static/dist). Vite gives its files content-hashed names, so every update is
+    fetched fresh. Falls back to the classic page if the built files are missing."""
+    dist = HERE / "static" / "dist" / "index.html"
+    if dist.exists():
+        return HTMLResponse(dist.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
+    return classic()
+
+
+@app.get("/classic")
+def classic():
+    """The previous dashboard, kept reachable while the new one settles in."""
     # the version in the file addresses forces the browser to fetch fresh files after every update
     v = updater.current_version()
     html = (HERE / "static" / "index.html").read_text(encoding="utf-8")

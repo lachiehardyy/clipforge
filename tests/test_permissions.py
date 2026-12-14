@@ -128,3 +128,24 @@ def test_expiry_sweep_notifies_once(client):
     permissions.expiry_sweep(notify, today=later)
     assert len([t for t in sent if "sweeper" in t and "expired" in t]) == 1
     assert db.q("SELECT permission FROM creators WHERE id=?", (c["id"],), one=True)["permission"] == 0
+
+
+def test_link_import_is_opt_in_and_needs_direct_permission(client):
+    c = _creator(client, "linkguy")
+    assert c["link_import"] is False
+    a = _campaign(client, "LinkCamp")
+    client.post(f"/api/creators/{c['id']}/permissions", json={"basis": "campaign", "source": "CR", "campaign_ids": [a]})
+    r = client.patch(f"/api/creators/{c['id']}", json={"link_import": True})
+    assert r.status_code == 400 and "direct permission" in r.json()["detail"]
+    client.post(f"/api/creators/{c['id']}/permissions", json={"basis": "direct", "source": "DM"})
+    uid = db.q("SELECT user_id FROM creators WHERE id=?", (c["id"],), one=True)["user_id"]
+    sid = db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, state, status) VALUES(?,?,?,?,?,?,?,?)",
+               (uid, c["id"], "twitch", "v9", "https://www.twitch.tv/videos/9", "t", "replay", "found"))
+    r = client.post(f"/api/streams/{sid}/process", json={"rights": True})
+    assert r.status_code == 400 and "Link import is off" in r.json()["detail"]
+    assert client.patch(f"/api/creators/{c['id']}", json={"link_import": True}).json()["link_import"] is True
+
+
+def test_adhoc_link_import_off_by_default(client):
+    r = client.post("/api/projects/url", json={"url": "https://example.com/v.mp4", "rights": True})
+    assert r.status_code == 400 and "switched off" in r.json()["detail"]

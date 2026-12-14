@@ -26,7 +26,14 @@ def _m1_permissions():
               "[]", f"[{c['campaign_id']}]" if c["campaign_id"] else "[]", "active", time.time()))
 
 
-MIGRATIONS = [(1, "permission records", _m1_permissions)]
+def _m2_link_import():
+    try:
+        db.x("ALTER TABLE creators ADD COLUMN link_import INTEGER DEFAULT 0")
+    except Exception:
+        pass        # already there (an interrupted run)
+
+
+MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import)]
 
 
 def migrate():

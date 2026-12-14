@@ -1,0 +1,166 @@
+import { Cpu, HardDrive, MemoryStick } from 'lucide-react';
+import { useState } from 'react';
+import { applyUpdate, type UpdateInfo } from '../components/UpdateBanner';
+import { Button, Card, Check, Chip, Collapse, Field, Input, Loading, Muted, PageHeader, Select, Tabs } from '../components/ui';
+import { useData } from '../hooks/useData';
+import { useToast } from '../hooks/toast';
+import { api } from '../services/api';
+import type { Settings } from '../types';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function useForm(s: Settings, keys: string[], defaults: Record<string, string> = {}) {
+  const [f, setF] = useState<Record<string, string>>(Object.fromEntries(keys.map(k => [k, s[k] || defaults[k] || ''])));
+  return { f, set: (k: string) => (e: any) => setF({ ...f, [k]: typeof e === 'string' ? e : e.target.type === 'checkbox' ? (e.target.checked ? '1' : '0') : e.target.value }), setF };
+}
+
+function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => void }) {
+  const toast = useToast();
+  const ai = useData<any>(() => api('/api/ai/status'), [], false);
+  const [text, setText] = useState(s.ollama_model || ''), [vision, setVision] = useState(s.vision_model || ''), [whisper, setWhisper] = useState(s.whisper_model || '');
+  const [test, setTest] = useState<Record<string, string>>({});
+  if (!ai.data) return <Loading label="Checking for Ollama and local models…" />;
+  const o = ai.data.ollama, sys = ai.data.system;
+  const names: [string, string][] = [['', 'None (rules only)'], ...o.models.map((m: any) => [m.name, `${m.name}${m.params ? ' · ' + m.params : ''} · ${m.size_gb} GB`])];
+  async function runTest(model: string) {
+    setTest({ ...test, [model]: 'Testing…' });
+    const r = await api('/api/ai/test', { method: 'POST', body: { model } });
+    setTest(t => ({ ...t, [model]: r.ok ? `Works: replied “${r.reply}” in ${r.seconds}s` : r.error }));
+  }
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-3">
+        <div className="flex items-center gap-2"><h2 className="flex-1 font-semibold text-white">Ollama</h2>
+          <Chip tone={o.running ? 'ok' : o.installed ? 'warn' : 'bad'}>{o.running ? `Running${o.version ? ' · v' + o.version : ''}` : o.installed ? 'Installed, not running' : 'Not installed'}</Chip></div>
+        {!o.running && <Muted>{o.installed ? 'Open the Ollama app (it runs in the menu bar). ClipForge keeps working without it, using its built-in rules.' : 'Optional. Download Ollama for Mac from ollama.com, open it, then pull a model below in the Ollama app. Until then ClipForge uses its built-in rules.'}</Muted>}
+        <Field label="Text model" hint="(second opinion on clips, captions, briefs)"><Select value={text} onChange={e => setText(e.target.value)} options={o.models.length || !text ? names : [...names, [text, text + ' (not found)']]} /></Field>
+        <Field label="Vision model" hint="(describes what is on screen)"><Select value={vision} onChange={e => setVision(e.target.value)} options={o.models.length || !vision ? names : [...names, [vision, vision + ' (not found)']]} /></Field>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { ollama_model: text, vision_model: vision } }); toast('Saved'); reloadSettings(); }}>Save models</Button>
+          {text && <Button onClick={() => runTest(text)} disabled={!o.running}>Test text model</Button>}
+          {vision && <Button onClick={() => runTest(vision)} disabled={!o.running}>Test vision model</Button>}
+          <Button variant="quiet" onClick={ai.reload}>Check again</Button>
+        </div>
+        {Object.entries(test).map(([m, r]) => <p key={m} className="text-[13px] text-zinc-300"><strong>{m}:</strong> {r}</p>)}
+      </Card>
+      <Card className="flex flex-col gap-3">
+        <h2 className="font-semibold text-white">This Mac</h2>
+        <div className="grid grid-cols-3 gap-3 text-[13px]">
+          <div className="rounded-xl bg-ink-850 p-3"><Cpu className="mb-1 size-4 text-zinc-500" /><div className="text-white">{sys.apple_silicon ? 'Apple Silicon' : sys.machine}</div><div className="text-zinc-500">{sys.cpus} cores</div></div>
+          <div className="rounded-xl bg-ink-850 p-3"><MemoryStick className="mb-1 size-4 text-zinc-500" /><div className="text-white">{sys.ram_gb ? sys.ram_gb + ' GB' : '–'}</div><div className="text-zinc-500">memory</div></div>
+          <div className="rounded-xl bg-ink-850 p-3"><HardDrive className="mb-1 size-4 text-zinc-500" /><div className="text-white">{sys.disk_free_gb} GB</div><div className="text-zinc-500">free</div></div>
+        </div>
+        <Field label="Speech-to-text model (local Whisper)"><Select value={whisper} onChange={e => setWhisper(e.target.value)} options={ai.data.whisper.models.map(([v, l]: [string, string]) => [v, v ? l : `Automatic (${ai.data.whisper.default}, ${ai.data.whisper.device})`])} /></Field>
+        <Muted>{ai.data.whisper.mlx_available ? 'MLX Whisper is installed and used on Apple Silicon.' : 'Uses faster-whisper on the CPU. Larger models are more accurate and slower.'}</Muted>
+        <div><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { whisper_model: whisper } }); toast('Saved'); }}>Save speech model</Button></div>
+        {ai.data.jobs.length > 0 && <Collapse title="AI job status"><div className="flex flex-wrap gap-1.5">{ai.data.jobs.map((j: any, i: number) => <Chip key={i} tone={j.status === 'done' ? 'ok' : j.status === 'error' ? 'bad' : 'warn'}>{j.kind}: {j.status} × {j.n}</Chip>)}</div></Collapse>}
+      </Card>
+      <Card className="lg:col-span-2">
+        <h2 className="mb-1 font-semibold text-white">Recommended small models for Apple Silicon</h2>
+        <Muted>Install Ollama, then pull one of these from the Ollama app. ClipForge never assumes a model is there and works without one.</Muted>
+        <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{ai.data.recommended.map((m: any) => {
+          const have = o.models.some((x: any) => x.name === m.name || x.name === m.name + ':latest');
+          return <div key={m.name} className="rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]"><div className="flex items-center gap-2"><code className="flex-1 text-white">{m.name}</code><Chip tone={m.kind === 'vision' ? 'info' : undefined}>{m.kind}</Chip>{have && <Chip tone="ok">installed</Chip>}</div>
+            <div className="mt-1 text-zinc-500">{m.size_gb} GB download · about {m.ram_gb} GB memory</div><div className="mt-1 text-zinc-400">{m.note}</div></div>;
+        })}</div>
+      </Card>
+    </div>
+  );
+}
+
+function General({ s, reload }: { s: Settings; reload: () => void }) {
+  const toast = useToast();
+  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'], { trends_geo: 'US', scan_hour: '6', min_stream_minutes: '20' });
+  const save = async (keys: string[]) => { await api('/api/settings', { method: 'PUT', body: Object.fromEntries(keys.map(k => [k, f[k]])) }); toast('Saved'); reload(); };
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Monitoring</h2>
+        <Field label="Daily check time (Perth)"><Select value={f.scan_hour} onChange={set('scan_hour')} options={Array.from({ length: 24 }, (_, i) => [String(i), `${i % 12 || 12}:00 ${i < 12 ? 'am' : 'pm'}`] as [string, string])} /></Field>
+        <Field label="Ignore videos shorter than (minutes)"><Input type="number" min={1} max={600} value={f.min_stream_minutes} onChange={set('min_stream_minutes')} /></Field>
+        <Muted>Twitch’s official Helix API lists broadcasts reliably. Make a free app at dev.twitch.tv/console and paste its Client ID and Secret.</Muted>
+        <Field label="Twitch Client ID"><Input value={f.twitch_client_id} onChange={set('twitch_client_id')} autoComplete="off" /></Field>
+        <Field label="Twitch Client Secret"><Input type="password" value={f.twitch_client_secret} onChange={set('twitch_client_secret')} placeholder={s.secrets_set.twitch_client_secret ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
+        <div><Button variant="primary" onClick={() => save(['scan_hour', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Trends and sign-in</h2>
+        <Field label="Trend region" hint="(two-letter code)"><Input value={f.trends_geo} maxLength={2} onChange={set('trends_geo')} /></Field>
+        <Field label="Public address" hint="(only for TikTok sign-in)"><Input value={f.public_url} onChange={set('public_url')} placeholder="https://…" /></Field>
+        <div><Button variant="primary" onClick={() => save(['trends_geo', 'public_url'])}>Save</Button></div></Card>
+    </div>
+  );
+}
+
+function Footage({ s, reload }: { s: Settings; reload: () => void }) {
+  const toast = useToast();
+  const { f, set } = useForm(s, ['link_import_adhoc', 'ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers'],
+    { ingest_mode: 'auto', allow_fallback: '1', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2', link_import_adhoc: '0' });
+  const [probe, setProbe] = useState(''), [out, setOut] = useState('');
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Where footage comes from</h2>
+        <Muted>Uploading a video file always works. Fetching footage from Kick, Twitch or YouTube links is off by default: it uses yt-dlp, which those platforms don’t officially support, so use it only for footage you have permission to use. Per-creator link import is switched in Creator Management.</Muted>
+        <Check checked={f.link_import_adhoc === '1'} onChange={v => set('link_import_adhoc')(v ? '1' : '0')}>Allow importing one-off videos from a link (Import a video)</Check>
+        <Field label="How to read linked recordings"><Select value={f.ingest_mode} onChange={set('ingest_mode')} options={[['auto', 'Part by part, full download only if impossible'], ['stream_first', 'Part by part only'], ['full_download', 'Always download the whole video first']]} /></Field>
+        <Check checked={f.allow_fallback !== '0'} onChange={v => set('allow_fallback')(v ? '1' : '0')}>Allow a full download when a recording can’t be read part by part</Check>
+        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { link_import_adhoc: f.link_import_adhoc, ingest_mode: f.ingest_mode, allow_fallback: f.allow_fallback } }); toast('Saved'); reload(); }}>Save</Button></div>
+        <Collapse title="Test a link (what can ClipForge really read from it?)"><div className="flex flex-col gap-2">
+          <Input value={probe} onChange={e => setProbe(e.target.value)} placeholder="Paste a recording link" />
+          <div><Button size="sm" onClick={async () => { setOut('Trying it for real…'); try { const r = await api('/api/probe', { method: 'POST', body: { url: probe.trim() } }); setOut([r.verdict, ...(r.steps || []).map((x: any) => `${x.ok ? '✓' : '✗'} ${x.step}${x.ok ? '' : ': ' + (x.error || '').slice(-200)}`), r.advice ? 'What to do: ' + r.advice : ''].filter(Boolean).join('\n')); } catch (ex) { setOut((ex as Error).message); } }}>Test</Button></div>
+          {out && <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 text-[12px] text-zinc-300">{out}</pre>}</div></Collapse>
+      </Card>
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Clip production</h2>
+        <Field label="Quality bar (0–95)" hint="Moments below this aren’t rendered. Higher = fewer, better clips."><Input type="number" min={0} max={95} value={f.quality_threshold} onChange={set('quality_threshold')} /></Field>
+        <div className="grid grid-cols-2 gap-3"><Field label="Context before a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_before} onChange={set('ctx_before')} /></Field><Field label="Context after a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_after} onChange={set('ctx_after')} /></Field></div>
+        <div className="grid grid-cols-2 gap-3"><Field label="Analysis section (min)"><Input type="number" min={2} max={30} value={String(Math.round(+f.section_len / 60))} onChange={e => set('section_len')(String(+e.target.value * 60))} /></Field>
+          <Field label="Peek at the picture every"><Select value={f.frame_every} onChange={set('frame_every')} options={[['0', 'Off'], ['30', '30 s'], ['60', 'Minute'], ['120', '2 min']]} /></Field></div>
+        <div className="grid grid-cols-2 gap-3"><Field label="Highest source quality"><Select value={f.max_height} onChange={set('max_height')} options={[['720', '720p'], ['1080', '1080p'], ['1440', '1440p'], ['2160', '4K']]} /></Field>
+          <Field label="Videos processed at once"><Select value={f.project_workers} onChange={set('project_workers')} options={[['1', '1'], ['2', '2'], ['3', '3']]} /></Field></div>
+        <Check checked={f.visual_check !== '0'} onChange={v => set('visual_check')(v ? '1' : '0')}>Let the visual analyst look at the strongest moments</Check>
+        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { quality_threshold: f.quality_threshold, ctx_before: f.ctx_before, ctx_after: f.ctx_after, section_len: f.section_len, frame_every: f.frame_every, max_height: f.max_height, project_workers: f.project_workers, visual_check: f.visual_check } }); toast('Saved. “Videos at once” applies after a restart.'); reload(); }}>Save</Button></div>
+      </Card>
+    </div>
+  );
+}
+
+function AppCard() {
+  const toast = useToast();
+  const up = useData<UpdateInfo>(() => api('/api/update/check?force=1'), [], false);
+  const s = useData<Settings>(() => api('/api/settings'), [], false);
+  const launcher = useData<any>(() => api('/api/launcher'), [], false);
+  const [repo, setRepo] = useState<string | null>(null), [tok, setTok] = useState('');
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Updates</h2>
+        {up.data && <Muted>Installed version {up.data.current_pretty}. {up.data.error ? up.data.error : up.data.available ? `Version ${up.data.latest_pretty} is available.` : 'You have the latest version.'}</Muted>}
+        <Field label="Update source (GitHub repository)"><Input value={repo ?? s.data?.update_repo ?? ''} onChange={e => setRepo(e.target.value)} placeholder="your-name/clipforge" /></Field>
+        <Field label="Access token" hint="(only for a private repository)"><Input type="password" value={tok} onChange={e => setTok(e.target.value)} placeholder={s.data?.secrets_set?.update_token ? 'Saved and encrypted. Type to replace.' : ''} /></Field>
+        <div className="flex gap-2"><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { update_repo: repo ?? s.data?.update_repo ?? '', update_token: tok } }); up.reload(); toast('Saved'); }}>Save and check</Button>
+          {up.data?.available && up.data.can_apply && <Button variant="primary" onClick={() => applyUpdate(up.data!.current)}>Update now</Button>}</div></Card>
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Open and quit</h2>
+        {launcher.data?.mac && <Muted>{launcher.data.installed ? 'The ClipForge app is installed: press Cmd + Space, type ClipForge, press Enter.' : 'The ClipForge app isn’t installed yet.'}</Muted>}
+        {launcher.data?.mac && <div><Button onClick={async () => { try { const r = await fetch('/api/launcher', { method: 'POST', headers: { 'X-ClipForge': '1' } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Failed'); toast('ClipForge app installed'); launcher.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>{launcher.data.installed ? 'Repair the ClipForge app' : 'Install the ClipForge app'}</Button></div>}
+        <Muted>ClipForge keeps running quietly in the background after you close this tab, so it can keep monitoring. Quit it here to stop it fully; open it again from Spotlight.</Muted>
+        <div><Button variant="danger" onClick={async () => {
+          if (!confirm('Quit ClipForge? Anything still processing pauses and picks up next time.')) return;
+          try { await fetch('/api/quit', { method: 'POST', headers: { 'X-ClipForge': '1' } }); } catch { /* gone */ }
+          document.body.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;background:#07070b;color:#e4e4e7;font:15px -apple-system,sans-serif"><div style="max-width:380px"><h2 style="font-size:20px;color:#fff;margin-bottom:8px">ClipForge has stopped</h2><p style="color:#a1a1aa">You can close this tab. To start it again, press Cmd + Space, type ClipForge, and press Enter.</p></div></div>';
+        }}>Quit ClipForge</Button></div>
+        <Muted><a className="text-brand-300 hover:underline" href="/classic">Open the previous dashboard</a> (kept for now while the new one settles in).</Muted>
+      </Card>
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const [tab, setTab] = useState<'ai' | 'general' | 'footage' | 'app'>('ai');
+  const s = useData<Settings>(() => api('/api/settings'), [], false);
+  if (!s.data) return <Loading />;
+  return (
+    <>
+      <PageHeader title="Settings" sub="Local AI models, monitoring, where footage comes from, clip production and updates." />
+      <Tabs value={tab} onChange={setTab} items={[['ai', 'Local AI'], ['general', 'Monitoring'], ['footage', 'Footage & production'], ['app', 'Updates & app']]} />
+      {tab === 'ai' && <LocalAI s={s.data} reloadSettings={s.reload} />}
+      {tab === 'general' && <General s={s.data} reload={s.reload} />}
+      {tab === 'footage' && <Footage s={s.data} reload={s.reload} />}
+      {tab === 'app' && <AppCard />}
+    </>
+  );
+}
