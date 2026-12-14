@@ -3,6 +3,7 @@
 - Fix: one of the three ways of reading a recording (range requests) failed on every Mac, because it needed a tool (ffprobe) that ClipForge's own ffmpeg doesn't include. It now uses ffmpeg alone.
 - YouTube: ClipForge now tries the quick section reader first. The other way took about 2 minutes to read 20 seconds of a YouTube replay; the section reader takes seconds.
 - YouTube: ClipForge now also glances at the picture while it scans (it used to only listen), using YouTube's tiny 144p copy and reading just a few seconds of it around each moment. "Test a link" now checks this too.
+- Fix: looking up a link could occasionally hang for 20+ minutes when the site stalled. ClipForge now gives up after 2½ minutes and tries the look-up again (up to 3 times) instead of freezing the project.
 - Kick: installs the small add-on yt-dlp uses to look like a normal browser, so Kick is less likely to block it. (The update takes a minute longer while it installs.)
 
 2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".

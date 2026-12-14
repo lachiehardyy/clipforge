@@ -820,13 +820,35 @@ def _resolve_direct(url, max_height):
     return src
 
 
-def _resolve_page(url, max_height):
+RESOLVE_LIMIT = 150    # seconds; a normal look-up takes 5-15 s
+
+
+def _extract_page(url, limit=RESOLVE_LIMIT):
+    """yt-dlp's look-up of a page, with an overall time limit. One stalled request inside yt-dlp once held a real YouTube
+    look-up for 21 minutes (the same link took 7 s straight after), so a stuck look-up is abandoned and reported as a
+    network problem: the job's normal retry then tries again."""
     import yt_dlp
-    try:
-        with yt_dlp.YoutubeDL(engine._ydl_base({"skip_download": True})) as ydl:
-            d = ydl.extract_info(url, download=False)
-    except Exception as e:
-        raise classify_error(engine._clean(e))
+    box = {}
+
+    def go():
+        try:
+            with yt_dlp.YoutubeDL(engine._ydl_base({"skip_download": True})) as ydl:
+                box["d"] = ydl.extract_info(url, download=False)
+        except BaseException as e:      # noqa: BLE001  (handed back to the caller below)
+            box["e"] = e
+    t = threading.Thread(target=go, daemon=True, name="resolve")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise SourceError(f"The site took more than {limit // 60} minutes to answer, so ClipForge stopped waiting.", "network",
+                          "Try again in a minute. If it keeps happening, the site may be blocking or rate-limiting.")
+    if "e" in box:
+        raise classify_error(engine._clean(box["e"]))
+    return box["d"]
+
+
+def _resolve_page(url, max_height):
+    d = _extract_page(url)
     if d.get("_type") == "playlist" and d.get("entries"):
         d = next((e for e in d["entries"] if e), d)
     if d.get("is_live") or d.get("live_status") in ("is_live", "is_upcoming"):
