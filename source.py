@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -247,6 +248,8 @@ class Source:
         self.http = requests.Session()
         self.http.headers["User-Agent"] = "Mozilla/5.0 (ClipForge)"
         self.pool = ThreadPoolExecutor(4)
+        self._acache = None            # audio pieces already fetched (see _cached_piece)
+        self._acache_bytes = 0
 
     # ---- construction ----
     @classmethod
@@ -394,6 +397,32 @@ class Source:
             self.refresh()
             return fn()
 
+    AUDIO_CACHE_MAX = 400 * 1024 * 1024
+
+    def _cached_piece(self, s, ix, kind):
+        """An audio piece, fetched at most once per run. Stage 1 listens to every piece and Stage 2 then listens again to the
+        shortlisted stretches; on a real Twitch run that doubled the audio fetched (16 MB twice). Pieces are kept in a
+        temporary folder (at most AUDIO_CACHE_MAX) that is removed when this Source is dropped or ClipForge exits."""
+        import weakref
+        with self._lock:
+            if self._acache is None:
+                self._acache = Path(tempfile.mkdtemp(prefix="cf_audio_"))
+                weakref.finalize(self, shutil.rmtree, str(self._acache), True)
+        name = hashlib.sha1(f"{s['u']}|{s.get('br')}".encode()).hexdigest()[:20]
+        p = self._acache / name
+        if p.exists():
+            return p.read_bytes()
+        data = self._get(s["u"], ix.headers, kind, byterange=s["br"])
+        with self._lock:
+            keep = self._acache_bytes + len(data) <= self.AUDIO_CACHE_MAX
+            if keep:
+                self._acache_bytes += len(data)
+        if keep:
+            tmp = p.with_suffix(".part")
+            tmp.write_bytes(data)
+            tmp.replace(p)
+        return data
+
     # ---- HLS segment retrieval ----
     def _hls_local(self, which, t0, t1, work, kind, cancel=None):
         """Download only the segments that overlap [t0, t1] into `work`; write a local playlist. -> (playlist, first_t0, last_t1)"""
@@ -416,7 +445,8 @@ class Source:
                 raise engine.Cancelled()
             ext = os.path.splitext(urlparse(s["u"]).path)[1] or ".ts"
             p = work / f"s{i:05d}{ext}"
-            p.write_bytes(self._get(s["u"], ix.headers, kind, byterange=s["br"]))
+            p.write_bytes(self._cached_piece(s, ix, kind) if which == "audio" else
+                          self._get(s["u"], ix.headers, kind, byterange=s["br"]))
             return p.name
 
         names = list(self.pool.map(grab, list(enumerate(segs))))
