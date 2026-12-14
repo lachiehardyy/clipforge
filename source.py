@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -31,6 +32,7 @@ import engine
 METHOD_LABEL = {
     "hls_segments": "Remote analysis · HLS segments (only the pieces that are needed are downloaded)",
     "ffmpeg_range": "Remote analysis · HTTP range requests (ffmpeg reads just the part it needs)",
+    "byte_index": "Remote analysis · byte ranges from the file's own index (only the part that is needed)",
     "ytdlp_section": "Remote analysis · section download (yt-dlp fetches only that time range)",
     "local": "Local file (nothing to download)",
     "full": "Full download (fallback)",
@@ -177,7 +179,8 @@ def _norm_format(f, info):
             "height": f.get("height"), "tbr": f.get("tbr") or f.get("abr") or f.get("vbr") or 0,
             "video": vc not in (None, "none"),
             "audio": ac != "none" and (ac is not None or vc not in (None, "none")),
-            "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm"))}
+            "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm")),
+            "filesize": f.get("filesize")}
 
 
 def choose_formats(fmts, max_height=1080):
@@ -247,6 +250,8 @@ class Source:
         self.http = requests.Session()
         self.http.headers["User-Agent"] = "Mozilla/5.0 (ClipForge)"
         self.pool = ThreadPoolExecutor(4)
+        self._acache = None            # audio pieces already fetched (see _cached_piece)
+        self._acache_bytes = 0
 
     # ---- construction ----
     @classmethod
@@ -301,10 +306,18 @@ class Source:
                 raise
             except Exception:
                 pass
+        if which == "audio" and f["protocol"] == "http" and (f.get("ext") or "") in ("webm", "m4a", "mp4", "weba"):
+            out.append("byte_index")       # checked when first used: needs a file index and real range support
         if f["protocol"] == "hls" or (f["protocol"] == "http" and self.range_ok(which)):
             out.append("ffmpeg_range")
         if self.info.get("kind") == "page":
-            out.append("ytdlp_section")
+            # YouTube slows ffmpeg's single long range request to a crawl (a 20 s audio read once took 2 minutes), so
+            # yt-dlp goes before it there. byte_index (plain chunked range requests) stays first: a 10-minute section
+            # took yt-dlp 5 minutes on a real replay.
+            if f["protocol"] == "http" and self.info.get("platform") == "youtube" and "ffmpeg_range" in out:
+                out.insert(out.index("ffmpeg_range"), "ytdlp_section")
+            else:
+                out.append("ytdlp_section")
         return out
 
     def range_ok(self, which):
@@ -389,6 +402,136 @@ class Source:
             self.refresh()
             return fn()
 
+    RANGE_CHUNK = 8 * 1024 * 1024
+
+    def _range(self, f, a, b, kind):
+        """Bytes [a, b) of a single-file rendition by one Range request. A server that answers with the whole file (200)
+        is refused rather than downloaded. -> (bytes, total size or None)"""
+        h = {**(f.get("headers") or {}), "Range": f"bytes={a}-{b - 1}"}
+        last = None
+        for i in range(4):
+            try:
+                with self.http.get(f["url"], headers=h, stream=True, timeout=(10, 40)) as r:
+                    if r.status_code in (401, 403, 404, 410):
+                        raise Expired(f"HTTP {r.status_code}")
+                    if r.status_code == 416:
+                        return b"", None
+                    if r.status_code != 206:
+                        raise SourceError(f"The server answered a part request with HTTP {r.status_code}.", "unsupported")
+                    data = r.content
+                cr = r.headers.get("Content-Range", "")
+                total = int(cr.rsplit("/", 1)[1]) if "/" in cr and cr.rsplit("/", 1)[1].isdigit() else None
+                self.meter.add(kind, len(data))
+                return data, total
+            except (Expired, SourceError):
+                raise
+            except Exception as e:
+                last = e
+                time.sleep(min(0.4 * 2 ** i, 4))
+        raise IOError(f"download failed after 4 tries: {last}")
+
+    def _index_piece(self, which, t0, t1, path, kind, cancel=None):
+        """Write the file's header plus the bytes covering [t0, t1] (by byte_index) to `path`. -> the piece's start time.
+        Read it through a pipe: its internal offsets refer to the original file."""
+        ix = self._media_index(which)
+        st, a, b = ix.span(t0, t1)
+        f = self.fmt(which)
+        with open(path, "wb") as fh:
+            fh.write(ix.init)
+            pos, end = a, (b or ix.size)
+            while pos < end:
+                if cancel and cancel():
+                    raise engine.Cancelled()
+                data, _ = self._range(f, pos, min(pos + self.RANGE_CHUNK, end), kind)
+                if not data:
+                    break
+                fh.write(data)
+                pos += len(data)
+        return st
+
+    def _audio_track(self, which, t0, t1, work, kind, cancel):
+        """The separate audio of a video-only rendition for [t0, t1], as a local file. -> (path, its start time)"""
+        f = self.fmt(which)
+        work = Path(work)
+        work.mkdir(parents=True, exist_ok=True)
+        if f["protocol"] == "hls":
+            return self._hls_local(which, t0, t1, work, kind, cancel)[:2]
+        if (f.get("ext") or "") in ("webm", "m4a", "mp4", "weba"):
+            try:
+                piece, out = work / "piece", work / "a.mka"
+                st = self._index_piece(which, t0, t1, piece, kind, cancel)
+                with open(piece, "rb") as fin:
+                    engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", "pipe:0", "-ss", f"{max(0.0, t0 - st):.3f}",
+                                "-t", f"{t1 - t0:.3f}", "-vn", "-c:a", "copy", str(out)], cancel=cancel, stdin=fin)
+                return out, max(t0, st)
+            except engine.Cancelled:
+                raise
+            except Exception:
+                pass
+        cut, c0 = self._remote_cut([f], t0, t1, work / "a.mkv", audio_only=True, cancel=cancel)
+        return cut, c0
+
+    def _media_index(self, which):
+        """The file's own time -> byte map (WebM Cues / MP4 sidx), read once from the head (and, for WebM with the index
+        at the end, the index element itself)."""
+        import mediaindex
+        f = self.fmt(which)
+        key = "mindex:" + which
+        with self._lock:
+            ix = self._idx.get(key)
+        if ix:
+            return ix
+        size = [f.get("filesize")]
+
+        def read(a, b):
+            data, total = self._range(f, a, b, "index")
+            size[0] = size[0] or total
+            return data
+        head = read(0, mediaindex.HEAD)
+        first = [True]
+
+        def read2(a, b):
+            if first[0] and a == 0 and b <= len(head):
+                return head[:b]
+            first[0] = False
+            if b <= len(head):
+                return head[a:b]
+            return read(a, b)
+        ix = mediaindex.parse(read2, size[0])
+        if ix is None:
+            raise SourceError("This file has no index ClipForge can use to read part of it.", "unsupported")
+        if not ix.size:
+            ix.size = size[0]
+        with self._lock:
+            self._idx[key] = ix
+        return ix
+
+    AUDIO_CACHE_MAX = 400 * 1024 * 1024
+
+    def _cached_piece(self, s, ix, kind):
+        """An audio piece, fetched at most once per run. Stage 1 listens to every piece and Stage 2 then listens again to the
+        shortlisted stretches; on a real Twitch run that doubled the audio fetched (16 MB twice). Pieces are kept in a
+        temporary folder (at most AUDIO_CACHE_MAX) that is removed when this Source is dropped or ClipForge exits."""
+        import weakref
+        with self._lock:
+            if self._acache is None:
+                self._acache = Path(tempfile.mkdtemp(prefix="cf_audio_"))
+                weakref.finalize(self, shutil.rmtree, str(self._acache), True)
+        name = hashlib.sha1(f"{s['u']}|{s.get('br')}".encode()).hexdigest()[:20]
+        p = self._acache / name
+        if p.exists():
+            return p.read_bytes()
+        data = self._get(s["u"], ix.headers, kind, byterange=s["br"])
+        with self._lock:
+            keep = self._acache_bytes + len(data) <= self.AUDIO_CACHE_MAX
+            if keep:
+                self._acache_bytes += len(data)
+        if keep:
+            tmp = p.with_suffix(".part")
+            tmp.write_bytes(data)
+            tmp.replace(p)
+        return data
+
     # ---- HLS segment retrieval ----
     def _hls_local(self, which, t0, t1, work, kind, cancel=None):
         """Download only the segments that overlap [t0, t1] into `work`; write a local playlist. -> (playlist, first_t0, last_t1)"""
@@ -411,7 +554,8 @@ class Source:
                 raise engine.Cancelled()
             ext = os.path.splitext(urlparse(s["u"]).path)[1] or ".ts"
             p = work / f"s{i:05d}{ext}"
-            p.write_bytes(self._get(s["u"], ix.headers, kind, byterange=s["br"]))
+            p.write_bytes(self._cached_piece(s, ix, kind) if which == "audio" else
+                          self._get(s["u"], ix.headers, kind, byterange=s["br"]))
             return p.name
 
         names = list(self.pool.map(grab, list(enumerate(segs))))
@@ -464,6 +608,16 @@ class Source:
                            cancel=cancel)
             self.meter.add(kind, int((f.get("tbr") or 128) * 1000 / 8 * (t1 - t0 + 4)), exact=False)
             return {"method": m, "bytes": 0, "start": max(t0, c0)}
+        if m == "byte_index":
+            with tempfile.TemporaryDirectory() as td:
+                piece = Path(td) / "piece"
+                st = self._index_piece("audio", t0, t1, piece, kind, cancel)
+                # fed through a pipe so ffmpeg reads the piece front to back and never follows the original file's offsets
+                with open(piece, "rb") as fin:
+                    engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", "pipe:0", "-ss", f"{max(0.0, t0 - st):.3f}",
+                                "-t", f"{t1 - t0:.3f}", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav",
+                                str(wav)], cancel=cancel, stdin=fin)
+            return {"method": m, "bytes": 0, "start": max(t0, st)}
         if m == "ytdlp_section":
             with tempfile.TemporaryDirectory() as td:
                 got = self._ytdlp_section(t0, t1, td, "worstaudio[acodec!=none]/bestaudio/worst", kind)
@@ -477,6 +631,8 @@ class Source:
         """One small gray picture per requested time (HLS preview rendition; one segment each). -> list (None = unavailable)"""
         import numpy as np
         f = self.fmt("thumb")
+        if f and f["protocol"] == "http" and self.info.get("kind") != "local" and self.range_ok("thumb"):
+            return self._frames_http(f, times, size, cancel, kind)
         if not f or f["protocol"] != "hls" or "hls_segments" not in self.methods_for("thumb"):
             return [None] * len(times)
         ix = self.index("thumb")
@@ -517,6 +673,35 @@ class Source:
         for res in self.pool.map(lambda it: self._with_refresh(lambda: one(it)), list(need.values())):
             for k, arr in res:
                 out[k] = arr
+        return out
+
+    def _frames_http(self, f, times, size, cancel, kind):
+        """Frames from a small single-file rendition (YouTube's 144p) by seeking with range requests: ffmpeg reads the
+        index, then only the bytes around each requested time. Gives up quietly (None) if the server is slow."""
+        import numpy as np
+        out = [None] * len(times)
+        fails = [0]
+
+        def one(k):
+            if cancel and cancel():
+                raise engine.Cancelled()
+            if fails[0] >= 3:            # the server isn't cooperating: don't spend the scan on pictures
+                return k, None
+            try:
+                r = subprocess.run([engine.ffmpeg(), "-loglevel", "error", *self._hdr_args(f), "-ss", f"{max(0.0, times[k]):.2f}",
+                                    "-i", f["url"], "-frames:v", "1", "-vf", f"scale={size[0]}:{size[1]},format=gray",
+                                    "-f", "rawvideo", "-"], capture_output=True, timeout=25)
+            except (OSError, subprocess.SubprocessError):
+                r = None
+            if r is None or len(r.stdout) != size[0] * size[1]:
+                fails[0] += 1
+                return k, None
+            # one keyframe interval of a ~100 kbps rendition, plus the index read: an estimate, not a count
+            self.meter.add(kind, int(max(f.get("tbr") or 100, 50) * 1000 / 8 * 5), exact=False)
+            return k, np.frombuffer(r.stdout, dtype=np.uint8).copy()
+
+        for k, arr in self.pool.map(one, range(len(times))):
+            out[k] = arr
         return out
 
     def video_segment(self, t0, t1, out, quality="final", cancel=None, kind=None):
@@ -560,11 +745,14 @@ class Source:
                 aud = None
                 f = self.fmt(which)
                 if which == "final" and not f["audio"] and self.fmt("final_audio"):
-                    apl, a0, a1 = self._hls_local("final_audio", t0, t1, Path(td) / "a", kind, cancel)
-                    aud = (apl, a0)
+                    # the picture comes in pieces; its sound may be another playlist or one plain file (YouTube)
+                    aud = self._audio_track("final_audio", s0, s1, Path(td) / "a", kind, cancel)
                 cmd = [engine.ffmpeg(), "-y", "-loglevel", "error", "-allowed_extensions", "ALL", "-i", str(pl)]
                 if aud:
-                    cmd += ["-ss", f"{s0 - aud[1]:.3f}" if s0 > aud[1] else "0", "-allowed_extensions", "ALL", "-i", str(aud[0])]
+                    hls_in = ["-allowed_extensions", "ALL"] if str(aud[0]).endswith(".m3u8") else []
+                    # line the sound up with the picture: skip its extra start, or delay it if it starts late
+                    sync = ["-ss", f"{s0 - aud[1]:.3f}"] if s0 >= aud[1] else ["-itsoffset", f"{aud[1] - s0:.3f}"]
+                    cmd += [*sync, *hls_in, "-i", str(aud[0])]
                     cmd += ["-map", "0:v:0", "-map", "1:a:0"]
                 cmd += ["-c", "copy", "-movflags", "+faststart", str(out)]
                 engine.run(cmd, cancel=cancel)
@@ -590,20 +778,39 @@ class Source:
 
     def _src_start(self, f):
         """The recording's own first timestamp (HLS/MPEG-TS starts at e.g. 1.4 s rather than 0)."""
+        key = "start:" + f["url"]
+        if key in self._idx:              # asked once per address: each ask opens the stream again
+            return self._idx[key]
         cmd = [engine.ffmpeg(), "-hide_banner", *self._hdr_args(f), *self._hls_in(f), "-i", f["url"]]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise IOError("the stream took more than a minute to say where it starts")
         m = re.search(r"start:\s*(-?[\d.]+)", r.stderr)
-        return float(m[1]) if m else 0.0
+        v = float(m[1]) if m else 0.0
+        with self._lock:
+            self._idx[key] = v
+        return v
 
     def _first_pts(self, path, stream="v:0"):
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time",
-                            "-read_intervals", "%+#1", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+        """Timestamp (seconds) of the first packet of `stream` in a stream-copied cut. Uses ffmpeg alone: the ffmpeg bundled
+        with ClipForge (imageio-ffmpeg) comes without ffprobe, so ffprobe can't be relied on."""
         try:
-            return float(r.stdout.split()[0].strip(","))
-        except Exception:
+            r = subprocess.run([engine.ffmpeg(), "-hide_banner", "-loglevel", "error", "-copyts", "-i", str(path),
+                                "-map", f"0:{stream}", "-c", "copy", "-frames:" + stream[0], "1", "-f", "framecrc", "-"],
+                               capture_output=True, text=True, timeout=60)
+            tb = re.search(r"^#tb \d+:\s*(\d+)/(\d+)", r.stdout, re.M)
+            pkt = re.search(r"^\d+,\s*-?\d+,\s*(-?\d+),", r.stdout, re.M)
+            if tb and pkt:
+                return int(pkt[1]) * int(tb[1]) / int(tb[2])
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
             m = re.search(r"start:\s*(-?[\d.]+)", subprocess.run([engine.ffmpeg(), "-hide_banner", "-i", str(path)],
-                                                                   capture_output=True, text=True).stderr)
+                                                                   capture_output=True, text=True, timeout=60).stderr)
             return float(m[1]) if m else 0.0
+        except (OSError, subprocess.SubprocessError):
+            return 0.0
 
     def _remote_cut(self, fmts, t0, t1, out, audio_only=False, cancel=None):
         """Stream-copy [t0, t1] straight from the remote file/playlist into `out`, keeping the source's own timestamps, and
@@ -620,7 +827,24 @@ class Source:
         else:
             cmd += ["-map", "0:v:0"] + (["-map", "1:a:0"] if len(fmts) > 1 else ["-map", "0:a:0?"]) + ["-c", "copy"]
         cmd += [str(out)]
-        engine.run(cmd, cancel=cancel)
+        # ffmpeg reading a remote file can crawl (YouTube once took 27 minutes for 20 s, then gave up): cap it, so the
+        # caller moves on to the next way of reading
+        limit = 60 + 2 * max(0.0, t1 - t0)
+        deadline, timed = time.time() + limit, []
+
+        def stop():
+            if cancel and cancel():
+                return True
+            if time.time() > deadline:
+                timed.append(1)
+                return True
+            return False
+        try:
+            engine.run(cmd, cancel=stop)
+        except engine.Cancelled:
+            if timed:
+                raise IOError(f"reading that part took more than {limit:.0f} s, so it was abandoned")
+            raise
         first = self._first_pts(out, "a:0" if audio_only else "v:0")
         return out, first - base
 
@@ -774,13 +998,24 @@ def _resolve_direct(url, max_height):
     return src
 
 
-def _resolve_page(url, max_height):
-    import yt_dlp
+RESOLVE_LIMIT = 150    # seconds; a normal look-up takes 5-15 s
+
+
+def _extract_page(url, limit=RESOLVE_LIMIT):
+    """yt-dlp's look-up of a page, time-limited: a stuck look-up becomes a "network" error so the job retries it."""
     try:
-        with yt_dlp.YoutubeDL(engine._ydl_base({"skip_download": True})) as ydl:
-            d = ydl.extract_info(url, download=False)
+        return engine.extract_limited(url, engine._ydl_base({"skip_download": True}), limit)
+    except TimeoutError:
+        raise SourceError(f"The site took more than {limit // 60} minutes to answer, so ClipForge stopped waiting.", "network",
+                          "Try again in a minute. If it keeps happening, the site may be blocking or rate-limiting.")
+    except engine.Cancelled:
+        raise
     except Exception as e:
         raise classify_error(engine._clean(e))
+
+
+def _resolve_page(url, max_height):
+    d = _extract_page(url)
     if d.get("_type") == "playlist" and d.get("entries"):
         d = next((e for e in d["entries"] if e), d)
     if d.get("is_live") or d.get("live_status") in ("is_live", "is_upcoming"):
@@ -891,12 +1126,14 @@ def selftest(url, max_height=1080, seconds=20, cancel=None):
                 return {"audio_seconds": round(n, 1), "level": round(rms, 4), "bytes": src.meter.total() - before,
                         "method": m, "from": round(mid, 1)}
         step(f"Listen to {seconds}s from {mid / 60:.0f} min in ({m})", go)
-    if "hls_segments" in (rep["methods"].get("thumb") or []):
+    thumb_m = rep["methods"].get("thumb") or []
+    tf = src.fmt("thumb") or {}
+    if "hls_segments" in thumb_m or (tf.get("protocol") == "http" and "ffmpeg_range" in thumb_m):
         def look():
             fr = src.frames([mid + 2], cancel=cancel, kind="selftest")
             if fr[0] is None:
                 raise RuntimeError("no picture could be decoded")
-            return {"frame": "decoded", "method": "hls_segments"}
+            return {"frame": "decoded", "method": "hls_segments" if "hls_segments" in thumb_m else "ffmpeg_range"}
         step("Look at a frame (preview rendition)", look)
     ok = [s for s in rep["steps"] if s["ok"] and s["step"].startswith("Listen")]
     rep["ok"] = bool(ok)

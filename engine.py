@@ -142,6 +142,30 @@ def _ydl_base(extra=None):
     }
 
 
+def extract_limited(url, opts, limit=150):
+    """yt-dlp extract_info(download=False) with an overall time limit. A single stalled request inside yt-dlp once held a
+    real YouTube look-up for 21 minutes, so a stuck look-up is abandoned (its thread is left to finish on its own) and
+    TimeoutError is raised instead."""
+    import threading
+    import yt_dlp
+    box = {}
+
+    def go():
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                box["d"] = ydl.extract_info(url, download=False)
+        except BaseException as ex:      # noqa: BLE001  (re-raised in the caller's thread)
+            box["e"] = ex
+    t = threading.Thread(target=go, daemon=True, name="ytdlp-lookup")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise TimeoutError(f"the site took more than {limit} s to answer")
+    if "e" in box:
+        raise box["e"]
+    return box.get("d")
+
+
 def probe_url(url):
     """Quick look at a link (a few seconds): title, length, and whether a small audio-only stream exists.
     Returns None if it can't be read; the caller then falls back to the plain download path."""

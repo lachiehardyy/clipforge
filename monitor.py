@@ -161,16 +161,14 @@ def _ydl(extra=None):
 
 def ytdlp_list(url, n=6):
     """Newest-first entries of a channel/videos page (no download)."""
-    import yt_dlp
-    with yt_dlp.YoutubeDL(_ydl({"extract_flat": "in_playlist", "playlistend": n})) as y:
-        info = y.extract_info(url, download=False)
+    import engine
+    info = engine.extract_limited(url, _ydl({"extract_flat": "in_playlist", "playlistend": n}), 120)
     return info or {}, [e for e in (info or {}).get("entries") or [] if e]
 
 
 def ytdlp_info(url):
-    import yt_dlp
-    with yt_dlp.YoutubeDL(_ydl({"noplaylist": True})) as y:
-        return y.extract_info(url, download=False) or {}
+    import engine
+    return engine.extract_limited(url, _ydl({"noplaylist": True}), 120) or {}
 
 
 def _state_of(info):
