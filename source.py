@@ -32,6 +32,7 @@ import engine
 METHOD_LABEL = {
     "hls_segments": "Remote analysis · HLS segments (only the pieces that are needed are downloaded)",
     "ffmpeg_range": "Remote analysis · HTTP range requests (ffmpeg reads just the part it needs)",
+    "byte_index": "Remote analysis · byte ranges from the file's own index (only the part that is needed)",
     "ytdlp_section": "Remote analysis · section download (yt-dlp fetches only that time range)",
     "local": "Local file (nothing to download)",
     "full": "Full download (fallback)",
@@ -178,7 +179,8 @@ def _norm_format(f, info):
             "height": f.get("height"), "tbr": f.get("tbr") or f.get("abr") or f.get("vbr") or 0,
             "video": vc not in (None, "none"),
             "audio": ac != "none" and (ac is not None or vc not in (None, "none")),
-            "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm"))}
+            "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm")),
+            "filesize": f.get("filesize")}
 
 
 def choose_formats(fmts, max_height=1080):
@@ -304,13 +306,16 @@ class Source:
                 raise
             except Exception:
                 pass
+        if which == "audio" and f["protocol"] == "http" and (f.get("ext") or "") in ("webm", "m4a", "mp4", "weba"):
+            out.append("byte_index")       # checked when first used: needs a file index and real range support
         if f["protocol"] == "hls" or (f["protocol"] == "http" and self.range_ok(which)):
             out.append("ffmpeg_range")
         if self.info.get("kind") == "page":
-            # YouTube slows a single long range request to a crawl (a 20 s audio read took 2 minutes on a real replay),
-            # while yt-dlp reads it in small chunks in seconds: try yt-dlp first there.
-            if f["protocol"] == "http" and self.info.get("platform") == "youtube":
-                out.insert(0, "ytdlp_section")
+            # YouTube slows ffmpeg's single long range request to a crawl (a 20 s audio read once took 2 minutes), so
+            # yt-dlp goes before it there. byte_index (plain chunked range requests) stays first: a 10-minute section
+            # took yt-dlp 5 minutes on a real replay.
+            if f["protocol"] == "http" and self.info.get("platform") == "youtube" and "ffmpeg_range" in out:
+                out.insert(out.index("ffmpeg_range"), "ytdlp_section")
             else:
                 out.append("ytdlp_section")
         return out
@@ -396,6 +401,69 @@ class Source:
                 raise SourceError("The stream address stopped working.", "network")
             self.refresh()
             return fn()
+
+    RANGE_CHUNK = 8 * 1024 * 1024
+
+    def _range(self, f, a, b, kind):
+        """Bytes [a, b) of a single-file rendition by one Range request. A server that answers with the whole file (200)
+        is refused rather than downloaded. -> (bytes, total size or None)"""
+        h = {**(f.get("headers") or {}), "Range": f"bytes={a}-{b - 1}"}
+        last = None
+        for i in range(4):
+            try:
+                with self.http.get(f["url"], headers=h, stream=True, timeout=(10, 40)) as r:
+                    if r.status_code in (401, 403, 404, 410):
+                        raise Expired(f"HTTP {r.status_code}")
+                    if r.status_code == 416:
+                        return b"", None
+                    if r.status_code != 206:
+                        raise SourceError(f"The server answered a part request with HTTP {r.status_code}.", "unsupported")
+                    data = r.content
+                cr = r.headers.get("Content-Range", "")
+                total = int(cr.rsplit("/", 1)[1]) if "/" in cr and cr.rsplit("/", 1)[1].isdigit() else None
+                self.meter.add(kind, len(data))
+                return data, total
+            except (Expired, SourceError):
+                raise
+            except Exception as e:
+                last = e
+                time.sleep(min(0.4 * 2 ** i, 4))
+        raise IOError(f"download failed after 4 tries: {last}")
+
+    def _media_index(self, which):
+        """The file's own time -> byte map (WebM Cues / MP4 sidx), read once from the head (and, for WebM with the index
+        at the end, the index element itself)."""
+        import mediaindex
+        f = self.fmt(which)
+        key = "mindex:" + which
+        with self._lock:
+            ix = self._idx.get(key)
+        if ix:
+            return ix
+        size = [f.get("filesize")]
+
+        def read(a, b):
+            data, total = self._range(f, a, b, "index")
+            size[0] = size[0] or total
+            return data
+        head = read(0, mediaindex.HEAD)
+        first = [True]
+
+        def read2(a, b):
+            if first[0] and a == 0 and b <= len(head):
+                return head[:b]
+            first[0] = False
+            if b <= len(head):
+                return head[a:b]
+            return read(a, b)
+        ix = mediaindex.parse(read2, size[0])
+        if ix is None:
+            raise SourceError("This file has no index ClipForge can use to read part of it.", "unsupported")
+        if not ix.size:
+            ix.size = size[0]
+        with self._lock:
+            self._idx[key] = ix
+        return ix
 
     AUDIO_CACHE_MAX = 400 * 1024 * 1024
 
@@ -499,6 +567,30 @@ class Source:
                            cancel=cancel)
             self.meter.add(kind, int((f.get("tbr") or 128) * 1000 / 8 * (t1 - t0 + 4)), exact=False)
             return {"method": m, "bytes": 0, "start": max(t0, c0)}
+        if m == "byte_index":
+            ix = self._media_index("audio")
+            st, a, b = ix.span(t0, t1)
+            f = self.fmt("audio")
+            with tempfile.TemporaryDirectory() as td:
+                piece = Path(td) / "piece"
+                with open(piece, "wb") as fh:
+                    fh.write(ix.init)
+                    pos, end = a, (b or ix.size)
+                    while pos < end:
+                        if cancel and cancel():
+                            raise engine.Cancelled()
+                        n = min(self.RANGE_CHUNK, end - pos)
+                        data, _ = self._range(f, pos, pos + n, kind)
+                        fh.write(data)
+                        pos += len(data)
+                        if not data:
+                            break
+                # fed through a pipe so ffmpeg reads the piece front to back and never follows the original file's offsets
+                with open(piece, "rb") as fin:
+                    engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", "pipe:0", "-ss", f"{max(0.0, t0 - st):.3f}",
+                                "-t", f"{t1 - t0:.3f}", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav",
+                                str(wav)], cancel=cancel, stdin=fin)
+            return {"method": m, "bytes": 0, "start": max(t0, st)}
         if m == "ytdlp_section":
             with tempfile.TemporaryDirectory() as td:
                 got = self._ytdlp_section(t0, t1, td, "worstaudio[acodec!=none]/bestaudio/worst", kind)
