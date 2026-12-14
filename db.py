@@ -84,7 +84,7 @@ TABLES = {"users", "permissions", "projects", "clips", "publishes", "creators", 
 
 
 # settings whose values are encrypted at rest (see vault.py)
-SECRET_SETTINGS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret", "kick_client_secret"}
+SECRET_SETTINGS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret", "kick_client_secret", "yt_api_key"}
 
 
 def init(path):

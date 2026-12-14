@@ -8,6 +8,7 @@
 - Campaign Manager: paste a brief and ClipForge reads the payout, length, platforms and rules (showing the line each came from); match score for each clip; submissions with the 30-minute submit timer and a reminder; recorded and estimated earnings. ClipForge never joins or submits for you.
 - Publishing: three modes (Manual review is the default; Campaign automation is off and only posts when every check passes; Full manual never uploads), no accidental double posts, and automatic retries when the connection drops before an upload starts. Instagram is post-by-hand, with the reason shown.
 - Footage permission records replace the single tick box: basis (campaign or direct), source, evidence, dates, platforms, editing and campaigns. Nothing is processed or published without one in force, with alerts before expiry. Creators you had ticked keep working.
+- Finding streams now uses the official APIs where you have set them up: YouTube (your connected account or an API key), Twitch, and Kick (live status). Settings → Monitoring.
 - Fetching footage from links is now off unless you switch it on per creator (and only with direct permission).
 - Your YouTube and TikTok sign-ins and secrets are stored encrypted (key in data/secret.key). Existing connections keep working.
 

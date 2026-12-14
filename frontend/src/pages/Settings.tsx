@@ -70,7 +70,7 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
 
 function General({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'], { trends_geo: 'US', scan_hour: '6', min_stream_minutes: '20' });
+  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret', 'kick_client_id', 'kick_client_secret', 'yt_api_key'], { trends_geo: 'US', scan_hour: '6', min_stream_minutes: '20' });
   const save = async (keys: string[]) => { await api('/api/settings', { method: 'PUT', body: Object.fromEntries(keys.map(k => [k, f[k]])) }); toast('Saved'); reload(); };
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -81,6 +81,13 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
         <Field label="Twitch Client ID"><Input value={f.twitch_client_id} onChange={set('twitch_client_id')} autoComplete="off" /></Field>
         <Field label="Twitch Client Secret"><Input type="password" value={f.twitch_client_secret} onChange={set('twitch_client_secret')} placeholder={s.secrets_set.twitch_client_secret ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
         <div><Button variant="primary" onClick={() => save(['scan_hour', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
+      <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Official APIs for YouTube and Kick</h2>
+        <Muted>YouTube: if you connected YouTube on the Publishing page, ClipForge already uses the official YouTube Data API to find streams (about 3 of your 10,000 free daily quota units per check). Or paste a YouTube Data API key from console.cloud.google.com.</Muted>
+        <Field label="YouTube Data API key" hint="(optional)"><Input type="password" value={f.yt_api_key} onChange={set('yt_api_key')} placeholder={s.secrets_set.yt_api_key ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
+        <Muted>Kick: make an app at kick.com → Settings → Developer, then paste its Client ID and Secret. Kick’s official API tells ClipForge when a creator is live. It has no list of past broadcasts, so replays still come from the channel page, and only for creators with link import switched on.</Muted>
+        <Field label="Kick Client ID"><Input value={f.kick_client_id} onChange={set('kick_client_id')} autoComplete="off" /></Field>
+        <Field label="Kick Client Secret"><Input type="password" value={f.kick_client_secret} onChange={set('kick_client_secret')} placeholder={s.secrets_set.kick_client_secret ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
+        <div><Button variant="primary" onClick={() => save(['yt_api_key', 'kick_client_id', 'kick_client_secret'])}>Save</Button></div></Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Trends and sign-in</h2>
         <Field label="Trend region" hint="(two-letter code)"><Input value={f.trends_geo} maxLength={2} onChange={set('trends_geo')} /></Field>
         <Field label="Public address" hint="(only for TikTok sign-in)"><Input value={f.public_url} onChange={set('public_url')} placeholder="https://…" /></Field>

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import db
 import permissions
+import scout
 
 PERTH = ZoneInfo("Australia/Perth")
 PLATFORMS = ("youtube", "twitch", "kick")
@@ -275,10 +276,23 @@ def list_streams(creator, st):
         pl, ents = ytdlp_list(url + "/videos?filter=archives&sort=time", 6)
         info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
     elif plat == "kick":
-        live = _is_live_ytdlp(url)
+        live = None
+        try:              # official API for live status (Kick has no API for past broadcasts)
+            k = scout.kick(creator, st)
+            live = k["live"] if k else None
+        except Exception:
+            traceback.print_exc()
+        if live is None:
+            live = _is_live_ytdlp(url)
         pl, ents = ytdlp_list(url + "/videos", 6)
         info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
     else:
+        try:              # official YouTube Data API when you connected YouTube or added an API key
+            got = scout.youtube(creator, st, creator.get("user_id"))
+            if got:
+                return got
+        except Exception:
+            traceback.print_exc()
         pl, ents = ytdlp_list(url.rstrip("/") + "/streams", 6)
         live = None
         info = {"channel_id": pl.get("channel_id") or pl.get("id") or creator.get("channel_id"),
