@@ -160,3 +160,28 @@ export function ChecksList({ c }: { c: Clip }) {
     </ul>
   );
 }
+
+type Perf = { id: number; platform: string; url: string; views: number | null; likes: number | null; comments: number | null; shares: number | null; watch_pct: number | null; earnings: number | null; currency: string; recorded: number; judge_total: number | null };
+export function ResultsPanel({ c }: { c: Clip }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<Perf[] | null>(null);
+  const [f, setF] = useState<Record<string, string>>({ platform: 'tiktok', url: '', views: '', likes: '', comments: '', shares: '', watch_pct: '', earnings: '' });
+  const load = () => api<Perf[]>(`/api/clips/${c.id}/performance`).then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, [c.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inp = (k: string, label: string, step = '1') => <Field label={label}><Input type="number" min={0} step={step} value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} /></Field>;
+  return (
+    <div className="flex flex-col gap-4">
+      <Muted>Record how the clip did after posting. These real numbers are what Social Intelligence compares against the Viral Judge’s score. Nothing here is filled in for you.</Muted>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Field label="Platform"><Select value={f.platform} onChange={e => setF({ ...f, platform: e.target.value })} options={[['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['instagram', 'Instagram'], ['other', 'Other']]} /></Field>
+        {inp('views', 'Views')}{inp('likes', 'Likes')}{inp('comments', 'Comments')}{inp('shares', 'Shares')}{inp('watch_pct', 'Average watched %', '0.1')}{inp('earnings', 'Earned', '0.01')}
+        <Field label="Post link"><Input value={f.url} onChange={e => setF({ ...f, url: e.target.value })} placeholder="https://" /></Field>
+      </div>
+      <div><Button size="sm" variant="primary" onClick={async () => { try { await api(`/api/clips/${c.id}/performance`, { method: 'POST', body: f }); toast('Recorded'); setF({ ...f, views: '', likes: '', comments: '', shares: '', watch_pct: '', earnings: '' }); load(); } catch (ex) { toast((ex as Error).message, true); } }}>Record results</Button></div>
+      {rows && rows.length > 0 && <table className="w-full text-[13px]"><thead className="text-left text-zinc-500"><tr><th className="pb-1.5 font-medium">When</th><th className="font-medium">Where</th><th className="text-right font-medium">Views</th><th className="text-right font-medium">Likes</th><th className="text-right font-medium">Watched</th><th className="text-right font-medium">Earned</th><th /></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.id} className="border-t border-ink-700"><td className="py-1.5 text-zinc-400">{when(r.recorded)}</td><td>{r.url ? <a className="text-brand-300" href={r.url} target="_blank" rel="noopener">{r.platform}</a> : r.platform}</td>
+          <td className="num text-right">{r.views?.toLocaleString() ?? '–'}</td><td className="num text-right">{r.likes?.toLocaleString() ?? '–'}</td><td className="num text-right">{r.watch_pct != null ? r.watch_pct + '%' : '–'}</td><td className="num text-right">{r.earnings != null ? r.currency + ' ' + r.earnings : '–'}</td>
+          <td className="text-right"><button type="button" className="text-[12px] text-zinc-500 hover:text-red-300" onClick={async () => { await api('/api/performance/' + r.id, { method: 'DELETE' }); load(); }}>Remove</button></td></tr>)}</tbody></table>}
+    </div>
+  );
+}

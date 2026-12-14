@@ -4,7 +4,8 @@ import { Button, Card, Check, Chip, Collapse, ErrorText, Field, Input, Loading, 
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api, lookups } from '../services/api';
-import type { Campaign, Creator, Lookups, Profile, Watermark } from '../types';
+import type { BriefAnalysis, Campaign, Creator, Lookups, Profile, Watermark } from '../types';
+import { Submissions, Matches } from '../components/campaignParts';
 
 const blank: Partial<Campaign> = { name: '', url: '', start_date: '', end_date: '', platforms: '', min_len: 0, max_len: 0, attribution: '', hashtags: '', editing: '', restrictions: '', instructions: '', active: 1, creators: [] };
 
@@ -13,16 +14,30 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   const isNew = !c;
   const [f, setF] = useState<Record<string, string>>(() => {
     const x = { ...blank, ...(c || {}) } as Record<string, unknown>;
-    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id']
+    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id',
+      'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief']
       .map(k => [k, x[k] == null || x[k] === 0 ? '' : String(x[k])]));
   });
   const [mine, setMine] = useState<number[]>((c?.creators || []).map(x => x.id));
   const [pauseOthers, setPauseOthers] = useState(false), [err, setErr] = useState('');
+  const [joined, setJoined] = useState(!!c?.joined), [autoOk, setAutoOk] = useState(!!c?.auto_publish_ok), [needsOk, setNeedsOk] = useState(c ? c.approval_required !== 0 : true);
+  const [an, setAn] = useState<BriefAnalysis | null>(c?.analysis || null);
+  const fill = () => {
+    if (!an) return;
+    const x = an.found as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const n = { ...f };
+    for (const k of ['min_len', 'max_len', 'cpm', 'flat_fee', 'budget', 'submit_minutes', 'payout_type', 'attribution', 'end_date']) if (x[k] != null) n[k] = String(x[k]);
+    if (x.hashtags) n.hashtags = (x.hashtags as string[]).join(' ');
+    if (x.platforms) n.platforms = (x.platforms as string[]).join(', ');
+    if (an.donts.length && !n.restrictions) n.restrictions = an.donts.join('\n');
+    if (an.dos.length && !n.editing) n.editing = an.dos.join('\n');
+    setF(n); toast('Filled in from the brief. Check them, then save.');
+  };
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   async function save() {
     setErr('');
     try {
-      const saved = await api<Campaign>(isNew ? '/api/campaigns' : '/api/campaigns/' + c!.id, { method: isNew ? 'POST' : 'PATCH', body: f });
+      const saved = await api<Campaign>(isNew ? '/api/campaigns' : '/api/campaigns/' + c!.id, { method: isNew ? 'POST' : 'PATCH', body: { ...f, payout_type: f.payout_type || 'none', joined, auto_publish_ok: joined && autoOk, approval_required: needsOk } });
       if (creators.length && (mine.length || !isNew)) await api(`/api/campaigns/${saved.id}/creators`, { method: 'POST', body: { creator_ids: mine, pause_others: pauseOthers } });
       toast('Saved'); reload();
     } catch (ex) { setErr((ex as Error).message); }
@@ -39,6 +54,29 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
       <Field label="Editing requirements" hint="(listed on each clip to confirm)"><Textarea rows={2} value={f.editing} onChange={set('editing')} placeholder='e.g. "captions required, 9:16 only, no music"' /></Field>
       <Field label="Content restrictions" hint="(also steers the AI away)"><Textarea rows={2} value={f.restrictions} onChange={set('restrictions')} placeholder='e.g. "no gambling, no profanity in the first 3 seconds"' /></Field>
       <Field label="Brief / what the AI should look for"><Textarea rows={3} value={f.instructions} onChange={set('instructions')} /></Field>
+      <div className="rounded-xl border border-ink-700 bg-ink-850/60 p-3">
+        <Field label="Full campaign brief" hint="(paste the rules and payout text from the campaign page)"><Textarea rows={4} value={f.brief} onChange={set('brief')} /></Field>
+        <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" onClick={async () => { try { setAn(await api('/api/campaigns/analyse', { method: 'POST', body: { text: f.brief } })); } catch (ex) { toast((ex as Error).message, true); } }}>Read the brief</Button>
+          {an && Object.keys(an.found).length > 0 && <Button size="sm" variant="primary" onClick={fill}>Fill in the fields from it</Button>}</div>
+        {an && <div className="mt-3 flex flex-col gap-2 text-[13px]"><p className="text-zinc-200">{an.summary}</p>
+          {Object.entries(an.found).map(([k, v]) => <div key={k} className="flex gap-2"><Chip>{k.replace(/_/g, ' ')}</Chip><span className="text-zinc-200">{Array.isArray(v) ? v.join(', ') : String(v)}</span><span className="truncate text-zinc-500">“{an.evidence[k]}”</span></div>)}
+          {an.donts.length > 0 && <div className="text-zinc-400">Don’ts: {an.donts.join(' · ')}</div>}<Muted>{an.note}</Muted></div>}
+      </div>
+      <div className="grid gap-3 md:grid-cols-6">
+        <Field label="Pays" className="md:col-span-2"><Select value={f.payout_type || 'none'} onChange={set('payout_type')} options={[['none', 'Not entered'], ['cpm', 'Per 1,000 views (CPM)'], ['flat', 'Flat fee per clip'], ['flat_plus_cpm', 'Flat fee + CPM']]} /></Field>
+        <Field label="CPM"><Input type="number" min={0} step={0.01} value={f.cpm} onChange={set('cpm')} /></Field>
+        <Field label="Flat fee"><Input type="number" min={0} step={0.01} value={f.flat_fee} onChange={set('flat_fee')} /></Field>
+        <Field label="Budget"><Input type="number" min={0} value={f.budget} onChange={set('budget')} /></Field>
+        <Field label="Currency"><Input value={f.currency || 'USD'} maxLength={3} onChange={set('currency')} /></Field>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <Field label="Submit within (minutes of posting)"><Input type="number" min={5} max={1440} value={f.submit_minutes || '30'} onChange={set('submit_minutes')} /></Field>
+        <div className="flex flex-col justify-end gap-2 md:col-span-2">
+          <Check checked={joined} onChange={v => { setJoined(v); if (!v) setAutoOk(false); }}>I joined this campaign myself on its website and accepted its terms</Check>
+          <Check checked={needsOk} onChange={setNeedsOk}>The campaign reviews each submission before paying</Check>
+          <Check checked={autoOk} disabled={!joined} onChange={setAutoOk}>OK for ClipForge to post automatically for this campaign (only in Campaign automation mode)</Check>
+        </div>
+      </div>
       {creators.length > 0 && <Field label="Eligible creator footage"><div className="flex flex-wrap gap-4">{creators.map(cr => <Check key={cr.id} checked={mine.includes(cr.id)} onChange={v => setMine(v ? [...mine, cr.id] : mine.filter(x => x !== cr.id))}>{cr.name || cr.handle}</Check>)}</div>
         <div className="mt-2"><Check checked={pauseOthers} onChange={setPauseOthers}>Pause every other creator (switch to this campaign)</Check></div></Field>}
       <Muted>Listing a creator here is not permission to use their footage. Record a campaign authorisation for each creator in Creator Management.</Muted>
@@ -109,7 +147,7 @@ function WatermarkEditor({ w, reload }: { w: Watermark | null; reload: () => voi
 }
 
 export default function Campaigns() {
-  const [tab, setTab] = useState<'campaigns' | 'instructions' | 'watermarks'>('campaigns');
+  const [tab, setTab] = useState<'campaigns' | 'submissions' | 'instructions' | 'watermarks'>('campaigns');
   const L = useData<Lookups>(() => lookups(), [], false);
   const creators = useData(() => api<Creator[]>('/api/creators'), [], false);
   if (!L.data || !creators.data) return <Loading />;
@@ -117,11 +155,13 @@ export default function Campaigns() {
   return (
     <>
       <PageHeader title="Campaign Manager" sub="Content Rewards and other clipping campaigns: requirements, eligible creators, deadlines and the rules every clip is checked against. ClipForge never joins a campaign or accepts terms for you." />
-      <Tabs value={tab} onChange={setTab} items={[['campaigns', 'Campaigns'], ['instructions', 'AI instructions'], ['watermarks', 'Watermarks']]} />
+      <Tabs value={tab} onChange={setTab} items={[['campaigns', 'Campaigns'], ['submissions', 'Submissions & earnings'], ['instructions', 'AI instructions'], ['watermarks', 'Watermarks']]} />
+      {tab === 'submissions' && <Submissions campaigns={L.data.campaigns} />}
       {tab === 'campaigns' && <div className="flex flex-col gap-3">
         <Card><Collapse open={!L.data.campaigns.length} title="New campaign"><CampaignEditor c={null} L={L.data} creators={creators.data} reload={reload} /></Collapse></Card>
-        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip></span>}>
-          <CampaignEditor c={c} L={L.data!} creators={creators.data!} reload={reload} /></Collapse></Card>)}
+        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip>{c.money?.can_estimate && <Chip tone="ok">{c.money.text}</Chip>}{c.joined ? <Chip tone="brand">joined</Chip> : null}</span>}>
+          <CampaignEditor c={c} L={L.data!} creators={creators.data!} reload={reload} />
+          <div className="mt-5 border-t border-ink-700 pt-4"><Matches campaign={c} /></div></Collapse></Card>)}
       </div>}
       {tab === 'instructions' && <div className="flex flex-col gap-3">
         <Muted>An instruction profile tells the AI what “good” means. Instructions stack: profile → campaign → creator → the note you type for one video.</Muted>

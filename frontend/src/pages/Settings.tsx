@@ -91,8 +91,8 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
 
 function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['link_import_adhoc', 'ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips'],
-    { clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '1', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2', link_import_adhoc: '0' });
+  const { f, set } = useForm(s, ['link_import_adhoc', 'ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto'],
+    { ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '1', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2', link_import_adhoc: '0' });
   const [probe, setProbe] = useState(''), [out, setOut] = useState('');
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -115,9 +115,11 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
           <Field label={`Caption size ${f.cap_size_default}%`}><input type="range" min={60} max={150} step={5} value={f.cap_size_default} onChange={e => set('cap_size_default')(e.target.value)} className="accent-brand-500 mt-3" /></Field></div>
         <div className="grid grid-cols-2 gap-3"><Field label="Lowest Viral Judge score to review" hint="0 = show all"><Input type="number" min={0} max={95} value={f.judge_min_score} onChange={set('judge_min_score')} /></Field>
           <Field label="Most clips per day (automatic finds)" hint="0 = no limit"><Input type="number" min={0} max={500} value={f.max_daily_clips} onChange={set('max_daily_clips')} /></Field></div>
+        <div className="grid grid-cols-2 items-end gap-3"><Field label="Decisions before the ranker learns"><Input type="number" min={10} max={1000} value={f.ranker_min_outcomes} onChange={set('ranker_min_outcomes')} /></Field>
+          <Check checked={f.ranker_auto !== '0'} onChange={v => set('ranker_auto')(v ? '1' : '0')}>Retrain by itself as decisions come in</Check></div>
         <div><Button variant="primary" onClick={async () => {
           if (+f.clip_max_sec < +f.clip_min_sec + 5) { toast('The longest clip must be at least 5 s more than the shortest.', true); return; }
-          await api('/api/settings', { method: 'PUT', body: { clip_min_sec: f.clip_min_sec, clip_max_sec: f.clip_max_sec, cap_style_default: f.cap_style_default === 'auto' ? '' : f.cap_style_default, cap_size_default: f.cap_size_default === '100' ? '' : f.cap_size_default, judge_min_score: f.judge_min_score, max_daily_clips: f.max_daily_clips } }); toast('Saved'); reload();
+          await api('/api/settings', { method: 'PUT', body: { clip_min_sec: f.clip_min_sec, clip_max_sec: f.clip_max_sec, cap_style_default: f.cap_style_default === 'auto' ? '' : f.cap_style_default, cap_size_default: f.cap_size_default === '100' ? '' : f.cap_size_default, judge_min_score: f.judge_min_score, max_daily_clips: f.max_daily_clips, ranker_min_outcomes: String(Math.max(10, +f.ranker_min_outcomes || 30)), ranker_auto: f.ranker_auto } }); toast('Saved'); reload();
         }}>Save</Button></div>
       </Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Clip production</h2>

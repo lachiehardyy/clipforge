@@ -2,7 +2,7 @@ import { ArrowLeft, Download, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import ClipTile from '../components/ClipTile';
-import { CaptionPanel, CardsPanel, ChecksList, FinishPanel, VersionsPanel } from '../components/clipPanels';
+import { CaptionPanel, CardsPanel, ChecksList, FinishPanel, ResultsPanel, VersionsPanel } from '../components/clipPanels';
 import DecisionBar from '../components/DecisionBar';
 import JudgePanel, { QCChip, QCList } from '../components/JudgePanel';
 import PublishModal from '../components/PublishModal';
@@ -27,7 +27,7 @@ export function EditorPicker() {
   );
 }
 
-type Tab = 'trim' | 'captions' | 'text' | 'finish' | 'checks' | 'versions' | 'transcript';
+type Tab = 'trim' | 'captions' | 'text' | 'finish' | 'checks' | 'versions' | 'results' | 'transcript';
 
 export default function ClipEditor() {
   const id = Number(useParams().id);
@@ -88,7 +88,7 @@ export default function ClipEditor() {
             <Muted className="mt-3">Scores are an estimate of clip strength from the transcript, audio and picture. They are not a guarantee of views.</Muted></>}
           </Card>
           <Card>
-            <Tabs value={tab} onChange={setTab} items={[['trim', 'Trim & layout'], ['captions', 'Caption & hashtags'], ['text', 'Text on screen'], ['finish', 'Caption style & watermark'], ['checks', `Checks${c.qa === 'fail' || c.qc?.ok === false ? ' ⚠' : ''}`], ['versions', 'Versions'], ['transcript', 'Transcript']]} />
+            <Tabs value={tab} onChange={setTab} items={[['trim', 'Trim & layout'], ['captions', 'Caption & hashtags'], ['text', 'Text on screen'], ['finish', 'Caption style & watermark'], ['checks', `Checks${c.qa === 'fail' || c.qc?.ok === false ? ' ⚠' : ''}`], ['versions', 'Versions'], ['results', 'Results'], ['transcript', 'Transcript']]} />
             {!ready && tab !== 'transcript' && tab !== 'captions' ? <Muted>Available once the clip has finished rendering.</Muted> : (
               <>
                 {tab === 'trim' && <TrimEditor key={c.version} c={c} deadAirFeature={deadAir} onDone={reload} />}
@@ -98,6 +98,7 @@ export default function ClipEditor() {
                 {tab === 'checks' && <div className="flex flex-col gap-5"><div><h3 className="mb-2 text-[13px] font-semibold text-white">Quality check (the finished file)</h3><QCList qc={c.qc} /></div>
                   <div><h3 className="mb-2 text-[13px] font-semibold text-white">Campaign rules</h3><ChecksList c={c} /></div></div>}
                 {tab === 'versions' && <VersionsPanel c={c} onDone={reload} />}
+                {tab === 'results' && <ResultsPanel c={c} />}
                 {tab === 'transcript' && <p className="whitespace-pre-line text-[14px] leading-relaxed text-zinc-300">{c.transcript}</p>}
               </>
             )}

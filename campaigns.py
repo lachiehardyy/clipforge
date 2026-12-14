@@ -28,7 +28,7 @@ def analyse_brief(text):
     -> {"found": {field: value}, "evidence": {field: line}, "dos": [...], "donts": [...], "summary": str}"""
     t = text or ""
     found, ev = {}, {}
-    lines = [ln.strip(" -•*\t") for ln in t.splitlines() if ln.strip()]
+    lines = [ln.strip(" -•*\t") for raw in t.splitlines() for ln in re.split(r"(?<=[.!?])\s+(?=[A-Z#@])", raw) if ln.strip()]
 
     def keep(field, value, line):
         if field not in found and value not in (None, "", []):
@@ -88,7 +88,8 @@ def analyse_brief(text):
     if "flat_fee" in found:
         bits.append(f"${found['flat_fee']:g} per clip")
     if "min_len" in found or "max_len" in found:
-        bits.append(f"clips {found.get('min_len', 0):g}–{found.get('max_len', 0) or 'any':} s")
+        hi = found.get("max_len")
+        bits.append(f"clips {found.get('min_len', 0):g}–{f'{hi:g}' if hi else 'any'} s")
     if found.get("platforms"):
         bits.append("on " + ", ".join(found["platforms"]))
     summary = ("The brief " + ", ".join(bits) + ".") if bits else "No payout, length or platform rules were found in the text."

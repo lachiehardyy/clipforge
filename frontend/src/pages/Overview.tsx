@@ -28,8 +28,8 @@ export default function OverviewPage() {
           <Stat icon={<Trophy className="size-4" />} label="Top score today" value={o.top_score_today ?? '–'} tone={o.top_score_today != null ? heat(o.top_score_today) : undefined} sub="An estimate, not a promise of views" />
           <Stat icon={<Flag className="size-4" />} label="Active campaigns" value={o.active_campaigns} />
           <Stat icon={<Send className="size-4" />} label="Published clips" value={o.published} />
-          <Stat icon={<Eye className="size-4" />} label="Recorded views" value={o.views ?? '–'} sub={o.views == null ? 'Not tracked yet' : undefined} />
-          <Stat icon={<Wallet className="size-4" />} label="Verified earnings" value={o.earnings != null ? '$' + o.earnings : '–'} sub={o.earnings == null ? 'None recorded' : undefined} />
+          <Stat icon={<Eye className="size-4" />} label="Recorded views" value={o.views != null ? o.views.toLocaleString() : '–'} sub={o.views == null ? 'Record them on a clip → Results' : 'from your recorded results'} />
+          <Stat icon={<Wallet className="size-4" />} label="Recorded earnings" value={o.earnings != null ? o.earnings.toFixed(2) : '–'} sub={o.earnings == null ? 'None recorded' : undefined} />
           <Stat icon={<AlertTriangle className="size-4" />} label="Permissions expiring" value={o.expiring_permissions} tone={o.expiring_permissions ? 'var(--color-heat-1)' : undefined} sub="Within 7 days" />
         </div>
       )}

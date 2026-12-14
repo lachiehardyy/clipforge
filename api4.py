@@ -79,11 +79,11 @@ def register(app, current_user, data_dir):
     def intel_summary(user=Depends(current_user)):
         uid = user["id"]
         st = db.get_settings(uid)
-        rows = db.q("SELECT c.judge, c.decision FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.judge IS NOT NULL", (uid,))
+        rows = db.q("SELECT c.judge, c.decision, c.transcript FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.judge IS NOT NULL", (uid,))
         cats = {k: {"key": k, "label": label, "about": desc, "clips": 0, "approved": 0, "rejected": 0} for k, label, desc, _ in intel.HUMOUR}
         for r in rows:
             j = json.loads(r["judge"] or "{}")
-            for h in j.get("humour") or []:
+            for h in (j["humour"] if "humour" in j else intel.humour(r["transcript"] or "")):
                 if h["key"] in cats:
                     cats[h["key"]]["clips"] += 1
                     if r["decision"] in ("approved", "rejected"):
@@ -242,6 +242,8 @@ def register(app, current_user, data_dir):
                     raise HTTPException(400, f"{k.capitalize()} must be a number.")
         if "note" in b:
             f["note"] = str(b.get("note") or "")[:300]
+        if "platform" in b:
+            f["platform"] = b["platform"] if b["platform"] in ("tiktok", "youtube", "instagram") else None
         st = b.get("status")
         if st:
             if st not in campaigns.STATUSES:
