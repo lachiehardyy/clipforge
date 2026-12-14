@@ -6,3 +6,4 @@ __pycache__/
 Update/applied/
 Update/*.zip
 .DS_Store
+.rig/
