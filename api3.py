@@ -39,6 +39,13 @@ def _recorded(uid):
     return {"views": sum(views) if views else None, "earnings": round(sum(earn), 2) if earn else None}
 
 
+_mlx_job = {"state": None, "message": ""}
+
+
+def engine_apple():
+    return platform.system() == "Darwin" and platform.machine() == "arm64"
+
+
 def _since(days):
     return time.time() - days * 86400
 
@@ -218,8 +225,31 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
                 "selected": {"text": st.get("ollama_model") or "", "vision": st.get("vision_model") or "",
                              "whisper": st.get("whisper_model") or ""},
                 "whisper": {"models": WHISPER_MODELS, "default": dm, "device": dev,
-                            "mlx_available": _has_module("mlx_whisper")},
+                            "mlx_available": _has_module("mlx_whisper"), "mlx_possible": engine_apple(),
+                            "mlx_install": dict(_mlx_job)},
                 "jobs": jobs}
+
+    @app.post("/api/ai/install-mlx")
+    def install_mlx(user=Depends(current_user)):
+        """Install MLX Whisper in the background (about 1 GB: it brings PyTorch). Apple Silicon Macs only."""
+        if not engine_apple():
+            raise HTTPException(400, "MLX Whisper only runs on Apple Silicon Macs (M1 or newer).")
+        if _mlx_job.get("state") == "running":
+            return dict(_mlx_job)
+        import subprocess
+        import sys
+        import threading
+
+        def run():
+            _mlx_job.update(state="running", message="Installing MLX Whisper (about 1 GB)… you can keep working.")
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "mlx-whisper"],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                _mlx_job.update(state="done", message="Installed. Restart ClipForge (Settings → Quit, then open it) to use it.")
+            else:
+                _mlx_job.update(state="error", message="Install failed: " + (r.stderr or r.stdout)[-300:])
+        threading.Thread(target=run, daemon=True).start()
+        return {"state": "running"}
 
     @app.post("/api/ai/test")
     async def ai_test(request_body: dict, user=Depends(current_user)):

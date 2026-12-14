@@ -51,7 +51,10 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
           <div className="rounded-xl bg-ink-850 p-3"><HardDrive className="mb-1 size-4 text-zinc-500" /><div className="text-white">{sys.disk_free_gb} GB</div><div className="text-zinc-500">free</div></div>
         </div>
         <Field label="Speech-to-text model (local Whisper)"><Select value={whisper} onChange={e => setWhisper(e.target.value)} options={ai.data.whisper.models.map(([v, l]: [string, string]) => [v, v ? l : `Automatic (${ai.data.whisper.default}, ${ai.data.whisper.device})`])} /></Field>
-        <Muted>{ai.data.whisper.mlx_available ? 'MLX Whisper is installed and used on Apple Silicon.' : 'Uses faster-whisper on the CPU. Larger models are more accurate and slower.'}</Muted>
+        <Muted>{ai.data.whisper.mlx_available ? 'MLX Whisper is installed, so transcription runs on the Apple chip (faster-whisper is the backup).' : 'Uses faster-whisper on the CPU. Larger models are more accurate and slower.'}</Muted>
+        {!ai.data.whisper.mlx_available && ai.data.whisper.mlx_possible && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]">
+          <span className="flex-1 text-zinc-300">{ai.data.whisper.mlx_install?.message || 'MLX Whisper transcribes on the Apple chip, usually several times faster. It is about a 1 GB install, and the first video then downloads the speech model once.'}</span>
+          {ai.data.whisper.mlx_install?.state !== 'running' && ai.data.whisper.mlx_install?.state !== 'done' && <Button size="sm" onClick={async () => { try { await api('/api/ai/install-mlx', { method: 'POST' }); toast('Installing in the background'); ai.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>Install MLX Whisper</Button>}</div>}
         <div><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { whisper_model: whisper } }); toast('Saved'); }}>Save speech model</Button></div>
         {ai.data.jobs.length > 0 && <Collapse title="AI job status"><div className="flex flex-wrap gap-1.5">{ai.data.jobs.map((j: any, i: number) => <Chip key={i} tone={j.status === 'done' ? 'ok' : j.status === 'error' ? 'bad' : 'warn'}>{j.kind}: {j.status} × {j.n}</Chip>)}</div></Collapse>}
       </Card>

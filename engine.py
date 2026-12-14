@@ -341,8 +341,49 @@ def _transcribe_chunk(model, audio, language, on_frac):
     return _collect(segments, length_s, on_frac), info.language
 
 
+MLX_REPOS = {"tiny": "mlx-community/whisper-tiny-mlx", "base": "mlx-community/whisper-base-mlx",
+             "small": "mlx-community/whisper-small-mlx", "medium": "mlx-community/whisper-medium-mlx",
+             "large-v3": "mlx-community/whisper-large-v3-mlx"}
+
+
+def _mlx_ok():
+    import platform as _pf
+    if _pf.system() != "Darwin" or _pf.machine() != "arm64":
+        return False
+    try:
+        import mlx_whisper  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _transcribe_mlx(wav, model_size, language, offset, progress):
+    """Apple Silicon GPU transcription with MLX Whisper (only when the mlx-whisper package is installed)."""
+    import mlx_whisper
+    if progress:
+        progress(0.05, "Transcribing on the Apple chip (MLX)…")
+    r = mlx_whisper.transcribe(str(wav), path_or_hf_repo=MLX_REPOS.get(model_size or "small", MLX_REPOS["small"]),
+                               word_timestamps=True, language=language or None)
+    words = []
+    for seg in r.get("segments") or []:
+        for w in seg.get("words") or []:
+            t = str(w.get("word", "")).strip()
+            if t:
+                words.append({"w": t, "s": round(float(w["start"]) + offset, 2), "e": round(float(w["end"]) + offset, 2)})
+    if progress:
+        progress(1.0, "Transcribing… 100%")
+    return words, r.get("language") or language
+
+
 def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
-    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times."""
+    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times.
+    Uses MLX Whisper on Apple Silicon when it is installed (falls back to faster-whisper if it fails)."""
+    if _mlx_ok():
+        try:
+            return _transcribe_mlx(wav, model_size, language, offset, progress)
+        except Exception:
+            import traceback
+            traceback.print_exc()
     try:
         import faster_whisper  # noqa: F401
     except ImportError:
