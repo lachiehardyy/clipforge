@@ -71,6 +71,12 @@ def system_info():
             total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (ValueError, OSError):
         total = None
+    if not total and platform.system() == "Darwin":      # macOS doesn't always offer SC_PHYS_PAGES
+        try:
+            import subprocess
+            total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3).stdout.strip())
+        except Exception:
+            total = None
     du = shutil.disk_usage(str(DATA or "."))
     return {"machine": platform.machine(), "system": platform.system(), "release": platform.release(),
             "apple_silicon": platform.system() == "Darwin" and platform.machine() == "arm64",
