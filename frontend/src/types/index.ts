@@ -34,6 +34,7 @@ export interface Clip {
   decision: 'approved' | 'rejected' | null; qa: 'pass' | 'fail' | 'none' | null; checks: Check[];
   wm: Record<string, unknown> | null; cap_pos: number | null; project_id: number;
   dead_air?: boolean; jumpcut?: { cuts: number; removed: number; length: number } | null;
+  judge?: Judge | null; qc?: QC | null; cap_style?: string; cap_size?: number | null;
   // library / clip detail extras
   project_title?: string; creator?: string | null; platform?: string | null; campaign?: string | null; created?: number;
   project?: Project;
@@ -72,3 +73,12 @@ export interface Connection { platform: string; label: string; connected: boolea
 export interface Publish { id: number; clip_id?: number; platform: string; status: string; url: string | null; message: string; created: number; title?: string; score?: number }
 
 export type Settings = Record<string, string> & { secrets_set: Record<string, boolean>; redirects: Record<string, string> };
+
+export interface JudgeHook { t: number; sentence: string; why: string; early: boolean; payoff: string; delivers: boolean }
+export interface Judge {
+  version: string; weights: Record<string, number>; scores: { hook: number; engagement: number; viral: number; trend: number };
+  total: number; explain: Record<string, string>; hook: JudgeHook | null; duration: number; layout: 'face' | 'screen' | 'split';
+  caption_style: string; audience: string[]; weaknesses: string[]; recommendation: 'publish' | 'review' | 'reject'; note: string; finder_score?: number | null;
+}
+export interface QCCheck { key: string; label: string; ok: boolean; detail: string; level: 'fail' | 'warn' }
+export interface QC { ok: boolean | null; checks: QCCheck[]; version?: string; at?: number; fixable?: boolean; rerendered?: boolean; error?: string }

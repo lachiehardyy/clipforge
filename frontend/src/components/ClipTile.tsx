@@ -27,6 +27,8 @@ export default function ClipTile({ c, onChange, showSource }: { c: Clip; onChang
           <Chip>{Math.round(c.jumpcut ? c.jumpcut.length : c.duration)}s</Chip>
           {c.used && <Chip>{LAYOUT_NAME[c.used] || c.used}</Chip>}
           {c.qa === 'fail' && <Chip tone="bad">Needs fixes</Chip>}
+          {c.qc?.ok === false && <Chip tone="bad">Failed quality check</Chip>}
+          {c.judge && <Chip tone={c.judge.recommendation === 'publish' ? 'ok' : c.judge.recommendation === 'reject' ? 'bad' : undefined} title="Viral Judge score (hook 40%, engagement 25%, viral 20%, trend 15%)">Judge {c.judge.total}</Chip>}
         </div>
         <div className="text-[11.5px] text-zinc-500">{fmt(c.start)}–{fmt(c.end)} in source{c.created ? ' · ' + ago(c.created) : ''}</div>
         <div className="mt-auto pt-1">{ready && <DecisionBar c={c} onChange={onChange} compact />}</div>

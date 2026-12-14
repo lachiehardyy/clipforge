@@ -33,7 +33,20 @@ def _m2_link_import():
         pass        # already there (an interrupted run)
 
 
-MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import)]
+def _add_cols(table, cols):
+    have = {r["name"] for r in db.q(f"PRAGMA table_info({table})")}
+    for name, typ in cols:
+        if name not in have:
+            db.x(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
+
+
+def _m3_judge_qc():
+    """Viral Judge verdict, the quality check after render, and the caption style and size per clip."""
+    _add_cols("clips", (("judge", "TEXT"), ("qc", "TEXT"), ("cap_style", "TEXT"), ("cap_size", "INTEGER")))
+
+
+MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
+              (3, "viral judge, quality check, caption styles", _m3_judge_qc)]
 
 
 def migrate():

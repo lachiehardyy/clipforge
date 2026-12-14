@@ -105,7 +105,10 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
             "processing_clips": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
                                     "WHERE p.user_id=? AND c.status IN ('queued','rendering')", uid),
             "awaiting_review": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
-                                   "WHERE p.user_id=? AND c.status='ready' AND c.decision IS NULL", uid),
+                                   "WHERE p.user_id=? AND c.status='ready' AND c.decision IS NULL "
+                                   "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)", uid),
+            "failed_qc": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
+                             "WHERE p.user_id=? AND c.decision IS NULL AND json_extract(c.qc,'$.ok') IS 0", uid),
             "finished": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
                             "WHERE p.user_id=? AND c.status='ready'", uid),
             "top_score_today": (db.q("SELECT MAX(c.score) AS n FROM clips c JOIN projects p ON p.id=c.project_id "

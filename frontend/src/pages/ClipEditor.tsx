@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import ClipTile from '../components/ClipTile';
 import { CaptionPanel, CardsPanel, ChecksList, FinishPanel, VersionsPanel } from '../components/clipPanels';
 import DecisionBar from '../components/DecisionBar';
+import JudgePanel, { QCChip, QCList } from '../components/JudgePanel';
 import PublishModal from '../components/PublishModal';
 import ScoreBreakdown, { hookLine } from '../components/ScoreBreakdown';
 import TrimEditor from '../components/TrimEditor';
@@ -73,24 +74,29 @@ export default function ClipEditor() {
                   {c.used && <Chip>{c.layout === 'auto' ? 'Auto → ' : ''}{LAYOUT_NAME[c.used] || c.used}</Chip>}
                   {c.jumpcut && <Chip>{c.jumpcut.cuts} jump cuts · {(+c.jumpcut.removed).toFixed(1)}s removed</Chip>}
                   {c.qa === 'pass' && <Chip tone="ok">Meets campaign rules</Chip>}{c.qa === 'fail' && <Chip tone="bad">Needs fixes</Chip>}
+                  <QCChip qc={c.qc} />
                 </div>
               </div>
               <div className="text-center"><ScoreRing score={c.score} /><div className="mt-1 text-[11px] text-zinc-500">{verdict(c.score)}</div></div>
             </div>
+            {c.judge ? <div className="mt-4 grid gap-6 lg:grid-cols-[1.3fr_1fr]"><JudgePanel c={c} />
+              <div className="flex flex-col gap-3"><h3 className="text-[13px] font-semibold text-white">How the clip finder rated it{c.judge.finder_score != null && <span className="num ml-2 text-zinc-400">{Math.round(c.judge.finder_score)}/100</span>}</h3><ScoreBreakdown c={c} />
+                {c.reasons.length > 0 && <div className="flex flex-wrap content-start gap-1.5">{c.reasons.map((r, k) => <Chip key={k} tone={r.startsWith('⚠') ? 'warn' : undefined}>{r}</Chip>)}</div>}</div></div> : <>
             <p className="mt-4 text-sm text-zinc-200"><span className="text-zinc-500">Opening hook: </span>“{hookLine(c)}”</p>
             <div className="mt-4 grid gap-6 md:grid-cols-2"><ScoreBreakdown c={c} />
               {c.reasons.length > 0 && <div className="flex flex-wrap content-start gap-1.5">{c.reasons.map((r, k) => <Chip key={k} tone={r.startsWith('⚠') ? 'warn' : undefined}>{r}</Chip>)}</div>}</div>
-            <Muted className="mt-3">Scores are an estimate of clip strength from the transcript, audio and picture. They are not a guarantee of views.</Muted>
+            <Muted className="mt-3">Scores are an estimate of clip strength from the transcript, audio and picture. They are not a guarantee of views.</Muted></>}
           </Card>
           <Card>
-            <Tabs value={tab} onChange={setTab} items={[['trim', 'Trim & layout'], ['captions', 'Caption & hashtags'], ['text', 'Text on screen'], ['finish', 'Watermark & caption position'], ['checks', `Checks${c.qa === 'fail' ? ' ⚠' : ''}`], ['versions', 'Versions'], ['transcript', 'Transcript']]} />
+            <Tabs value={tab} onChange={setTab} items={[['trim', 'Trim & layout'], ['captions', 'Caption & hashtags'], ['text', 'Text on screen'], ['finish', 'Caption style & watermark'], ['checks', `Checks${c.qa === 'fail' || c.qc?.ok === false ? ' ⚠' : ''}`], ['versions', 'Versions'], ['transcript', 'Transcript']]} />
             {!ready && tab !== 'transcript' && tab !== 'captions' ? <Muted>Available once the clip has finished rendering.</Muted> : (
               <>
                 {tab === 'trim' && <TrimEditor key={c.version} c={c} deadAirFeature={deadAir} onDone={reload} />}
                 {tab === 'captions' && (c.cap ? <CaptionPanel c={c} onCap={setCap} /> : <Muted>No caption has been written for this clip yet.</Muted>)}
                 {tab === 'text' && <CardsPanel key={c.version} c={c} getTime={() => vid.current?.currentTime || 0.5} onDone={reload} />}
                 {tab === 'finish' && <FinishPanel key={c.version} c={c} onDone={reload} />}
-                {tab === 'checks' && <ChecksList c={c} />}
+                {tab === 'checks' && <div className="flex flex-col gap-5"><div><h3 className="mb-2 text-[13px] font-semibold text-white">Quality check (the finished file)</h3><QCList qc={c.qc} /></div>
+                  <div><h3 className="mb-2 text-[13px] font-semibold text-white">Campaign rules</h3><ChecksList c={c} /></div></div>}
                 {tab === 'versions' && <VersionsPanel c={c} onDone={reload} />}
                 {tab === 'transcript' && <p className="whitespace-pre-line text-[14px] leading-relaxed text-zinc-300">{c.transcript}</p>}
               </>

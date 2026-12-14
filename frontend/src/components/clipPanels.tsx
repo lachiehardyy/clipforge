@@ -3,7 +3,15 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { copyText, fmt, when } from '../services/format';
 import type { Caption, Clip, TextCard, Watermark } from '../types';
+import { STYLE_LABEL } from './JudgePanel';
 import { Button, Check, Chip, Field, Input, Muted, Select, Textarea } from './ui';
+
+export const CAPTION_STYLES: [string, string, { text: string; style: React.CSSProperties }][] = [
+  ['bold', 'Bold', { text: 'NO WAY BRO', style: { color: '#fff', textShadow: '0 0 3px #000, 2px 2px 0 #000' } }],
+  ['gaming', 'Gaming', { text: 'CLUTCH!', style: { color: '#ffe500', textShadow: '0 0 4px #000, 3px 3px 0 #000', fontSize: 17 } }],
+  ['minimal', 'Minimal', { text: 'no way bro', style: { color: '#f4f4f5', fontWeight: 600, textShadow: '0 1px 2px #000' } }],
+  ['emphasis', 'Word pop', { text: 'INSANE', style: { color: '#33ff66', textShadow: '0 0 3px #000, 2px 2px 0 #000', fontSize: 18 } }],
+];
 
 export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => void }) {
   const toast = useToast();
@@ -80,6 +88,7 @@ export function FinishPanel({ c, onDone }: { c: Clip; onDone: () => void }) {
   const [mode, setMode] = useState(!cur ? 'inherit' : cur.mode === 'off' ? 'off' : String(cur.id));
   const [st, setSt] = useState({ size: cur?.size ?? 0.25, opacity: cur?.opacity ?? 0.8, pos: cur?.pos ?? 'tr', start: cur?.start ?? 0, duration: cur?.duration ?? 0 });
   const [capAuto, setCapAuto] = useState(c.cap_pos == null), [capPos, setCapPos] = useState(c.cap_pos ?? 22);
+  const [style, setStyle] = useState(c.cap_style || 'bold'), [size, setSize] = useState(c.cap_size ?? 100);
   useEffect(() => { api<Watermark[]>('/api/watermarks').then(setWms).catch(() => setWms([])); }, []);
   if (!wms) return <Muted>Loading…</Muted>;
   const custom = mode !== 'inherit' && mode !== 'off';
@@ -97,11 +106,20 @@ export function FinishPanel({ c, onDone }: { c: Clip; onDone: () => void }) {
           </div>
         </div>
       )}
+      {c.captions && <>
+        <Field label="Caption style" hint={c.judge?.caption_style ? `(the Viral Judge suggests ${STYLE_LABEL[c.judge.caption_style] || c.judge.caption_style})` : ''}>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{CAPTION_STYLES.map(([k, label, demo]) => (
+            <button key={k} type="button" aria-pressed={style === k} onClick={() => setStyle(k)}
+              className={`rounded-xl border p-3 text-left transition-colors ${style === k ? 'border-brand-500 bg-brand-500/10' : 'border-ink-600 bg-ink-850 hover:border-ink-500'}`}>
+              <div className="text-[12px] text-zinc-400">{label}</div><div className="mt-1 truncate text-[15px] font-extrabold" style={demo.style}>{demo.text}</div></button>))}</div>
+        </Field>
+        <Field label={`Caption size ${size}%`}><input type="range" min={60} max={150} step={5} value={size} onChange={e => setSize(+e.target.value)} className="accent-brand-500" /></Field>
+      </>}
       <Check checked={capAuto} onChange={setCapAuto}>Place captions automatically (middle / lower-middle, inside the safe area)</Check>
       {!capAuto && <Field label={`Caption height: ${capPos}% from the bottom`}><input type="range" min={5} max={70} value={capPos} onChange={e => setCapPos(+e.target.value)} className="accent-brand-500" /></Field>}
       <div><Button size="sm" variant="primary" onClick={async () => {
         const wm = mode === 'off' ? { mode: 'off' } : custom ? { mode: 'on', id: +mode, ...st } : null;
-        try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, wm, cap_pos: capAuto ? null : capPos } }); toast('Re-rendering from the saved footage.'); onDone(); }
+        try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, wm, cap_pos: capAuto ? null : capPos, cap_style: style, cap_size: size === 100 ? null : size } }); toast('Re-rendering from the saved footage.'); onDone(); }
         catch (ex) { toast((ex as Error).message, true); }
       }}>Apply and re-render</Button></div>
     </div>

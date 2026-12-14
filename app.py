@@ -85,6 +85,9 @@ SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
                 "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes", "link_import_adhoc",
+                # clip production defaults
+                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",
+                "max_daily_clips",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
@@ -242,7 +245,15 @@ def _clip_json(c):
             "cards": json.loads(c["cards"]) if c.get("cards") else [], "decision": c.get("decision"),
             "qa": c.get("qa"), "checks": json.loads(c["checks"]) if c.get("checks") else [],
             "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
-            "project_id": c.get("project_id")}
+            "project_id": c.get("project_id"), "judge": _jload(c.get("judge")), "qc": _jload(c.get("qc")),
+            "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size")}
+
+
+def _jload(s):
+    try:
+        return json.loads(s) if s else None
+    except Exception:
+        return None
 
 
 def _clean_opts(o):
@@ -255,7 +266,9 @@ def _clean_opts(o):
     return {"target": num("target", 15, 90, 30), "count": int(num("count", 0, 20, 0)), "layout": layout,
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8],
-            "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True))}
+            "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True)),
+            "cap_style": o.get("cap_style") if o.get("cap_style") in engine.CAPTION_STYLES else None,
+            "cap_size": int(num("cap_size", 50, 160, 100)) if o.get("cap_size") else None}
 
 
 def _with_context(user, body, opts):
@@ -469,6 +482,15 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
             extra["cap_pos"] = None if body["cap_pos"] in (None, "") else int(max(5, min(70, float(body["cap_pos"]))))
         except (TypeError, ValueError):
             raise HTTPException(400, "Caption position must be a number.")
+    if "cap_style" in body:
+        if body["cap_style"] not in engine.CAPTION_STYLES:
+            raise HTTPException(400, "Caption style must be one of: " + ", ".join(engine.CAPTION_STYLES) + ".")
+        extra["cap_style"] = body["cap_style"]
+    if "cap_size" in body:
+        try:
+            extra["cap_size"] = None if body["cap_size"] in (None, "") else int(max(50, min(160, float(body["cap_size"]))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Caption size must be a number.")
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
@@ -485,7 +507,7 @@ async def refind(pid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Wait for this project to finish first.")
     body = await request.json()
     keep = {k: v for k, v in _clean_opts({**json.loads(p["options"] or "{}"), **body}).items()
-            if k in ("brief", "count", "target", "layout", "cards", "captions")}
+            if k in ("brief", "count", "target", "layout", "cards", "captions", "cap_style", "cap_size")}
     ctx = rules.context_for_project(p)
     if ctx["campaign"] or ctx["profile"] or ctx["extra"]:      # the saved instructions stay; your note is added to them
         keep["brief"] = rules.brief_text(ctx, str(body.get("brief") or "").strip()[:1500])

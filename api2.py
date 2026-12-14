@@ -526,10 +526,22 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             where.append("c.decision='approved'")
         elif status == "rejected":
             where.append("c.decision='rejected'")
-        elif status == "pending":
-            where.append("c.decision IS NULL AND c.status='ready'")
+        elif status == "pending":          # ready, undecided, and passed the quality check (or not checked yet)
+            where.append("c.decision IS NULL AND c.status='ready' AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)")
+            try:
+                floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
+            except ValueError:
+                floor = 0
+            if floor > 0:
+                where.append("(c.judge IS NULL OR json_extract(c.judge,'$.total') >= ?)"); args.append(floor)
         elif status == "needs_fixes":
-            where.append("c.qa='fail'")
+            where.append("(c.qa='fail' OR json_extract(c.qc,'$.ok') IS 0)")
+        elif status == "below_min":
+            try:
+                floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
+            except ValueError:
+                floor = 0
+            where.append("c.decision IS NULL AND json_extract(c.judge,'$.total') < ?"); args.append(floor)
         elif status in ("ready", "queued", "rendering", "error"):
             where.append("c.status=?"); args.append(status)
         if q.strip():
@@ -540,7 +552,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             where.append("c.created>=?"); args.append(d0)
         if d1:
             where.append("c.created<?"); args.append(d1)
-        order = {"score": "c.score DESC, c.id DESC", "creator": "COALESCE(cr.name, p.creator_name, '~') COLLATE NOCASE, c.score DESC",
+        order = {"score": "c.score DESC, c.id DESC",
+                 "judge": "COALESCE(json_extract(c.judge,'$.total'), c.score) DESC, c.id DESC", "creator": "COALESCE(cr.name, p.creator_name, '~') COLLATE NOCASE, c.score DESC",
                  "campaign": "cp.name IS NULL, cp.name COLLATE NOCASE, c.score DESC",
                  "status": "c.status, c.decision IS NOT NULL, c.score DESC"}.get(sort, "c.created DESC, c.id DESC")
         base = ("FROM clips c JOIN projects p ON p.id=c.project_id LEFT JOIN creators cr ON cr.id=p.creator_id "

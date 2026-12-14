@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Download, Pencil } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DecisionBar from '../components/DecisionBar';
+import JudgePanel, { QCChip } from '../components/JudgePanel';
 import ScoreBreakdown, { hookLine } from '../components/ScoreBreakdown';
 import { Button, Card, Chip, Empty, LinkButton, Loading, Muted, PageHeader, ScoreRing } from '../components/ui';
 import { fmt, LAYOUT_NAME, verdict } from '../services/format';
@@ -39,12 +40,13 @@ export default function Review() {
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-semibold text-white">{c.title}</h2>
                   <div className="mt-2 flex flex-wrap gap-1.5">{c.creator && <Chip>{c.creator}</Chip>}{c.campaign && <Chip tone="brand">{c.campaign}</Chip>}<Chip>{fmt(c.start)}–{fmt(c.end)} in source</Chip><Chip>{Math.round(c.duration)}s</Chip><Chip>{LAYOUT_NAME[c.used || c.layout] || c.layout}</Chip>
-                    {c.qa === 'fail' && <Chip tone="bad">Breaks a campaign rule</Chip>}</div>
+                    {c.qa === 'fail' && <Chip tone="bad">Breaks a campaign rule</Chip>}<QCChip qc={c.qc} /></div>
                 </div>
                 <div className="text-center"><ScoreRing score={c.score} /><div className="mt-1 text-[11px] text-zinc-500">{verdict(c.score)}</div></div>
               </div>
+              {c.judge ? <div className="mt-4"><JudgePanel c={c} /></div> : <>
               <p className="mt-4 text-sm text-zinc-200"><span className="text-zinc-500">Opening: </span>“{hookLine(c)}”</p>
-              <div className="mt-4"><ScoreBreakdown c={c} /></div>
+              <div className="mt-4"><ScoreBreakdown c={c} /></div></>}
               {c.reasons.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{c.reasons.map((r, k) => <Chip key={k} tone={r.startsWith('⚠') ? 'warn' : undefined}>{r}</Chip>)}</div>}
             </Card>
             <Card><DecisionBar key={c.id} c={c} onChange={() => { setTimeout(q.reload, 300); }} />

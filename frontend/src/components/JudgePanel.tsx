@@ -1,0 +1,82 @@
+import { CheckCircle2, CircleAlert, Gavel, Quote, ShieldCheck, XCircle } from 'lucide-react';
+import { fmt } from '../services/format';
+import type { Clip, Judge, QC } from '../types';
+import { Bar, Chip, Muted } from './ui';
+
+const CAT: [keyof Judge['scores'], string, number][] = [['hook', 'Hook strength', 40], ['engagement', 'Engagement', 25], ['viral', 'Viral potential', 20], ['trend', 'Trend fit', 15]];
+const REC = {
+  publish: { tone: 'ok' as const, label: 'Recommend: publish', Icon: CheckCircle2 },
+  review: { tone: 'warn' as const, label: 'Recommend: review first', Icon: CircleAlert },
+  reject: { tone: 'bad' as const, label: 'Recommend: skip', Icon: XCircle },
+};
+export const LAYOUT_LABEL: Record<string, string> = { face: 'Face cam', screen: 'Screen / gameplay', split: 'Split (game + face)' };
+export const STYLE_LABEL: Record<string, string> = { bold: 'Bold', gaming: 'Gaming', minimal: 'Minimal', emphasis: 'Word pop' };
+
+export function RecChip({ j }: { j?: Judge | null }) {
+  if (!j) return null;
+  const r = REC[j.recommendation];
+  return <Chip tone={r.tone}><r.Icon className="size-3" />{r.label}</Chip>;
+}
+
+export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean }) {
+  const j = c.judge;
+  if (!j) return <Muted>This clip was made before the Viral Judge existed. It will be judged the next time ClipForge starts.</Muted>;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Gavel className="size-4 text-brand-300" /><span className="text-[13px] font-semibold text-white">Viral Judge</span>
+        <span className="num text-[13px] text-zinc-400">{j.total}/100</span><RecChip j={j} />
+      </div>
+      <div className="flex flex-col gap-2.5">
+        {CAT.map(([k, label, w]) => (
+          <div key={k}>
+            <Bar label={<>{label} <span className="text-zinc-600">· {w}%</span></>} value={j.scores[k]} />
+            {!compact && <p className="mt-0.5 pl-0 text-[12px] text-zinc-500 sm:pl-[152px]">{j.explain[k]}</p>}
+          </div>
+        ))}
+      </div>
+      {j.hook && (
+        <div className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+          <div className="mb-1 flex items-center gap-2 text-[12px] text-zinc-400"><Quote className="size-3.5" />Strongest hook at <span className="num text-zinc-200">{fmt(j.hook.t)}</span>
+            {j.hook.early ? <Chip tone="ok">in the first 3 s</Chip> : <Chip tone="warn">arrives late</Chip>}</div>
+          <p className="text-[14px] text-zinc-100">“{j.hook.sentence}”</p>
+          <p className="mt-1 text-[12px] text-zinc-500">{j.hook.why} {j.hook.payoff}</p>
+        </div>
+      )}
+      {!compact && (
+        <div className="grid gap-3 text-[12.5px] sm:grid-cols-3">
+          <div><div className="text-zinc-500">Best length</div><div className="num text-zinc-100">{j.duration} s <span className="text-zinc-500">(now {Math.round(c.duration)} s)</span></div></div>
+          <div><div className="text-zinc-500">Best layout</div><div className="text-zinc-100">{LAYOUT_LABEL[j.layout] || j.layout}</div></div>
+          <div><div className="text-zinc-500">Best caption style</div><div className="text-zinc-100">{STYLE_LABEL[j.caption_style] || j.caption_style}</div></div>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">{j.audience.map(a => <Chip key={a} tone="info">{a}</Chip>)}</div>
+      {j.weaknesses.length > 0 && <ul className="flex flex-col gap-1 text-[12.5px] text-amber-200/90">{j.weaknesses.map(w => <li key={w} className="flex gap-1.5"><CircleAlert className="mt-0.5 size-3.5 shrink-0" />{w}</li>)}</ul>}
+      <Muted>{j.note}</Muted>
+    </div>
+  );
+}
+
+export function QCChip({ qc }: { qc?: QC | null }) {
+  if (!qc || qc.ok == null) return null;
+  const warns = qc.checks.filter(k => !k.ok && k.level === 'warn').length;
+  if (!qc.ok) return <Chip tone="bad"><XCircle className="size-3" />Failed quality check</Chip>;
+  return <Chip tone={warns ? 'warn' : 'ok'}><ShieldCheck className="size-3" />Quality check passed{warns ? ` · ${warns} note${warns > 1 ? 's' : ''}` : ''}</Chip>;
+}
+
+export function QCList({ qc }: { qc?: QC | null }) {
+  if (!qc) return <Muted>Not checked yet. The quality check runs after every render.</Muted>;
+  if (qc.ok == null) return <Muted>The quality check could not run: {qc.error}</Muted>;
+  return (
+    <div className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-1.5 text-[13px]">
+        {qc.checks.map(k => (
+          <li key={k.key} className="flex gap-2"><span className={k.ok ? 'text-emerald-400' : k.level === 'fail' ? 'text-red-400' : 'text-amber-400'}>{k.ok ? '✓' : k.level === 'fail' ? '✗' : '!'}</span>
+            <span><strong className="text-zinc-200">{k.label}</strong> <span className="text-zinc-400">{k.detail}</span></span></li>
+        ))}
+      </ul>
+      {qc.rerendered && <Muted>A first render had a technical fault, so ClipForge rendered it again automatically.</Muted>}
+      {!qc.ok && <Muted>Clips that fail stay out of the Review Queue. Fix it with a trim or re-render, or find it under Opportunities → Needs fixes.</Muted>}
+    </div>
+  );
+}

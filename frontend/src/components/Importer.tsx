@@ -17,6 +17,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
   const [layout, setLayout] = useState('auto');
   const [count, setCount] = useState('0');
   const [captions, setCaptions] = useState(true);
+  const [capStyle, setCapStyle] = useState('auto');
   const [cards, setCards] = useState(true);
   const [deadAir, setDeadAir] = useState(true);
   const [brief, setBrief] = useState('');
@@ -38,6 +39,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
     e.preventDefault(); setErr('');
     const o: Record<string, unknown> = { target, count: +count, layout, captions, cards, brief: brief.trim(), range_start: parseTime(from), range_end: parseTime(to) };
     if (deadAirFeature) o.dead_air = deadAir;
+    if (captions && capStyle !== 'auto') o.cap_style = capStyle;
     if (Number.isNaN(o.range_start) || Number.isNaN(o.range_end)) return setErr('Enter times like 12:30 or 1:05:00.');
     if (!rights) return setErr('Confirm you have the right to clip this video.');
     if (!file && !url.trim()) return setErr('Choose a video file or paste a link.');
@@ -83,6 +85,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
           <Field label="Clip length"><Seg value={target} onChange={setTarget} options={[[20, '20s'], [30, '30s'], [45, '45s'], [60, '60s']]} /></Field>
           <Field label="Layout"><Seg value={layout} onChange={setLayout} options={LAYOUTS as [string, string][]} /></Field>
+          {!compact && captions && <Field label="Caption style"><Select value={capStyle} onChange={e => setCapStyle(e.target.value)} options={[['auto', 'Viral Judge picks'], ['bold', 'Bold'], ['gaming', 'Gaming'], ['minimal', 'Minimal'], ['emphasis', 'Word pop']]} /></Field>}
           {!compact && <Field label="How many"><Select value={count} onChange={e => setCount(e.target.value)} options={[['0', 'Auto: only the best'], ['3', 'Up to 3'], ['5', 'Up to 5'], ['8', 'Up to 8'], ['12', 'Up to 12']]} /></Field>}
           {!compact && <Field label="Analyse only part" hint="(optional)"><div className="flex items-center gap-2"><Input className="w-24" value={from} onChange={e => setFrom(e.target.value)} placeholder="0:00" /><span className="text-zinc-500">to</span><Input className="w-24" value={to} onChange={e => setTo(e.target.value)} placeholder="End" /></div></Field>}
         </div>

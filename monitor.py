@@ -363,6 +363,20 @@ def eligible(stream, st):
             and stream["status"] in ("found", "waiting_permission", "import_off"))
 
 
+def daily_room(user_id, st):
+    """False once today's clips (Perth day) reach Settings > maximum clips per day. 0 or blank = no limit."""
+    try:
+        cap = int(st.get("max_daily_clips") or 0)
+    except ValueError:
+        cap = 0
+    if cap <= 0:
+        return True
+    day0 = datetime.now(PERTH).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    n = db.q("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.created>=?",
+             (user_id, day0), one=True)["n"]
+    return n < cap
+
+
 def scan_creator(cid, manual=False):
     """Check one creator now. Returns a short result dict. Safe to call from any thread; one scan per creator at a time."""
     with _busy_lock:
@@ -399,8 +413,10 @@ def scan_creator(cid, manual=False):
         if cand is not None and eligible(cand, st):
             allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
             linkable = permissions.link_import_ok(c)[0]
-            if allowed and linkable and c["auto"]:
+            if allowed and linkable and c["auto"] and daily_room(c["user_id"], st):
                 queued = queue_stream(cand["id"])
+            elif allowed and linkable and c["auto"]:
+                db.update("streams", cand["id"], status="found")        # today's clip limit reached: waits for you
             else:
                 db.update("streams", cand["id"], status="waiting_permission" if not allowed
                           else "import_off" if not linkable else "found")

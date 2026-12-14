@@ -456,12 +456,26 @@ def card_text(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
-def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=None, cards=None, card_y=None):
+# Caption looks. Colours are ASS &HBBGGRR. "hi" is the colour of the word being spoken (None = no karaoke highlight).
+CAPTION_STYLES = {
+    "bold":     {"scale": 1.00, "upper": True,  "hi": "&H7B4FFF&", "outline": 14, "shadow": 2, "chunk": 3, "pop": False},
+    "gaming":   {"scale": 1.12, "upper": True,  "hi": "&H00E5FF&", "outline": 9,  "shadow": 3, "chunk": 2, "pop": False},
+    "minimal":  {"scale": 0.78, "upper": False, "hi": None,        "outline": 22, "shadow": 1, "chunk": 5, "pop": False},
+    "emphasis": {"scale": 1.25, "upper": True,  "hi": "&H66FF33&", "outline": 10, "shadow": 2, "chunk": 1, "pop": True},
+}
+
+
+def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin_v=None, cards=None, card_y=None,
+              style="bold", size_pct=None):
+    """Burned-in captions. style: bold | gaming | minimal | emphasis. size_pct scales the font (100 = normal)."""
+    sty = CAPTION_STYLES.get(style) or CAPTION_STYLES["bold"]
+    per_chunk = per_chunk or sty["chunk"]
     vertical = H > W
-    fs = int(W * 0.075) if vertical else int(H * 0.06)
+    scale = sty["scale"] * (min(max(float(size_pct), 50), 160) / 100 if size_pct else 1.0)
+    fs = int((W * 0.075 if vertical else H * 0.06) * scale)
     if margin_v is None:
         margin_v = int(H * 0.22) if vertical else int(H * 0.08)
-    outline = max(3, fs // 14)
+    outline = max(2, fs // sty["outline"])
     cfs = int(W * 0.064)
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
@@ -470,7 +484,7 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Default,{font},{fs},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
-        f"{outline},2,2,60,60,{margin_v},1",
+        f"{outline},{sty['shadow']},2,60,60,{margin_v},1",
         # a white label with dark text (BorderStyle 3 = opaque box; the box colour is the outline colour)
         f"Style: Card,{font},{cfs},&H00111111,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
         f"{int(cfs * 0.42)},0,5,120,120,0,1",
@@ -507,9 +521,11 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=
                 end = start + 0.1
             parts = []
             for j, cw in enumerate(chunk):
-                txt = re.sub(r"[{}\\]", "", cw["w"]).upper()
-                parts.append("{\\c&H7B4FFF&}" + txt + "{\\c&HFFFFFF&}" if j == i else txt)
-            out.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{' '.join(parts)}")
+                txt = re.sub(r"[{}\\]", "", cw["w"])
+                txt = txt.upper() if sty["upper"] else txt
+                parts.append("{\\c" + sty["hi"] + "}" + txt + "{\\c&HFFFFFF&}" if j == i and sty["hi"] else txt)
+            pop = "{\\fscx80\\fscy80\\t(0,90,\\fscx100\\fscy100)}" if sty["pop"] and i == 0 else ""
+            out.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{pop}{' '.join(parts)}")
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
@@ -590,7 +606,7 @@ LAYOUTS = ("auto", "crop", "blur", "split")
 
 
 def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
-                watermark=None, cap_pct=None):
+                watermark=None, cap_pct=None, cap_style="bold", cap_size=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
     watermark: {path,size,pos,opacity,start,duration} burned in last, so it can be changed later by re-rendering.
@@ -636,7 +652,8 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             if cap_pct is not None:
                 mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
             build_ass(words if captions else [], cut_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None)
+                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None,
+                      style=cap_style or "bold", size_pct=cap_size)
             graph = base + ";[base]ass=subs.ass[v0]"
         else:
             graph = base + ";[base]null[v0]"

@@ -34,10 +34,10 @@ export default function Opportunities() {
       <PageHeader title="Clip Opportunities" sub="Every clip ClipForge has made, ranked. Scores are estimates of how strong a clip is, not a prediction of views."
         right={<Seg value={view} onChange={setView} options={[['grid', 'Grid'], ['list', 'Details']]} />} />
       <div className="mb-5 grid grid-cols-2 gap-3 rounded-2xl border border-ink-700 bg-ink-900/80 p-4 md:grid-cols-5">
-        <Field label="Sort by"><Select value={q.F.sort} onChange={e => q.set('sort', e.target.value)} options={[['score', 'Highest viral score'], ['newest', 'Newest'], ['creator', 'Creator'], ['campaign', 'Campaign'], ['status', 'Processing status']]} /></Field>
+        <Field label="Sort by"><Select value={q.F.sort} onChange={e => q.set('sort', e.target.value)} options={[['score', 'Highest clip score'], ['judge', 'Highest Viral Judge score'], ['newest', 'Newest'], ['creator', 'Creator'], ['campaign', 'Campaign'], ['status', 'Processing status']]} /></Field>
         <Field label="Creator"><Select value={q.F.creator_id} onChange={e => q.set('creator_id', e.target.value)} options={[['', 'All'], ...creators.map(c => [c.id, c.name || c.handle] as [number, string])]} /></Field>
         <Field label="Campaign"><Select value={q.F.campaign_id} onChange={e => q.set('campaign_id', e.target.value)} options={[['', 'All'], ...(L?.campaigns || []).map(c => [c.id, c.name] as [number, string])]} /></Field>
-        <Field label="Show"><Select value={q.F.status} onChange={e => q.set('status', e.target.value)} options={[['', 'Everything'], ['pending', 'Awaiting review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['needs_fixes', 'Needs fixes'], ['rendering', 'Rendering'], ['error', 'Failed']]} /></Field>
+        <Field label="Show"><Select value={q.F.status} onChange={e => q.set('status', e.target.value)} options={[['', 'Everything'], ['pending', 'Awaiting review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['needs_fixes', 'Needs fixes'], ['below_min', 'Below your minimum score'], ['rendering', 'Rendering'], ['error', 'Failed']]} /></Field>
         <Field label="Search"><Input type="search" value={q.F.q} onChange={e => q.set('q', e.target.value)} placeholder="Titles and words" /></Field>
       </div>
       {!q.clips ? <Loading /> : !q.clips.length ? <Empty>No clips match. Import a video or process one from a creator to get started.</Empty> : view === 'grid' ? (
