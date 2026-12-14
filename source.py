@@ -482,6 +482,8 @@ class Source:
         """One small gray picture per requested time (HLS preview rendition; one segment each). -> list (None = unavailable)"""
         import numpy as np
         f = self.fmt("thumb")
+        if f and f["protocol"] == "http" and self.info.get("kind") != "local" and self.range_ok("thumb"):
+            return self._frames_http(f, times, size, cancel, kind)
         if not f or f["protocol"] != "hls" or "hls_segments" not in self.methods_for("thumb"):
             return [None] * len(times)
         ix = self.index("thumb")
@@ -522,6 +524,35 @@ class Source:
         for res in self.pool.map(lambda it: self._with_refresh(lambda: one(it)), list(need.values())):
             for k, arr in res:
                 out[k] = arr
+        return out
+
+    def _frames_http(self, f, times, size, cancel, kind):
+        """Frames from a small single-file rendition (YouTube's 144p) by seeking with range requests: ffmpeg reads the
+        index, then only the bytes around each requested time. Gives up quietly (None) if the server is slow."""
+        import numpy as np
+        out = [None] * len(times)
+        fails = [0]
+
+        def one(k):
+            if cancel and cancel():
+                raise engine.Cancelled()
+            if fails[0] >= 3:            # the server isn't cooperating: don't spend the scan on pictures
+                return k, None
+            try:
+                r = subprocess.run([engine.ffmpeg(), "-loglevel", "error", *self._hdr_args(f), "-ss", f"{max(0.0, times[k]):.2f}",
+                                    "-i", f["url"], "-frames:v", "1", "-vf", f"scale={size[0]}:{size[1]},format=gray",
+                                    "-f", "rawvideo", "-"], capture_output=True, timeout=25)
+            except (OSError, subprocess.SubprocessError):
+                r = None
+            if r is None or len(r.stdout) != size[0] * size[1]:
+                fails[0] += 1
+                return k, None
+            # one keyframe interval of a ~100 kbps rendition, plus the index read: an estimate, not a count
+            self.meter.add(kind, int(max(f.get("tbr") or 100, 50) * 1000 / 8 * 5), exact=False)
+            return k, np.frombuffer(r.stdout, dtype=np.uint8).copy()
+
+        for k, arr in self.pool.map(one, range(len(times))):
+            out[k] = arr
         return out
 
     def video_segment(self, t0, t1, out, quality="final", cancel=None, kind=None):
@@ -906,12 +937,14 @@ def selftest(url, max_height=1080, seconds=20, cancel=None):
                 return {"audio_seconds": round(n, 1), "level": round(rms, 4), "bytes": src.meter.total() - before,
                         "method": m, "from": round(mid, 1)}
         step(f"Listen to {seconds}s from {mid / 60:.0f} min in ({m})", go)
-    if "hls_segments" in (rep["methods"].get("thumb") or []):
+    thumb_m = rep["methods"].get("thumb") or []
+    tf = src.fmt("thumb") or {}
+    if "hls_segments" in thumb_m or (tf.get("protocol") == "http" and "ffmpeg_range" in thumb_m):
         def look():
             fr = src.frames([mid + 2], cancel=cancel, kind="selftest")
             if fr[0] is None:
                 raise RuntimeError("no picture could be decoded")
-            return {"frame": "decoded", "method": "hls_segments"}
+            return {"frame": "decoded", "method": "hls_segments" if "hls_segments" in thumb_m else "ffmpeg_range"}
         step("Look at a frame (preview rendition)", look)
     ok = [s for s in rep["steps"] if s["ok"] and s["step"].startswith("Listen")]
     rep["ok"] = bool(ok)
