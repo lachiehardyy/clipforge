@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import db
+import permissions
 
 PERTH = ZoneInfo("Australia/Perth")
 PLATFORMS = ("youtube", "twitch", "kick")
@@ -396,10 +397,11 @@ def scan_creator(cid, manual=False):
         queued = None
         cand = next((r for r in rows if r["state"] == "replay"), None)     # newest replay wins
         if cand is not None and eligible(cand, st):
-            if c["permission"] and c["auto"]:
+            allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
+            if allowed and c["auto"]:
                 queued = queue_stream(cand["id"])
             else:
-                db.update("streams", cand["id"], status="waiting_permission" if not c["permission"] else "found")
+                db.update("streams", cand["id"], status="waiting_permission" if not allowed else "found")
         return {"found": len(rows), "live": bool(live), "queued": queued}
     finally:
         with _busy_lock:
@@ -428,6 +430,9 @@ def queue_stream(sid, force_rights=False):
         if p:
             return None
     c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
+    if not c or not permissions.check(c["id"], campaign_id=c["campaign_id"])[0]:
+        db.update("streams", sid, status="waiting_permission")     # never process footage without a recorded basis
+        return None
     ctx = rules.context_for_creator(c)
     opts = rules.project_options(c["user_id"], ctx)
     pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
@@ -501,6 +506,10 @@ def due_creators(ts=None):
 
 
 def tick():
+    try:
+        permissions.expiry_sweep(notify)
+    except Exception:
+        traceback.print_exc()
     for cid in due_creators():
         try:
             scan_creator(cid)

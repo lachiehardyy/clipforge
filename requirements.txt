@@ -10,3 +10,4 @@ opencv-python-headless<5
 imageio-ffmpeg
 pillow
 tzdata
+cryptography>=42

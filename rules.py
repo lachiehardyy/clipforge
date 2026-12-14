@@ -302,8 +302,9 @@ def validate_clip(clip, project):
     add("Vertical 9:16, 1080x1920", (clip.get("w"), clip.get("h")) == (1080, 1920),
         f"{clip.get('w')}x{clip.get('h')}")
     if cr:
-        add("Creator permission confirmed", bool(cr.get("permission")),
-            (cr.get("permission_note") or "") if cr.get("permission") else "Confirm permission on the Creators page")
+        import permissions
+        ok, why, _ = permissions.check(cr["id"], campaign_id=(camp or {}).get("id"))
+        add("Footage permission recorded", ok, why)
     if camp:
         lo, hi = camp.get("min_len") or 0, camp.get("max_len") or 0
         if lo or hi:

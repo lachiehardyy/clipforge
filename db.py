@@ -6,6 +6,9 @@ import secrets
 import sqlite3
 import threading
 import time
+from pathlib import Path
+
+import vault
 
 _lock = threading.RLock()
 _conn = None
@@ -75,12 +78,17 @@ CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id);
 CREATE INDEX IF NOT EXISTS idx_seg_source ON segments(source_key);
 """
 
-TABLES = {"users", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
+TABLES = {"users", "permissions", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
           "watermarks", "feedback", "clip_versions", "notifications", "candidates", "jobs", "segments"}
+
+
+# settings whose values are encrypted at rest (see vault.py)
+SECRET_SETTINGS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret", "kick_client_secret"}
 
 
 def init(path):
     global _conn
+    vault.init(Path(path).parent)
     _conn = sqlite3.connect(str(path), check_same_thread=False)
     _conn.row_factory = sqlite3.Row
     with _lock:
@@ -100,6 +108,27 @@ def init(path):
         except sqlite3.OperationalError:
             pass
     x("UPDATE clips SET layout='crop' WHERE layout='original'")
+    import schema
+    schema.migrate()
+    seal_existing_secrets()
+
+
+def seal_existing_secrets():
+    """Encrypt tokens and secrets that an older ClipForge saved as plain text. Safe to run every start."""
+    if not vault.available():
+        return 0
+    n = 0
+    for r in q("SELECT user_id, platform, access_token, refresh_token FROM connections"):
+        f = {k: r[k] for k in ("access_token", "refresh_token") if r[k] and not vault.is_sealed(r[k])}
+        if f:
+            x("UPDATE connections SET " + ", ".join(f"{k}=?" for k in f) + " WHERE user_id=? AND platform=?",
+              (*[vault.seal(v) for v in f.values()], r["user_id"], r["platform"]))
+            n += 1
+    for r in q("SELECT user_id, key, value FROM settings"):
+        if r["key"] in SECRET_SETTINGS and r["value"] and not vault.is_sealed(r["value"]):
+            x("UPDATE settings SET value=? WHERE user_id=? AND key=?", (vault.seal(r["value"]), r["user_id"], r["key"]))
+            n += 1
+    return n
 
 
 def q(sql, args=(), one=False):
@@ -165,18 +194,25 @@ def delete_session(tok):
 # ---------- settings ----------
 
 def get_settings(user_id):
-    return {r["key"]: r["value"] for r in q("SELECT key, value FROM settings WHERE user_id=?", (user_id,))}
+    return {r["key"]: (vault.open_(r["value"]) if r["key"] in SECRET_SETTINGS else r["value"])
+            for r in q("SELECT key, value FROM settings WHERE user_id=?", (user_id,))}
 
 
 def set_setting(user_id, key, value):
     x("INSERT INTO settings(user_id, key, value) VALUES(?,?,?) "
-      "ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value", (user_id, key, value))
+      "ON CONFLICT(user_id, key) DO UPDATE SET value=excluded.value",
+      (user_id, key, vault.seal(value) if key in SECRET_SETTINGS else value))
 
 
 # ---------- connections ----------
 
 def get_connection(user_id, platform):
-    return q("SELECT * FROM connections WHERE user_id=? AND platform=?", (user_id, platform), one=True)
+    """The connection with its tokens decrypted. Server-side only: never return this to the browser."""
+    c = q("SELECT * FROM connections WHERE user_id=? AND platform=?", (user_id, platform), one=True)
+    if c:
+        c["access_token"] = vault.open_(c["access_token"])
+        c["refresh_token"] = vault.open_(c["refresh_token"])
+    return c
 
 
 def list_connections(user_id):
@@ -188,7 +224,8 @@ def save_connection(user_id, platform, account, access_token, refresh_token, exp
       "VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id, platform) DO UPDATE SET account=excluded.account, "
       "access_token=excluded.access_token, refresh_token=excluded.refresh_token, "
       "expires_at=excluded.expires_at, extra=excluded.extra",
-      (user_id, platform, account, access_token, refresh_token, expires_at, json.dumps(extra or {})))
+      (user_id, platform, account, vault.seal(access_token), vault.seal(refresh_token), expires_at,
+       json.dumps(extra or {})))
 
 
 def delete_connection(user_id, platform):

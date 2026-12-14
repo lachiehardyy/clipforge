@@ -222,8 +222,6 @@ function streamsList(c, onAction) {
 
 function creatorCard(c, L, reload) {
   const latest = c.latest;
-  const perm = h('input', { type: 'checkbox', checked: !!c.permission });
-  const note = h('input', { type: 'text', value: c.permission_note || '', maxlength: 400, placeholder: 'Where the permission comes from, e.g. Content Rewards campaign name' });
   const auto = h('input', { type: 'checkbox', checked: !!c.auto });
   const camp = h('select', null, optionList([['', 'No campaign'], ...L.campaigns.map(x => [x.id, x.name])], c.campaign_id));
   const prof = h('select', null, optionList([['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name])], c.profile_id));
@@ -234,14 +232,12 @@ function creatorCard(c, L, reload) {
   streamsD.addEventListener('toggle', () => { if (streamsD.open) streams.replaceChildren(streamsList(c, reload)); });
   const set = h('details', { class: 'mini caps' }, h('summary', null, 'Settings for this creator'),
     h('div', { class: 'stack', style: 'gap:12px' },
-      h('label', { class: 'check' }, perm, h('span', null, 'I have permission to download and clip this creator’s streams ', h('span', { class: 'muted small' }, '(a campaign listing alone is not permission; nothing downloads by itself until you tick this)'))),
-      field('Where the permission comes from', note),
       h('label', { class: 'check' }, auto, h('span', null, 'Start clipping new livestreams automatically')),
       h('div', { class: 'row wrap', style: 'gap:14px' }, field('Campaign', camp), field('Instruction profile', prof), field('Watermark', wm)),
       field('Extra instructions for this creator', instr),
       h('div', { class: 'row' }, h('button', { class: 'btn primary sm', type: 'button', onclick: async () => {
         try {
-          await api('/api/creators/' + c.id, { method: 'PATCH', body: { permission: perm.checked, permission_note: note.value, auto: auto.checked, campaign_id: camp.value, profile_id: prof.value, watermark_id: wm.value, instructions: instr.value } });
+          await api('/api/creators/' + c.id, { method: 'PATCH', body: { auto: auto.checked, campaign_id: camp.value, profile_id: prof.value, watermark_id: wm.value, instructions: instr.value } });
           toast('Saved'); reload();
         } catch (ex) { toast(ex.message, true); }
       } }, 'Save'))));
@@ -250,7 +246,7 @@ function creatorCard(c, L, reload) {
     h('div', { class: 'row wrap', style: 'align-items:flex-start' },
       h('div', { class: 'stack', style: 'gap:4px;min-width:0;flex:1' },
         h('div', { class: 'row wrap' }, h('h3', { style: 'margin:0' }, c.name || c.handle), chipEl(PLAT_NAMES[c.platform] || c.platform), creatorStatus(c),
-          chipEl(c.automation.label, c.automation.level === 'auto' ? 'ok' : 'warn', c.automation.how), !c.permission && chipEl('Permission not confirmed', 'warn')),
+          chipEl(c.automation.label, c.automation.level === 'auto' ? 'ok' : 'warn', c.automation.how), !c.permission && chipEl('No permission recorded', 'warn')),
         h('a', { class: 'small muted', href: c.url, target: '_blank', rel: 'noopener' }, c.url),
         h('p', { class: 'small muted' }, lastBits),
         c.last_status === 'error' && h('p', { class: 'small err' }, c.last_error || 'The last check failed.', c.fails ? ` Retrying automatically (attempt ${c.fails}).` : ''),
@@ -266,7 +262,61 @@ function creatorCard(c, L, reload) {
       h('div', { class: 'row wrap' }, h('a', { href: latest.url, target: '_blank', rel: 'noopener', class: 'ptitle' }, latest.title), streamStatus(latest),
         h('span', { class: 'small muted' }, [whenText(latest.started), lenText(latest.duration)].filter(Boolean).join(' · ')),
         latest.project_id && h('a', { class: 'btn quiet sm', href: '#/p/' + latest.project_id }, 'Open clips'))),
-    streamsD, set);
+    permissionsPanel(c, L, reload), streamsD, set);
+}
+
+const PERM_STATE = { active: ['In force', 'ok'], expiring: ['Expires soon', 'warn'], expired: ['Expired', 'bad'], not_started: ['Not started yet', 'warn'], revoked: ['Revoked', ''] };
+const PUB_PLATS = [['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['instagram', 'Instagram']];
+function permissionsPanel(c, L, reload) {
+  const perms = c.permissions || [];
+  const campName = id => (L.campaigns.find(x => String(x.id) === String(id)) || {}).name || ('campaign ' + id);
+  const rows = perms.map(p => h('div', { class: 'card', style: 'padding:10px' },
+    h('div', { class: 'row wrap' }, h('strong', null, p.basis === 'campaign' ? 'Campaign authorisation' : 'Direct creator permission'),
+      chipEl(...PERM_STATE[p.state]), h('span', { class: 'spacer' }),
+      p.status === 'active' && h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+        if (!confirm('Revoke this permission? ClipForge stops clipping and publishing under it. The record is kept.')) return;
+        try { await api('/api/permissions/' + p.id, { method: 'DELETE' }); toast('Revoked'); reload(); } catch (ex) { toast(ex.message, true); }
+      } }, 'Revoke')),
+    h('div', { class: 'small' }, p.source),
+    p.evidence && h('div', { class: 'small muted' }, 'Evidence: ' + p.evidence),
+    h('div', { class: 'small muted' }, [`Granted ${p.granted || '–'}`, p.expires ? `expires ${p.expires}` : 'no expiry',
+      p.platforms.length ? 'publish to ' + p.platforms.join(', ') : 'any platform (not restricted)',
+      p.basis === 'campaign' ? 'campaigns: ' + p.campaign_ids.map(campName).join(', ') : null].filter(Boolean).join(' · ')),
+    p.editing && h('div', { class: 'small muted' }, 'Editing allowed: ' + p.editing)));
+  const basis = h('select', null, optionList([['direct', 'Direct permission from the creator'], ['campaign', 'Campaign authorisation']], 'direct'));
+  const source = h('input', { type: 'text', maxlength: 300, placeholder: 'e.g. "DM from the creator on Discord" or the campaign name' });
+  const evidence = h('input', { type: 'text', maxlength: 1000, placeholder: 'Link, screenshot file name or message reference' });
+  const granted = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const expires = h('input', { type: 'date' });
+  const editing = h('input', { type: 'text', maxlength: 1000, placeholder: 'e.g. cuts, captions, vertical crop; no voiceover' });
+  const platBoxes = PUB_PLATS.map(([v, label]) => [v, h('input', { type: 'checkbox', checked: true }), label]);
+  const campBoxes = L.campaigns.map(x => [x.id, h('input', { type: 'checkbox', checked: String(x.id) === String(c.campaign_id) }), x.name]);
+  const campWrap = h('div', { class: 'row wrap', style: 'gap:10px' }, ...(campBoxes.length ? campBoxes.map(([, b, n]) => h('label', { class: 'check' }, b, h('span', { class: 'small' }, n))) : [h('span', { class: 'small muted' }, 'Add the campaign on the Campaigns page first.')]));
+  const campField = field('Campaigns it covers', campWrap);
+  const showCamp = () => { campField.style.display = basis.value === 'campaign' ? '' : 'none'; };
+  basis.addEventListener('change', showCamp); showCamp();
+  const err = h('p', { class: 'err small', role: 'alert' });
+  const form = h('div', { class: 'stack', style: 'gap:10px' },
+    h('div', { class: 'row wrap', style: 'gap:14px' }, field('Basis', basis), field('Granted', granted), field('Expires', expires, '(optional)')),
+    field('Where it comes from', source), field('Evidence or reference', evidence), campField,
+    field('May publish to', h('div', { class: 'row wrap', style: 'gap:10px' }, ...platBoxes.map(([, b, n]) => h('label', { class: 'check' }, b, h('span', { class: 'small' }, n))))),
+    field('Editing allowed', editing), err,
+    h('div', { class: 'row' }, h('button', { class: 'btn primary sm', type: 'button', onclick: async () => {
+      err.textContent = '';
+      try {
+        await api(`/api/creators/${c.id}/permissions`, { method: 'POST', body: { basis: basis.value, source: source.value, evidence: evidence.value,
+          granted: granted.value, expires: expires.value, editing: editing.value,
+          platforms: platBoxes.filter(([, b]) => b.checked).map(([v]) => v),
+          campaign_ids: basis.value === 'campaign' ? campBoxes.filter(([, b]) => b.checked).map(([v]) => v) : [] } });
+        toast('Permission recorded'); reload();
+      } catch (ex) { err.textContent = ex.message; }
+    } }, 'Save permission')));
+  const inForce = perms.some(p => p.in_force);
+  return h('details', { class: 'mini caps', open: !inForce || null },
+    h('summary', null, `Footage permission (${perms.filter(p => p.in_force).length} in force)`),
+    h('div', { class: 'stack', style: 'gap:10px' },
+      !inForce && h('p', { class: 'small warn' }, 'No permission in force. ClipForge lists this creator’s streams but won’t download, clip or publish their footage until you record one. A campaign listing alone is not permission.'),
+      ...rows, h('details', { class: 'mini' }, h('summary', null, 'Record a permission'), form)));
 }
 
 async function renderCreators() {

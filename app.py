@@ -26,12 +26,30 @@ import engine
 import footage
 import monitor
 import orchestrator
+import permissions
 import pipeline
 import publish
 import rules
 import updater
 
 HERE = Path(__file__).parent
+
+
+def _load_env_file(path):
+    """Read KEY=value lines from .env (if present) without overriding variables that are already set."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.split(" #", 1)[0].strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env_file(HERE / ".env")
 DATA = Path(os.environ.get("CLIPFORGE_DATA", HERE / "data")).resolve()
 PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -62,7 +80,7 @@ if not os.environ.get("CLIPFORGE_NO_MONITOR"):
 app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
 _oauth_states = {}
 
-SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret"}
+SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
                 "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes",
@@ -667,6 +685,11 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
         ok, why = rules.platform_allowed(proj, p)
         if not ok and not body.get("override"):
             raise HTTPException(400, why)
+    if proj.get("creator_id"):
+        for p in platforms:
+            ok, why, _ = permissions.check(proj["creator_id"], platform=p, campaign_id=proj.get("campaign_id"))
+            if not ok:      # never publish footage outside the granted permission, even with override
+                raise HTTPException(400, why)
     for p in platforms:
         if not db.get_connection(user["id"], p):
             raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")

@@ -100,7 +100,7 @@ def fresh_token(platform, user_id, settings):
     conn = db.get_connection(user_id, platform)
     if not conn:
         raise PublishError(f"{PLATFORMS[platform]['label']} isn't connected.")
-    if (conn["expires_at"] or 0) > time.time() + 30:
+    if conn["access_token"] and (conn["expires_at"] or 0) > time.time() + 30:
         return conn["access_token"]
     if not conn["refresh_token"]:
         raise PublishError(f"Your {PLATFORMS[platform]['label']} connection expired. Reconnect it.")

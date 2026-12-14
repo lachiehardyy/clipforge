@@ -1,3 +1,9 @@
+2026-12-14 03 - Footage permission records and encrypted sign-ins.
+- Every creator now has permission records instead of one tick box: whether it comes from a campaign or from the creator directly, where it came from, evidence, the date granted and when it expires, which platforms you may post to, what editing is allowed, and which campaigns it covers. Open "Footage permission" on any creator card.
+- ClipForge will not download, clip or publish a creator's footage unless a record is in force, and publishing is checked against the record's platforms and campaigns. You get a notice a week before a permission expires and again when it does.
+- Creators you had already ticked keep working: each was turned into a direct-permission record with your note as the evidence.
+- Your YouTube and TikTok sign-ins and developer secrets are now stored encrypted on your computer (key in data/secret.key). Existing connections are converted the first time this version starts; you don't need to reconnect.
+
 2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".
 - Fix: the yt-dlp backup method said "ffmpeg is not installed" on Macs without ffmpeg, even though ClipForge has its own copy. It now finds it.
 - The ffmpeg backup for streams now accepts any segment file type (a guess at the Kick failure, not confirmed).

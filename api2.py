@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 
 import db
 import monitor
+import permissions
 import rules
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -61,6 +62,7 @@ def creator_json(c):
     out["processed"] = n_done
     out["next_scan"] = c["next_retry"] or (monitor.next_scan(time.time(), hour) if c["status"] == "active" else None)
     out["busy"] = c["id"] in monitor._scan_busy
+    out["permissions"] = [permissions.to_json(r) for r in permissions.for_creator(c["id"])]
     return out
 
 
@@ -116,15 +118,23 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (user["id"], info.get("name") or body.get("display") or handle.lstrip("@"), plat, handle, url,
                     str(info["channel_id"]) if info.get("channel_id") else None, "active",
-                    1 if body.get("permission") else 0, str(body.get("permission_note") or "")[:400],
-                    0 if body.get("auto") is False else 1,
+                    0, "", 0 if body.get("auto") is False else 1,
                     _fk("campaigns", body.get("campaign_id"), user, "campaign"),
                     _fk("profiles", body.get("profile_id"), user, "instruction profile"),
                     _fk("watermarks", body.get("watermark_id"), user, "watermark"),
                     str(body.get("instructions") or "")[:2000], verified, time.time()))
+        perm_warning = None
+        if isinstance(body.get("permission_record"), dict):
+            try:
+                permissions.create(user["id"], cid, body["permission_record"])
+            except permissions.Invalid as e:
+                perm_warning = f"Creator added, but the permission wasn't saved: {e}"
+        elif body.get("permission"):     # the older one-tick form
+            permissions.create(user["id"], cid, {"basis": "direct", "source": str(body.get("permission_note") or "").strip()
+                                                 or "Confirmed by you in ClipForge", "platforms": [], "campaign_ids": []})
         _scan_bg(cid)          # a new creator is monitored straight away
         out = creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
-        out["warning"] = None if verified else (problem[1] if problem else "Could not confirm the account yet.")
+        out["warning"] = perm_warning or (None if verified else (problem[1] if problem else "Could not confirm the account yet."))
         return out
 
     @app.patch("/api/creators/{cid}")
@@ -136,10 +146,6 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["name"] = str(b["name"]).strip()[:80] or c["name"]
         if b.get("status") in ("active", "paused"):
             f["status"] = b["status"]
-        if "permission" in b:
-            f["permission"] = 1 if b["permission"] else 0
-        if "permission_note" in b:
-            f["permission_note"] = str(b["permission_note"])[:400]
         if "auto" in b:
             f["auto"] = 1 if b["auto"] else 0
         if "instructions" in b:
@@ -148,11 +154,18 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                                  ("watermark_id", "watermarks", "watermark")):
             if key in b:
                 f[key] = _fk(table, b[key], user, what)
-        if f.get("permission") and not (f.get("permission_note") or c["permission_note"]):
-            f["permission_note"] = "Confirmed by you on " + datetime.now().strftime("%d %b %Y")
         if f:
             db.update("creators", cid, **f)
-        if f.get("status") == "active" and c["status"] != "active" or ("permission" in f and f["permission"]):
+        granted = False
+        if "permission" in b:            # the older one-tick form: tick adds a direct record, untick revokes all
+            if b["permission"] and not permissions.check(cid)[0]:
+                permissions.create(user["id"], cid, {"basis": "direct", "source": str(b.get("permission_note") or "").strip()
+                                                     or "Confirmed by you on " + datetime.now().strftime("%d %b %Y"),
+                                                     "platforms": [], "campaign_ids": []})
+                granted = True
+            elif not b["permission"]:
+                permissions.revoke_all(cid)
+        if f.get("status") == "active" and c["status"] != "active" or granted:
             _scan_bg(cid)
         return creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
 
@@ -161,6 +174,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         """Stop monitoring. Projects and clips made from this creator's streams are kept."""
         _own("creators", cid, user)
         db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
+        db.x("DELETE FROM permissions WHERE creator_id=?", (cid,))
         db.x("DELETE FROM creators WHERE id=?", (cid,))
         return {"ok": True}
 
@@ -191,6 +205,10 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         body = await request.json()
         if not body.get("rights"):
             raise HTTPException(400, "Confirm you have permission to clip this stream.")
+        cr = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
+        ok, why, _ = permissions.check(s["creator_id"], campaign_id=(cr or {}).get("campaign_id"))
+        if not ok:
+            raise HTTPException(400, why)
         if s["state"] == "live":
             raise HTTPException(400, "This stream is still live. Try again once it has ended and the replay is up.")
         if s["state"] == "upcoming":
@@ -205,6 +223,43 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         _own("streams", sid, user)
         monitor.retry_now(sid)
         return {"ok": True}
+
+    # ------------------------------------------------------------------ footage permission records
+    @app.get("/api/creators/{cid}/permissions")
+    def list_permissions(cid: int, user=Depends(current_user)):
+        _own("creators", cid, user)
+        return [permissions.to_json(r) for r in permissions.for_creator(cid)]
+
+    @app.post("/api/creators/{cid}/permissions")
+    async def add_permission(cid: int, request: Request, user=Depends(current_user)):
+        _own("creators", cid, user)
+        try:
+            rec = permissions.create(user["id"], cid, await request.json())
+        except permissions.Invalid as e:
+            raise HTTPException(400, str(e))
+        _scan_bg(cid)
+        return permissions.to_json(rec)
+
+    @app.patch("/api/permissions/{rid}")
+    async def edit_permission(rid: int, request: Request, user=Depends(current_user)):
+        rec = _own("permissions", rid, user)
+        try:
+            rec = permissions.update(user["id"], rec, await request.json())
+        except permissions.Invalid as e:
+            raise HTTPException(400, str(e))
+        return permissions.to_json(rec)
+
+    @app.delete("/api/permissions/{rid}")
+    def delete_permission(rid: int, user=Depends(current_user)):
+        """Permission records are evidence, so they are revoked (kept, marked revoked) rather than erased."""
+        rec = _own("permissions", rid, user)
+        return permissions.to_json(permissions.update(user["id"], rec, {"status": "revoked"}))
+
+    @app.get("/api/permissions/check")
+    def check_permission(creator_id: int, platform: str = "", campaign_id: int = 0, user=Depends(current_user)):
+        _own("creators", creator_id, user)
+        ok, why, rec = permissions.check(creator_id, platform or None, campaign_id or None)
+        return {"ok": ok, "reason": why, "record_id": rec["id"] if rec else None}
 
     # ------------------------------------------------------------------ campaigns
     def campaign_json(c):
