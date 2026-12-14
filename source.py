@@ -304,7 +304,12 @@ class Source:
         if f["protocol"] == "hls" or (f["protocol"] == "http" and self.range_ok(which)):
             out.append("ffmpeg_range")
         if self.info.get("kind") == "page":
-            out.append("ytdlp_section")
+            # YouTube slows a single long range request to a crawl (a 20 s audio read took 2 minutes on a real replay),
+            # while yt-dlp reads it in small chunks in seconds: try yt-dlp first there.
+            if f["protocol"] == "http" and self.info.get("platform") == "youtube":
+                out.insert(0, "ytdlp_section")
+            else:
+                out.append("ytdlp_section")
         return out
 
     def range_ok(self, which):
@@ -596,14 +601,24 @@ class Source:
         return float(m[1]) if m else 0.0
 
     def _first_pts(self, path, stream="v:0"):
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time",
-                            "-read_intervals", "%+#1", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+        """Timestamp (seconds) of the first packet of `stream` in a stream-copied cut. Uses ffmpeg alone: the ffmpeg bundled
+        with ClipForge (imageio-ffmpeg) comes without ffprobe, so ffprobe can't be relied on."""
         try:
-            return float(r.stdout.split()[0].strip(","))
-        except Exception:
+            r = subprocess.run([engine.ffmpeg(), "-hide_banner", "-loglevel", "error", "-copyts", "-i", str(path),
+                                "-map", f"0:{stream}", "-c", "copy", "-frames:" + stream[0], "1", "-f", "framecrc", "-"],
+                               capture_output=True, text=True, timeout=60)
+            tb = re.search(r"^#tb \d+:\s*(\d+)/(\d+)", r.stdout, re.M)
+            pkt = re.search(r"^\d+,\s*-?\d+,\s*(-?\d+),", r.stdout, re.M)
+            if tb and pkt:
+                return int(pkt[1]) * int(tb[1]) / int(tb[2])
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
             m = re.search(r"start:\s*(-?[\d.]+)", subprocess.run([engine.ffmpeg(), "-hide_banner", "-i", str(path)],
-                                                                   capture_output=True, text=True).stderr)
+                                                                   capture_output=True, text=True, timeout=60).stderr)
             return float(m[1]) if m else 0.0
+        except (OSError, subprocess.SubprocessError):
+            return 0.0
 
     def _remote_cut(self, fmts, t0, t1, out, audio_only=False, cancel=None):
         """Stream-copy [t0, t1] straight from the remote file/playlist into `out`, keeping the source's own timestamps, and

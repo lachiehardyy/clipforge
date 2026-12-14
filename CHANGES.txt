@@ -1,3 +1,9 @@
+2026-12-14 03 - Real-link test results: faster YouTube, steadier Kick, no ffprobe needed.
+- Tested on real Kick, Twitch and YouTube recordings: all six could be analysed without downloading the whole thing.
+- Fix: one of the three ways of reading a recording (range requests) failed on every Mac, because it needed a tool (ffprobe) that ClipForge's own ffmpeg doesn't include. It now uses ffmpeg alone.
+- YouTube: ClipForge now tries the quick section reader first. The other way took about 2 minutes to read 20 seconds of a YouTube replay; the section reader takes seconds.
+- Kick: installs the small add-on yt-dlp uses to look like a normal browser, so Kick is less likely to block it. (The update takes a minute longer while it installs.)
+
 2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".
 - Fix: the yt-dlp backup method said "ffmpeg is not installed" on Macs without ffmpeg, even though ClipForge has its own copy. It now finds it.
 - The ffmpeg backup for streams now accepts any segment file type (a guess at the Kick failure, not confirmed).
