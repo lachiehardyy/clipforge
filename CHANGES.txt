@@ -1,3 +1,8 @@
+2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".
+- Fix: the yt-dlp backup method said "ffmpeg is not installed" on Macs without ffmpeg, even though ClipForge has its own copy. It now finds it.
+- The ffmpeg backup for streams now accepts any segment file type (a guess at the Kick failure, not confirmed).
+- "Test a link" now shows which method worked, lists backups that weren't needed as such instead of as errors, and estimates how much audio a whole-recording scan would fetch.
+
 2026-12-14 01 - Stream-first analysis: find clips without downloading the whole stream.
 - ClipForge now reads a recording from the platform part by part: it listens to the audio in overlapping sections (in parallel), shortlists the promising moments, studies only those more closely, and fetches just the footage for the clips it keeps. No whole-stream download first, and nothing big left on your disk.
 - Stage 1 (fast scan): covers the whole recording with a fast speech model, loudness and a few tiny frames. Stage 2 (deep analysis): four analysts (conversation and humour, audio and reaction, visual, clip selection) share one case file per moment, score it out of 100 on hook, entertainment, retention, engagement, clarity, payoff, short-form fit and campaign fit, and only moments above your quality bar are made. Rejected ones stay listed with "Make this clip anyway".

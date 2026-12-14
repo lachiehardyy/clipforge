@@ -111,6 +111,24 @@ def friendly_download_error(raw):
     return f"The download failed: {detail}"
 
 
+def ensure_ffmpeg_on_path():
+    """yt-dlp's partial-download check only looks on the PATH, and the ffmpeg bundled with ClipForge has an odd file name.
+    Put a plain `ffmpeg` (a link to whichever one we use) on the PATH so partial downloads work on a Mac with no ffmpeg installed."""
+    if shutil.which("ffmpeg"):
+        return
+    import tempfile
+    d = Path(tempfile.gettempdir()) / f"clipforge-tools-{os.getuid() if hasattr(os, 'getuid') else 0}"
+    d.mkdir(exist_ok=True)
+    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    link = d / name
+    if not link.exists():
+        try:
+            link.symlink_to(ffmpeg())
+        except Exception:
+            shutil.copy2(ffmpeg(), link)
+    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+
+
 def _ydl_base(extra=None):
     return {
         "noplaylist": True, "quiet": True, "no_warnings": True, "no_color": True, "noprogress": True,

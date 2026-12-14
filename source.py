@@ -541,6 +541,9 @@ class Source:
         raise SourceError(f"Couldn't retrieve that part of the recording ({err}).", getattr(err, "kind", "network"),
                           "Try again, or turn on the full-download fallback in Settings.")
 
+    def _hls_in(self, f):
+        return ["-allowed_extensions", "ALL"] if (f or {}).get("protocol") == "hls" else []
+
     def _hdr_args(self, f):
         h = (f or {}).get("headers") or {}
         h = {k: v for k, v in h.items() if k.lower() not in ("accept-encoding",)}
@@ -587,7 +590,7 @@ class Source:
 
     def _src_start(self, f):
         """The recording's own first timestamp (HLS/MPEG-TS starts at e.g. 1.4 s rather than 0)."""
-        cmd = [engine.ffmpeg(), "-hide_banner", *self._hdr_args(f), "-i", f["url"]]
+        cmd = [engine.ffmpeg(), "-hide_banner", *self._hdr_args(f), *self._hls_in(f), "-i", f["url"]]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         m = re.search(r"start:\s*(-?[\d.]+)", r.stderr)
         return float(m[1]) if m else 0.0
@@ -610,7 +613,7 @@ class Source:
         cmd = [engine.ffmpeg(), "-y", "-loglevel", "error", "-copyts"]
         base = self._src_start(f)
         for k, fm in enumerate(fmts):
-            cmd += [*self._hdr_args(fm), "-ss", f"{t0:.3f}", "-i", fm["url"]]
+            cmd += [*self._hdr_args(fm), *self._hls_in(fm), "-ss", f"{t0:.3f}", "-i", fm["url"]]
         cmd += ["-to", f"{base + t1:.3f}"]
         if audio_only:
             cmd += ["-map", "0:a:0", "-vn", "-c", "copy"]
@@ -637,6 +640,7 @@ class Source:
     def _ytdlp_section(self, t0, t1, td, fmt_sel, kind):
         import yt_dlp
         from yt_dlp.utils import download_range_func
+        engine.ensure_ffmpeg_on_path()
         opts = engine._ydl_base({"format": fmt_sel, "outtmpl": str(Path(td) / "sec.%(ext)s"),
                                  "download_ranges": download_range_func(None, [(t0, t1)]),
                                  "force_keyframes_at_cuts": False, "merge_output_format": "mkv"})

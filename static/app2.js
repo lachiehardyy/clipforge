@@ -689,7 +689,14 @@ function updatePipeline(host, id, refresh) {
 
 function probeText(r) {
   const L = [r.verdict || '', r.title ? `Video: ${r.title}${r.duration ? ' (' + hmsText(r.duration) + ')' : ''}` : '', r.platform ? 'Source type: ' + r.platform : ''];
-  (r.steps || []).forEach(x => L.push(`${x.ok ? '✓' : '✗'} ${x.step}${x.ok ? '' : ': ' + (x.error || '')}${x.bytes != null ? ' · ' + mbText(x.bytes) + ' retrieved' : ''} (${x.seconds}s)`));
+  let won = false;
+  (r.steps || []).forEach(x => {
+    const listen = x.step.startsWith('Listen');
+    if (listen && won && !x.ok) { L.push(`– Backup method also tried, not needed: ${x.step.replace(/^Listen to /, '')}`); return; }
+    if (listen && x.ok) won = true;
+    L.push(`${x.ok ? '✓' : '✗'} ${x.step}${x.ok ? '' : ': ' + (x.error || '').slice(-220)}${x.bytes != null ? ' · ' + mbText(x.bytes) + ' retrieved' : ''} (${x.seconds}s)`);
+  });
+  if (r.duration && r.steps) { const w = r.steps.find(x => x.ok && x.step.startsWith('Listen') && x.bytes); if (w) L.push(`Scanning the whole recording this way would fetch roughly ${mbText(w.bytes / 20 * r.duration)} of audio.`); }
   if (r.full_download_estimate_mb) L.push(`A full download would be roughly ${r.full_download_estimate_mb} MB.`);
   if (r.advice) L.push('What to do: ' + r.advice);
   return L.filter(Boolean).join('\n');
