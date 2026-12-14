@@ -531,6 +531,14 @@ def tick():
         permissions.expiry_sweep(notify)
     except Exception:
         traceback.print_exc()
+    try:
+        import campaigns
+        import publishing
+        campaigns.reminder_sweep(notify)
+        publishing.retry_sweep()
+        publishing.auto_sweep(notify)
+    except Exception:
+        traceback.print_exc()
     for cid in due_creators():
         try:
             scan_creator(cid)

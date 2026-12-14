@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 import api2
 import api3
+import api4
 import captions
 import db
 import engine
@@ -30,6 +31,7 @@ import orchestrator
 import permissions
 import pipeline
 import publish
+import publishing
 import rules
 import updater
 
@@ -87,7 +89,9 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes", "link_import_adhoc",
                 # clip production defaults
                 "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",
-                "max_daily_clips",
+                "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
+                # publishing modes (automatic posting stays off until switched on and every gate passes)
+                "publish_mode", "auto_min_outcomes", "auto_min_score", "max_daily_posts", "auto_yt_privacy", "auto_tt_privacy",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
@@ -598,6 +602,7 @@ def _media(rel, ctype, filename=None):
 
 api2.register(app, current_user, _clip_json, _project_json, DATA, _media)
 api3.register(app, current_user, _clip_json, _project_json, db.user_for_session, DATA)
+api4.register(app, current_user, DATA)
 
 
 @app.get("/media/clip/{cid}")
@@ -698,10 +703,13 @@ async def manual_publish(cid: int, request: Request, user=Depends(current_user))
         raise HTTPException(404, "Clip not found.")
     body = await request.json()
     plat = body.get("platform")
-    if plat not in ("tiktok", "youtube"):
-        raise HTTPException(400, "Pick TikTok or YouTube.")
-    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
-         (cid, user["id"], plat, "done", "Posted by hand", time.time()))
+    if plat not in ("tiktok", "youtube", "instagram"):
+        raise HTTPException(400, "Pick TikTok, YouTube or Instagram.")
+    url = str(body.get("url") or "").strip()[:500]
+    if url and not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "The post link should start with https://")
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, message, created, mode, updated) VALUES(?,?,?,?,?,?,?,?,?)",
+         (cid, user["id"], plat, "done", url or None, "Posted by hand", time.time(), "by_hand", time.time()))
     return {"ok": True}
 
 
@@ -711,11 +719,28 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
     if not c or c["status"] != "ready":
         raise HTTPException(400, "Wait for this clip to finish rendering.")
     body = await request.json()
+    st = db.get_settings(user["id"])
+    pmode = publishing.mode(st)
+    if pmode == "full_manual":
+        raise HTTPException(400, "Publishing is set to full manual: ClipForge doesn't upload. Export the clip, post it "
+                                 "yourself, then mark it as posted. (Change this in Settings → Publishing.)")
     if not body.get("rights"):
         raise HTTPException(400, "Confirm you have the right to post this content.")
+    if "instagram" in (body.get("platforms") or []):
+        raise HTTPException(400, publishing.INSTAGRAM_NOTE)
     platforms = [p for p in body.get("platforms", []) if p in publish.PLATFORMS]
     if not platforms:
         raise HTTPException(400, "Pick at least one platform.")
+    if c.get("decision") != "approved":
+        if pmode == "manual_review" and not body.get("approve"):
+            raise HTTPException(400, "Approve this clip first (manual review mode), or tick 'Approve it' when publishing.")
+        if body.get("approve"):
+            rules.record_feedback(c, user["id"], "approved", "")
+    for p in platforms:
+        d = publishing.duplicate(cid, p)
+        if d and not body.get("repost"):
+            raise HTTPException(409, f"This clip {'is already on' if d['status'] == 'done' else 'is already being posted to'} "
+                                     f"{publish.PLATFORMS[p]['label']}. Tick 'post it again' to post a second copy.")
     if c.get("qa") == "fail" and not body.get("override"):
         raise HTTPException(400, "This clip doesn't meet its campaign's rules yet. Fix the items marked in red, or publish anyway.")
     proj = db.get_project(c["project_id"])
@@ -733,11 +758,10 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
             raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")
     ids = []
     for p in platforms:
-        pub_id = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
-                      (cid, user["id"], p, "queued", "Starting…", time.time()))
-        threading.Thread(target=publish.run_publish, args=(pub_id, user["id"], p, str(DATA / c["file"]), body),
-                         daemon=True).start()
-        ids.append(pub_id)
+        try:
+            ids.append(publishing.start(user["id"], c, p, body, how="manual"))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
     return {"ids": ids}
 
 

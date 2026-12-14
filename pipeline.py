@@ -410,6 +410,12 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
     if cands:
         trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
+        try:          # keep a dated record of what was trending, and add the trends you entered yourself
+            import intel
+            intel.sync_google(prow.get("user_id") or 0, DATA, st.get("trends_geo") or "US")
+            trends = sorted(set(trends) | set(intel.active_terms(prow.get("user_id") or 0)))
+        except Exception:
+            traceback.print_exc()
         scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
     else:
         scoring.score_all([], target, None, tl, brief)
@@ -456,8 +462,14 @@ def clip_length_limits(opts, st):
 
 def _create_clips(pid, picks, opts, base_idx):
     ids = []
-    st = db.get_settings((db.get_project(pid) or {}).get("user_id") or 0)
+    uid = (db.get_project(pid) or {}).get("user_id") or 0
+    st = db.get_settings(uid)
     lo, hi = clip_length_limits(opts, st)
+    try:
+        import intel
+        weights, wver = intel.active_weights(uid)
+    except Exception:
+        weights, wver = None, None
     want_style = opts.get("cap_style") or st.get("cap_style_default")
     try:
         cap_size = int(opts.get("cap_size") or st.get("cap_size_default") or 0) or None
@@ -470,7 +482,7 @@ def _create_clips(pid, picks, opts, base_idx):
             cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
         try:
-            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi))
+            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver)
         except Exception:
             traceback.print_exc()
             jd = None
@@ -759,7 +771,15 @@ def judge_row(c):
     if prev.get("peak_t") is not None and c["t0"] <= prev["peak_t"] <= c["t1"]:
         cand["peak_t"] = prev["peak_t"]
     cand["total"] = prev.get("finder_score", c.get("score"))      # the clip finder's own score, kept for comparison
-    return judge.evaluate(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None)
+    uid = (db.get_project(c["project_id"]) or {}).get("user_id") or 0
+    try:
+        import intel
+        weights, wver = intel.active_weights(uid)
+    except Exception:
+        weights, wver = None, None
+    lo, hi = clip_length_limits({}, db.get_settings(uid))
+    return judge.evaluate(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
+                          int(lo), int(hi), weights, wver)
 
 
 def _transcript_of(pid):

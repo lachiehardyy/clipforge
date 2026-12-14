@@ -3,6 +3,7 @@ import json
 import re
 import threading
 import time
+import traceback
 from datetime import datetime
 
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
@@ -278,7 +279,11 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                  (c["id"],), one=True)["n"]
         out = {k: c[k] for k in ("id", "name", "url", "start_date", "end_date", "platforms", "min_len", "max_len",
                                  "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
-                                 "instructions", "active")}
+                                 "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
+                                 "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes")}
+        out["analysis"] = rules._j(c["analysis"], None)
+        import campaigns as _cm
+        out["money"] = _cm.money(c)
         out["creators"] = crs
         out["clips"] = n
         return out
@@ -289,6 +294,26 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                        ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
             if k in b or not partial:
                 f[k] = str(b.get(k) or "").strip()[:lim]
+        if "brief" in b or not partial:
+            f["brief"] = str(b.get("brief") or "").strip()[:8000]
+        if "payout_type" in b or not partial:
+            pt = b.get("payout_type") or "none"
+            if pt not in ("none", "cpm", "flat", "flat_plus_cpm"):
+                raise HTTPException(400, "Pick how the campaign pays.")
+            f["payout_type"] = pt
+        for k, hi in (("cpm", 10000), ("flat_fee", 1000000), ("budget", 100000000)):
+            if k in b or not partial:
+                f[k] = _num(b.get(k), 0, hi, 0) if b.get(k) not in (None, "") else None
+        if "currency" in b or not partial:
+            f["currency"] = (re.sub(r"[^A-Za-z]", "", str(b.get("currency") or "USD"))[:3] or "USD").upper()
+        if "submit_minutes" in b or not partial:
+            f["submit_minutes"] = int(_num(b.get("submit_minutes"), 5, 1440, 30)) if b.get("submit_minutes") not in (None, "") else 30
+        for k in ("approval_required", "auto_publish_ok"):
+            if k in b:
+                f[k] = 1 if b[k] else 0
+        if "joined" in b:          # you say you joined it on the campaign's site; ClipForge never joins for you
+            f["joined"] = 1 if b["joined"] else 0
+            f["joined_at"] = time.time() if b["joined"] else None
         for k in ("start_date", "end_date"):
             if k in b or not partial:
                 v = str(b.get(k) or "").strip()
@@ -338,6 +363,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     def delete_campaign(cid: int, user=Depends(current_user)):
         _own("campaigns", cid, user)
         db.x("UPDATE creators SET campaign_id=NULL WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
+        db.x("DELETE FROM submissions WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
         db.x("DELETE FROM campaigns WHERE id=?", (cid,))
         return {"ok": True}
 
@@ -596,6 +622,12 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         if v not in ("approved", "rejected", "none"):
             raise HTTPException(400, "Choose approve or reject.")
         rules.record_feedback(c, user["id"], v, str(b.get("reason") or ""))
+        if v in ("approved", "rejected"):
+            try:
+                import intel
+                intel.maybe_train(user["id"], db.get_settings(user["id"]))
+            except Exception:
+                traceback.print_exc()
         return {"ok": True, "decision": v if v != "none" else None}
 
     @app.get("/api/learning")

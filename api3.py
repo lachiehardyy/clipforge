@@ -30,6 +30,15 @@ WHISPER_MODELS = [("", "Automatic"), ("tiny", "tiny (75 MB, fastest)"), ("base",
                   ("medium", "medium (1.5 GB)"), ("large-v3", "large-v3 (3 GB, most accurate)")]
 
 
+def _recorded(uid):
+    import intel
+    perf = intel.latest_performance(uid)
+    subs = db.q("SELECT earnings, views FROM submissions WHERE user_id=?", (uid,))
+    views = [r["views"] for r in perf if r["views"] is not None]
+    earn = [r["earnings"] for r in perf if r["earnings"] is not None] + [r["earnings"] for r in subs if r["earnings"] is not None]
+    return {"views": sum(views) if views else None, "earnings": round(sum(earn), 2) if earn else None}
+
+
 def _since(days):
     return time.time() - days * 86400
 
@@ -115,8 +124,8 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
                                      "WHERE p.user_id=? AND c.created>=?", (uid, day), one=True) or {}).get("n"),
             "active_campaigns": one("SELECT COUNT(*) AS n FROM campaigns WHERE user_id=? AND active=1", uid),
             "published": one("SELECT COUNT(DISTINCT clip_id) AS n FROM publishes WHERE user_id=? AND status='done'", uid),
-            # views and earnings are only shown once they are really recorded (performance tracking, a later stage)
-            "views": None, "earnings": None,
+            # views and earnings are only shown once they are really recorded (never estimated here)
+            **_recorded(uid),
             "expiring_permissions": sum(1 for r in db.q("SELECT * FROM permissions WHERE user_id=?", (uid,))
                                         if permissions.to_json(r)["state"] == "expiring"),
             "unread": one("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND seen=0", uid),
@@ -185,7 +194,7 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
                 "by_day": sorted(by_day.values(), key=lambda r: r["day"]),
                 "by_creator": sorted(by_creator.values(), key=lambda r: -r["clips"]),
                 "publishing": list(plat.values()),
-                "views_tracked": False}
+                "views_tracked": _recorded(uid)["views"] is not None, **{"recorded": _recorded(uid)}}
 
     @app.get("/api/publishes")
     def publishes(limit: int = 100, user=Depends(current_user)):

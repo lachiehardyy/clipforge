@@ -45,8 +45,40 @@ def _m3_judge_qc():
     _add_cols("clips", (("judge", "TEXT"), ("qc", "TEXT"), ("cap_style", "TEXT"), ("cap_size", "INTEGER")))
 
 
+def _m4_intel_campaigns_publishing():
+    """Social Intelligence (trends, performance, score versions), campaign briefs and submissions, publishing jobs."""
+    db.x("""CREATE TABLE IF NOT EXISTS trends(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, term TEXT NOT NULL, category TEXT DEFAULT 'topic',
+        source TEXT NOT NULL, evidence TEXT, region TEXT, added REAL, expires REAL, active INTEGER DEFAULT 1)""")
+    db.x("CREATE UNIQUE INDEX IF NOT EXISTS trends_term ON trends(user_id, term, source)")
+    db.x("""CREATE TABLE IF NOT EXISTS performance(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, clip_id INTEGER NOT NULL, platform TEXT, url TEXT,
+        views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER, watch_pct REAL, earnings REAL,
+        currency TEXT DEFAULT 'USD', note TEXT, source TEXT DEFAULT 'manual', judge_total INTEGER,
+        scoring_version TEXT, recorded REAL)""")
+    db.x("CREATE INDEX IF NOT EXISTS performance_clip ON performance(clip_id)")
+    db.x("""CREATE TABLE IF NOT EXISTS score_versions(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, kind TEXT, weights TEXT, trained_on INTEGER,
+        metrics TEXT, active INTEGER DEFAULT 0, created REAL)""")
+    _add_cols("campaigns", (("payout_type", "TEXT"), ("cpm", "REAL"), ("flat_fee", "REAL"), ("budget", "REAL"),
+                            ("currency", "TEXT"), ("approval_required", "INTEGER DEFAULT 1"), ("brief", "TEXT"),
+                            ("analysis", "TEXT"), ("joined", "INTEGER DEFAULT 0"), ("joined_at", "REAL"),
+                            ("auto_publish_ok", "INTEGER DEFAULT 0"), ("submit_minutes", "INTEGER DEFAULT 30")))
+    db.x("""CREATE TABLE IF NOT EXISTS submissions(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, campaign_id INTEGER NOT NULL, clip_id INTEGER,
+        platform TEXT, post_url TEXT, status TEXT DEFAULT 'planned', posted_at REAL, submit_by REAL,
+        submitted_at REAL, reminded INTEGER DEFAULT 0, views INTEGER, earnings REAL, paid_at REAL, note TEXT,
+        created REAL)""")
+    db.x("CREATE INDEX IF NOT EXISTS submissions_campaign ON submissions(campaign_id)")
+    _add_cols("publishes", (("attempts", "INTEGER DEFAULT 0"), ("max_attempts", "INTEGER DEFAULT 3"),
+                            ("next_try", "REAL"), ("stage", "TEXT"), ("mode", "TEXT"), ("opts", "TEXT"),
+                            ("updated", "REAL")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
-              (3, "viral judge, quality check, caption styles", _m3_judge_qc)]
+              (3, "viral judge, quality check, caption styles", _m3_judge_qc),
+              (4, "trends, performance, score versions, campaign submissions, publishing jobs",
+               _m4_intel_campaigns_publishing)]
 
 
 def migrate():

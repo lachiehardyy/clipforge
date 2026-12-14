@@ -191,7 +191,7 @@ def recommended_duration(cand, hook, lo=20, hi=60):
     return int(round(ideal))
 
 
-def evaluate(cand, layout=None, lo=20, hi=60, weights=None):
+def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
     """The Viral Judge verdict for one moment. Adds cand['judge'] and returns it."""
     hook_s, eng, viral_base, trend = _subs4(cand)
     viral = _viral_from_text(cand, viral_base)
@@ -238,7 +238,7 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None):
     }
     aud = [label for rx, label in AUDIENCES if rx.search(text)][:3] or ["General short-form viewers"]
     out = {
-        "version": SCORING_VERSION, "weights": w, "scores": cats, "total": total, "explain": explain, "hook": hook,
+        "version": version or SCORING_VERSION, "weights": w, "humour": _humour(text), "scores": cats, "total": total, "explain": explain, "hook": hook,
         "duration": recommended_duration(cand, hook, lo, hi), "layout": best_layout(cand, layout),
         "caption_style": caption_style(cand), "audience": aud, "weaknesses": weaknesses,
         "recommendation": rec, "note": DISCLAIMER,
@@ -246,6 +246,14 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None):
     }
     cand["judge"] = out
     return out
+
+
+def _humour(text):
+    try:
+        import intel
+        return intel.humour(text)[:3]
+    except Exception:
+        return []
 
 
 def _band(v, hi, mid, lo):

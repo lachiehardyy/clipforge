@@ -79,7 +79,8 @@ CREATE INDEX IF NOT EXISTS idx_seg_source ON segments(source_key);
 """
 
 TABLES = {"users", "permissions", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
-          "watermarks", "feedback", "clip_versions", "notifications", "candidates", "jobs", "segments"}
+          "watermarks", "feedback", "clip_versions", "notifications", "candidates", "jobs", "segments",
+          "trends", "performance", "score_versions", "submissions"}
 
 
 # settings whose values are encrypted at rest (see vault.py)
