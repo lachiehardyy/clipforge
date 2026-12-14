@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import db
+import permissions
+import scout
 
 PERTH = ZoneInfo("Australia/Perth")
 PLATFORMS = ("youtube", "twitch", "kick")
@@ -159,16 +161,14 @@ def _ydl(extra=None):
 
 def ytdlp_list(url, n=6):
     """Newest-first entries of a channel/videos page (no download)."""
-    import yt_dlp
-    with yt_dlp.YoutubeDL(_ydl({"extract_flat": "in_playlist", "playlistend": n})) as y:
-        info = y.extract_info(url, download=False)
+    import engine
+    info = engine.extract_limited(url, _ydl({"extract_flat": "in_playlist", "playlistend": n}), 120)
     return info or {}, [e for e in (info or {}).get("entries") or [] if e]
 
 
 def ytdlp_info(url):
-    import yt_dlp
-    with yt_dlp.YoutubeDL(_ydl({"noplaylist": True})) as y:
-        return y.extract_info(url, download=False) or {}
+    import engine
+    return engine.extract_limited(url, _ydl({"noplaylist": True}), 120) or {}
 
 
 def _state_of(info):
@@ -274,10 +274,23 @@ def list_streams(creator, st):
         pl, ents = ytdlp_list(url + "/videos?filter=archives&sort=time", 6)
         info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
     elif plat == "kick":
-        live = _is_live_ytdlp(url)
+        live = None
+        try:              # official API for live status (Kick has no API for past broadcasts)
+            k = scout.kick(creator, st)
+            live = k["live"] if k else None
+        except Exception:
+            traceback.print_exc()
+        if live is None:
+            live = _is_live_ytdlp(url)
         pl, ents = ytdlp_list(url + "/videos", 6)
         info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
     else:
+        try:              # official YouTube Data API when you connected YouTube or added an API key
+            got = scout.youtube(creator, st, creator.get("user_id"))
+            if got:
+                return got
+        except Exception:
+            traceback.print_exc()
         pl, ents = ytdlp_list(url.rstrip("/") + "/streams", 6)
         live = None
         info = {"channel_id": pl.get("channel_id") or pl.get("id") or creator.get("channel_id"),
@@ -359,7 +372,21 @@ def _upsert(creator, it):
 
 def eligible(stream, st):
     return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
-            and stream["status"] in ("found", "waiting_permission"))
+            and stream["status"] in ("found", "waiting_permission", "import_off"))
+
+
+def daily_room(user_id, st):
+    """False once today's clips (Perth day) reach Settings > maximum clips per day. 0 or blank = no limit."""
+    try:
+        cap = int(st.get("max_daily_clips") or 0)
+    except ValueError:
+        cap = 0
+    if cap <= 0:
+        return True
+    day0 = datetime.now(PERTH).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    n = db.q("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.created>=?",
+             (user_id, day0), one=True)["n"]
+    return n < cap
 
 
 def scan_creator(cid, manual=False):
@@ -396,10 +423,15 @@ def scan_creator(cid, manual=False):
         queued = None
         cand = next((r for r in rows if r["state"] == "replay"), None)     # newest replay wins
         if cand is not None and eligible(cand, st):
-            if c["permission"] and c["auto"]:
+            allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
+            linkable = permissions.link_import_ok(c)[0]
+            if allowed and linkable and c["auto"] and daily_room(c["user_id"], st):
                 queued = queue_stream(cand["id"])
+            elif allowed and linkable and c["auto"]:
+                db.update("streams", cand["id"], status="found")        # today's clip limit reached: waits for you
             else:
-                db.update("streams", cand["id"], status="waiting_permission" if not c["permission"] else "found")
+                db.update("streams", cand["id"], status="waiting_permission" if not allowed
+                          else "import_off" if not linkable else "found")
         return {"found": len(rows), "live": bool(live), "queued": queued}
     finally:
         with _busy_lock:
@@ -428,6 +460,12 @@ def queue_stream(sid, force_rights=False):
         if p:
             return None
     c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
+    if not c or not permissions.check(c["id"], campaign_id=c["campaign_id"])[0]:
+        db.update("streams", sid, status="waiting_permission")     # never process footage without a recorded basis
+        return None
+    if not permissions.link_import_ok(c)[0]:
+        db.update("streams", sid, status="import_off")             # link import is opt-in per creator
+        return None
     ctx = rules.context_for_creator(c)
     opts = rules.project_options(c["user_id"], ctx)
     pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
@@ -501,6 +539,18 @@ def due_creators(ts=None):
 
 
 def tick():
+    try:
+        permissions.expiry_sweep(notify)
+    except Exception:
+        traceback.print_exc()
+    try:
+        import campaigns
+        import publishing
+        campaigns.reminder_sweep(notify)
+        publishing.retry_sweep()
+        publishing.auto_sweep(notify)
+    except Exception:
+        traceback.print_exc()
     for cid in due_creators():
         try:
             scan_creator(cid)

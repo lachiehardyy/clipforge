@@ -83,7 +83,7 @@ def priorities_for(ctx):
 
 def project_options(user_id, ctx, note="", base=None):
     """Settings for a new project, with the campaign's length limits and the merged instructions applied."""
-    o = {"target": 30, "count": 0, "layout": "auto", "captions": True, "range_start": 0, "range_end": 0,
+    o = {"target": 30, "count": 0, "layout": "auto", "captions": True, "dead_air": True, "range_start": 0, "range_end": 0,
          "language": "", "cards": True, **(base or {})}
     camp = ctx.get("campaign")
     if camp:
@@ -299,11 +299,15 @@ def validate_clip(clip, project):
         checks.append({"label": label, "ok": ok, "detail": detail, "kind": kind})
 
     dur = (clip["t1"] - clip["t0"]) if clip.get("t1") is not None else None
+    jc = _j(clip.get("jumpcut"), None)
+    if dur is not None and jc and jc.get("length"):
+        dur = float(jc["length"])           # dead air was cut out: what counts is how long the finished clip is
     add("Vertical 9:16, 1080x1920", (clip.get("w"), clip.get("h")) == (1080, 1920),
         f"{clip.get('w')}x{clip.get('h')}")
     if cr:
-        add("Creator permission confirmed", bool(cr.get("permission")),
-            (cr.get("permission_note") or "") if cr.get("permission") else "Confirm permission on the Creators page")
+        import permissions
+        ok, why, _ = permissions.check(cr["id"], campaign_id=(camp or {}).get("id"))
+        add("Footage permission recorded", ok, why)
     if camp:
         lo, hi = camp.get("min_len") or 0, camp.get("max_len") or 0
         if lo or hi:

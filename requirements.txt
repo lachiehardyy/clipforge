@@ -4,9 +4,10 @@ python-multipart
 requests
 faster-whisper
 av>=11,<17
-yt-dlp[default]
+yt-dlp[default,curl-cffi]
 deno
 opencv-python-headless<5
 imageio-ffmpeg
 pillow
 tzdata
+cryptography>=42

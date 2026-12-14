@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #07070b;
+  --color-ink-900: #0d0d14;
+  --color-ink-850: #12121b;
+  --color-ink-800: #181823;
+  --color-ink-700: #23232f;
+  --color-ink-600: #30303e;
+  --color-brand-300: #ff9ab8;
+  --color-brand-400: #ff6f97;
+  --color-brand-500: #ff5c8a;
+  --color-brand-600: #e23f70;
+  --color-heat-0: #7c7f93;
+  --color-heat-1: #e0b341;
+  --color-heat-2: #ff8a3d;
+  --color-heat-3: #ff4d6d;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { -webkit-font-smoothing: antialiased; color-scheme: dark; }
+.num { font-variant-numeric: tabular-nums; }
+::selection { background: rgb(255 92 138 / 0.35); }
+input, select, textarea { color-scheme: dark; }
+summary { cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+details > summary .chev { transition: transform .15s; }
+details[open] > summary .chev { transform: rotate(90deg); }

@@ -1,0 +1,68 @@
+# Runs the devtools tests (devtools/test_*.py) on every pull request.
+# They use a fake livestream built by devtools/make_rig.py, so no real platform is contacted
+# and speech-to-text is stubbed. This workflow never pushes anything: main stays untouched.
+name: devtools tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devtools-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RIG: .rig/r30   # inside the checkout, never committed
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg and espeak-ng
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng
+
+      # Scoring pulls live Google Trends when it can reach it. Block it so results don't change
+      # from day to day; the tests were written for no Trends data.
+      - name: Keep scoring offline (no live Google Trends)
+        run: echo "127.0.0.1 trends.google.com" | sudo tee -a /etc/hosts
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Building the 30-minute fake stream takes a few minutes, so keep it between runs.
+      # It is rebuilt only when make_rig.py changes.
+      - name: Restore test stream
+        id: rig-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.RIG }}
+          key: rig-r30-${{ hashFiles('devtools/make_rig.py') }}
+
+      - name: Build test stream
+        if: steps.rig-cache.outputs.cache-hit != 'true'
+        run: python devtools/make_rig.py "$RIG"
+
+      - name: test_source
+        if: ${{ !cancelled() }}
+        run: python devtools/test_source.py "$RIG"
+
+      - name: test_e2e
+        if: ${{ !cancelled() }}
+        run: python devtools/test_e2e.py "$RIG"
+
+      - name: test_failures
+        if: ${{ !cancelled() }}
+        run: python devtools/test_failures.py "$RIG"

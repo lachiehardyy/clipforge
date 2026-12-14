@@ -37,32 +37,52 @@ No GitHub yet? Download a new `ClipForge.zip` and open ClipForge: it notices the
 3. Tick the box confirming you have the right to clip the video, then **Find clips**.
 4. Watch progress on the project page. You can leave and come back.
 
+**Remove dead air (jump cuts)** is on by default. It cuts out pauses where nobody is talking (anything over half a second), leaving a tiny breath either side of each cut. Screams, laughs and loud reactions without words are kept; silence and quiet background music are cut. Clips come out shorter than the length you picked when there were lots of pauses. Turn it off with the **Remove dead air (jump cuts)** box when you add a video, or for one clip in the clip editor's **Trim** tab.
+
 For very long videos (streams, podcasts), use **Analyze only part of the video** (for example `1:00:00` to `2:00:00`) so you aren't waiting on hours of transcription.
 
-## The score out of 100
+## The Viral Judge score
 
-Each clip gets four sub-scores and a weighted total:
+Every clip gets a verdict from the **Viral Judge**: four scores out of 100 and a weighted total.
 
 | Part | Weight | What it looks at |
 |---|---|---|
-| Hook | 30% | Does the opening line grab attention: a question, a bold claim, a number, speaking to "you", no weak start like "and so…" |
-| Flow | 25% | Clean start and end, pace, pauses, filler words ("um", "you know") |
-| Value | 25% | Teaches something, tells a story with a turn, lands a payoff |
-| Trend | 20% | Touches topics in a trending list: built-in topics, today's Google Trends titles for your region (when online), and your own list in `data/trends.txt`. Also rewards intensity and conflict. |
+| Hook strength | 40% | How hard the first seconds grab you. The **hook detector** finds the strongest line, when it lands, and whether the payoff delivers. |
+| Engagement | 25% | Keeps moving: reactions, pace, no long gaps, a clear story. |
+| Viral potential | 20% | Quotable lines, laughs, conflict, a payoff people would send to a friend. |
+| Trend fit | 15% | Gen Z slang and streamer culture, and trends that are active right now (see Social Intelligence). |
 
-It is an estimate from the transcript, not a prediction of views. It can't see the visuals or how a creator's audience behaves. Use it to shortlist, then trust your eye. For a second opinion, install [Ollama](https://ollama.com), run `ollama pull llama3.1:8b`, and enter that name in **Settings**.
+It also suggests the best length, layout (face cam, screen or split) and caption style, who it appeals to, and lists the clip's weaknesses. It ends with **Publish**, **Review first** or **Skip**. It is an estimate from the transcript, audio and timing. It is never a prediction or a promise of views.
+
+After 30 of your approve/reject decisions (you can change the number in **Settings**), ClipForge can learn its own weights from what you keep. A learned version is only used if it ranks your past decisions better than the standard weights, and every version is kept in **Social Intelligence** so you can compare or go back.
+
+## Quality check
+
+After every render, ClipForge checks the actual file: 1080x1920, H.264 video with AAC audio, the right length, no black screen, has sound, no distortion, no long silences, captions clear of the app buttons, and not cutting someone off mid-word. If a render has a technical fault it is rendered again by itself. Clips that still fail stay out of the **Review Queue** and show up under **Clip Opportunities → Needs fixes**.
+
+## Captions
+
+Four styles: **Bold** (white, purple highlight), **Gaming** (big, yellow highlight), **Minimal** (smaller, normal case) and **Word pop** (one word at a time). Pick one for each video when importing, change it on any clip under **Caption style & watermark** (with size), or set a default in **Settings**. Clips are 20–60 seconds by default; change that in **Settings → Footage & production**. A campaign's own length rules always win.
 
 ## Creators, campaigns and the library
-- **Creators** monitors streamers on Kick, Twitch and YouTube. Platform support: YouTube and Twitch replays are downloaded with yt-dlp (Twitch listing can use the official API if you add free keys in Settings). Kick has no official video API, so it is best effort. When a platform blocks a download, upload the video yourself.
-- Nothing downloads automatically until you confirm you have permission for that creator. A campaign listing is not permission.
-- The daily scan (Perth time) only runs while ClipForge is open and catches up the next time you open it.
-- **Campaigns** hold rules (length, hashtags, attribution, watermark, instructions). Clips are checked against them. Editing and content rules are listed on each clip for you to confirm by eye, as a program can't judge them.
-- **Library** lists all clips. Approving and rejecting teaches ClipForge simple word and score patterns. It is a nudge, not a guarantee.
-- Not built yet: removing dead air and jump cuts automatically, background-noise reduction, caption fonts and colours, and understanding what is on screen (picking moments from the picture).
+- **Creator Management** monitors streamers on Kick, Twitch and YouTube. Nothing is processed until you record a **permission** for that creator (direct permission, or a campaign that covers them), with its source, dates and platforms. Fetching from links is off unless you switch it on for that creator. To find streams ClipForge uses the official APIs you set up in **Settings → Monitoring**: YouTube (your connected account or an API key), Twitch (app keys) and Kick (app keys, live status only: Kick's API doesn't list past broadcasts).
+- **Campaign Manager**: paste a campaign's brief and press **Read the brief**. ClipForge pulls out the payout, length, platforms, hashtags and do/don't rules, showing the line each one came from, and can fill in the campaign for you. **Find the clips that best fit** gives each clip a match score out of 100 with reasons.
+- **Submissions & earnings**: track each clip you post for a campaign. Mark it posted and a 30-minute submit timer starts (or the campaign's own window); you get a reminder at 10 minutes left. Record views and what you were paid. Estimates (views × CPM) are always labelled as estimates.
+- ClipForge never joins a campaign, accepts terms or submits anything for you. "I joined this campaign" is a box you tick after doing it yourself.
+- **Social Intelligence**: trends with where they came from and when they stop counting (Google Trends searches last 2 days; add your own), the humour types in your clips and how often you keep each, and the learned ranker.
+- **Live clipping** (Live Creators page): clip your stream while it is live. In OBS → Settings → Stream pick Custom and paste the server ClipForge shows, or point ClipForge at the file OBS is recording. Strong moments are cut from 20 s before to 15 s after the peak and land in the Review Queue. Only your own stream, or a creator you have permission for.
+- **Clip → Results**: record views, likes, watch time and earnings after posting. These real numbers are compared with the Viral Judge score.
 
 ## Publish to YouTube and TikTok
 
-Open **Connections**. You bring your own developer keys from each platform (free), which is why there are no per-post fees. Each card lists the steps and shows the exact redirect address to register.
+Open **Publishing**. You bring your own developer keys from each platform (free), which is why there are no per-post fees. Each card lists the steps and shows the exact redirect address to register. Your keys and sign-ins are stored encrypted on your Mac.
+
+**Modes** (on the Publishing page):
+- **Manual review** (default): only clips you approved are uploaded, and only when you press Publish.
+- **Campaign automation** (off): ClipForge may post by itself, but only when every check passes: a learned ranker trained on at least 30 of your decisions, a campaign you joined and marked OK for automatic posting, creator permission for that platform, a passed quality check, and a Viral Judge "Publish" verdict above your minimum. It posts as private / only me unless you choose otherwise, and at most 3 a day by default.
+- **Full manual**: ClipForge never uploads; export and post yourself, then press **I posted it**.
+
+A clip can't be posted twice to the same platform by accident. If the connection drops before the upload starts, ClipForge tries again (up to 3 times). If it drops during the upload it does not retry by itself, because the video may already be there: check your account first.
 
 **YouTube**
 - Make a project at console.cloud.google.com, enable YouTube Data API v3, set up the OAuth consent screen (add yourself as a test user), then create a Web application OAuth client with the redirect address shown in the app.
@@ -73,6 +93,8 @@ Open **Connections**. You bring your own developer keys from each platform (free
 - Make an app at developers.tiktok.com with Login Kit and Content Posting API.
 - TikTok requires an **https** redirect address, so on your own computer you need a tunnel (for example Cloudflare Tunnel). Put its address in **Settings → Public address**, then register the redirect shown in the app.
 - Until TikTok approves your app, direct posts are limited to "Only me". "Send to my TikTok drafts" lets you finish in the TikTok app.
+
+**Instagram**: ClipForge doesn't upload to Instagram. Its official API needs a Business or Creator account linked to a Facebook app and the video at a public web address, which an app on your Mac doesn't have. Export the clip, post it in Instagram, and press **I posted it** to keep track.
 
 ## Rules you should know
 
@@ -87,11 +109,18 @@ Posting another creator's footage can get your accounts struck or demonetized, a
 ## Troubleshooting
 
 - **"Python is not installed"**: install it from python.org and tick Add Python to PATH, then start again.
-- **Install failed**: check your internet connection, then double-click the launcher again.
+- **Install failed**: check your internet connection, then open ClipForge again.
 - **Captions missing**: Settings shows whether this computer's video tools support captions.
-- **Face crop is off-centre**: open the clip's **Trim / extend** editor and set Framing to **Blur fill**.
-- **A download fails**: update the downloader by deleting the `.venv` folder and starting again.
+- **Face crop is off-centre**: open the clip's **Trim & layout** tab and set Layout to **Blur fill**.
+- **A clip isn't in the Review Queue**: it failed the quality check, or scored under your minimum (Settings). Look in **Clip Opportunities** under **Needs fixes** or **Below your minimum score**.
+- **"Approve this clip first"** when publishing: you are in Manual review mode. Tick **Approve this clip** in the Publish window.
+- **"Already on YouTube/TikTok"**: that clip was posted there before. Tick **Post it again** only if you really want a second copy.
+- **No clips found in a short video**: the 20 s minimum may be too long for it. Pick a shorter clip length when importing, or lower the minimum in Settings.
+- **Stop ClipForge**: **Settings → Updates & app → Quit ClipForge**. Open it again from Spotlight.
+- **A download fails**: the platform may be blocking it. Upload the video file instead.
+
+What works today and what is still to come is listed in [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md).
 
 ## Files
 
-`check_update.sh` / `apply_update.sh` / `install_app.sh` Mac app and updates · `app.py` server · `engine.py` video tools · `scoring.py` scoring · `pipeline.py` jobs · `publish.py` YouTube/TikTok · `static/` interface · `data/` your accounts, videos and clips (created on first run).
+`app.py` server · `engine.py` video tools · `scoring.py` clip finder · `judge.py` Viral Judge · `qc.py` quality check · `intel.py` Social Intelligence · `campaigns.py` campaigns · `publishing.py` / `publish.py` publishing · `permissions.py` footage permission · `vault.py` encryption · `schema.py` database upgrades · `frontend/` dashboard source (built into `static/dist`) · `tests/` automatic tests (`python -m pytest tests`) · `data/` your accounts, videos and clips (created on first run).

@@ -176,10 +176,19 @@ def run_stream(pid, setp, cancel):
     db.x("DELETE FROM jobs WHERE project_id=?", (pid,))
     db.x("DELETE FROM candidates WHERE project_id=?", (pid,))
     run.set_stage("probe")
-    try:
-        src = srcmod.resolve(p["source"], cfg["max_height"])
-    except srcmod.SourceError as e:
-        raise NotStreamable(e)
+    for attempt in range(3):
+        try:
+            src = srcmod.resolve(p["source"], cfg["max_height"])
+            break
+        except srcmod.SourceError as e:
+            # a stalled or dropped look-up is worth another go; a refusal (DRM, sign-in, live, ...) is not
+            if e.kind != "network" or attempt == 2:
+                raise NotStreamable(e)
+            setp("downloading", 0.01, "The site was slow to answer. Trying the look-up again…")
+            for _ in range(10 * (attempt + 1)):
+                if cancel():
+                    raise engine.Cancelled()
+                time.sleep(0.5)
     run.src = src
     if not src.duration:
         raise NotStreamable(srcmod.SourceError("The recording's length couldn't be found.", "unsupported"))
@@ -318,7 +327,7 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     setp("analyzing", 0.47, f"Looking closely at {len(rows)} moments…")
     host = "http://localhost:11434" if run.st.get("ollama_model") and scoring.ollama_available("http://localhost:11434") else None
     ctx = {"brief": brief, "target": float(opts.get("target") or 30), "trend_re": scoring.trend_regex(
-        scoring.get_trends(run.data, run.st.get("trends_geo") or "US")), "lo": lo, "hi": hi, "host": host,
+        scoring.get_trends(run.data, run.st.get("trends_geo") or "US")), "lo": lo, "hi": hi, "hard_min": bool(opts.get("min_len")), "host": host,
         "model": run.st.get("ollama_model") if host else None, "vision_model": cfg["vision_model"] if host else None}
     groups = stage2.build_groups(rows, cfg, r1)
     for r in rows:

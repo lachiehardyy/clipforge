@@ -100,7 +100,7 @@ def fresh_token(platform, user_id, settings):
     conn = db.get_connection(user_id, platform)
     if not conn:
         raise PublishError(f"{PLATFORMS[platform]['label']} isn't connected.")
-    if (conn["expires_at"] or 0) > time.time() + 30:
+    if conn["access_token"] and (conn["expires_at"] or 0) > time.time() + 30:
         return conn["access_token"]
     if not conn["refresh_token"]:
         raise PublishError(f"Your {PLATFORMS[platform]['label']} connection expired. Reconnect it.")
@@ -243,25 +243,49 @@ def tiktok_status(token, publish_id, wait=45):
 
 # ---------------------------------------------------------------- job
 
+RETRY_WAIT = (60, 300, 900)      # seconds before the 2nd, 3rd and 4th try
+
+
 def run_publish(pub_id, user_id, platform, file_path, opts):
-    """Runs in a background thread; records progress on the publishes row."""
+    """Runs in a background thread; records progress on the publishes row (the publishing job).
+    A network failure before any video bytes were sent is retried later (up to max_attempts). A failure during or
+    after the upload is never retried automatically, because the video may already be on the account."""
+    row = db.q("SELECT attempts, max_attempts FROM publishes WHERE id=?", (pub_id,), one=True) or {}
+    attempts = (row.get("attempts") or 0) + 1
+    db.update("publishes", pub_id, attempts=attempts, updated=time.time())
+    stage = "auth"
     try:
         settings = db.get_settings(user_id)
-        db.update("publishes", pub_id, status="uploading", message="Uploading…")
+        db.update("publishes", pub_id, status="uploading", message="Signing in…", stage=stage)
         token = fresh_token(platform, user_id, settings)
+        stage = "upload"
+        db.update("publishes", pub_id, message="Uploading…", stage=stage)
         title = (opts.get("title") or "").strip()
         desc = opts.get("description") or ""
         if platform == "youtube":
             _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private")
-            db.update("publishes", pub_id, status="done", url=url,
+            db.update("publishes", pub_id, status="done", url=url, stage="done", updated=time.time(),
                       message="Uploaded to YouTube (" + (opts.get("yt_privacy") or "private") + ")")
         else:
             caption = (title + "\n" + desc).strip() if desc else title
             pid = tiktok_upload(token, file_path, caption, opts.get("tt_privacy") or "SELF_ONLY",
                                 opts.get("tt_mode") or "direct")
+            stage = "processing"
+            db.update("publishes", pub_id, stage=stage)
             status, msg = tiktok_status(token, pid)
-            db.update("publishes", pub_id, status=status, message=msg)
+            db.update("publishes", pub_id, status=status, message=msg, stage="done" if status == "done" else stage,
+                      updated=time.time())
     except PublishError as e:
-        db.update("publishes", pub_id, status="error", message=str(e))
+        db.update("publishes", pub_id, status="error", message=str(e), updated=time.time())
     except Exception as e:  # network errors etc.
-        db.update("publishes", pub_id, status="error", message=f"Something went wrong: {e}")
+        retry = stage == "auth" and attempts < (row.get("max_attempts") or 3) and isinstance(e, (requests.ConnectionError, requests.Timeout))
+        if retry:
+            wait = RETRY_WAIT[min(attempts - 1, len(RETRY_WAIT) - 1)]
+            db.update("publishes", pub_id, status="retrying", next_try=time.time() + wait, updated=time.time(),
+                      message=f"Couldn't reach {PLATFORMS[platform]['label']} ({type(e).__name__}). Trying again in {wait // 60} min.")
+        elif stage == "auth":
+            db.update("publishes", pub_id, status="error", updated=time.time(), message=f"Something went wrong: {e}")
+        else:
+            db.update("publishes", pub_id, status="error", updated=time.time(),
+                      message=f"The connection failed during the upload ({e}). It may or may not have reached "
+                              f"{PLATFORMS[platform]['label']}: check your account before trying again.")

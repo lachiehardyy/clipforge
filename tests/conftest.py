@@ -1,0 +1,33 @@
+"""Pytest setup: a throwaway data folder, no background monitor, no network."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+_DATA = Path(tempfile.mkdtemp(prefix="clipforge-test-"))
+(_DATA / "ytdlp_checked").touch()          # skip the daily yt-dlp self-update
+os.environ.update(CLIPFORGE_DATA=str(_DATA), CLIPFORGE_NO_MONITOR="1", NO_BROWSER="1", ALLOW_SIGNUP="1")
+
+
+@pytest.fixture(scope="session")
+def app_module():
+    import app
+    import monitor
+    monitor.identify = lambda plat, handle, url, st: ({"name": handle, "channel_id": "x-" + handle}, None)
+    monitor.scan_creator = lambda cid, manual=False: {"skipped": "test"}
+    return app
+
+
+@pytest.fixture()
+def client(app_module):
+    from fastapi.testclient import TestClient
+    import uuid
+    c = TestClient(app_module.app)
+    r = c.post("/api/signup", json={"username": "u" + uuid.uuid4().hex[:10], "password": "password123"})
+    assert r.status_code == 200, r.text
+    return c

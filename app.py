@@ -20,18 +20,39 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import api2
+import api3
+import api4
 import captions
 import db
 import engine
 import footage
 import monitor
 import orchestrator
+import permissions
 import pipeline
 import publish
+import publishing
 import rules
 import updater
 
 HERE = Path(__file__).parent
+
+
+def _load_env_file(path):
+    """Read KEY=value lines from .env (if present) without overriding variables that are already set."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.split(" #", 1)[0].strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env_file(HERE / ".env")
 DATA = Path(os.environ.get("CLIPFORGE_DATA", HERE / "data")).resolve()
 PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -62,10 +83,15 @@ if not os.environ.get("CLIPFORGE_NO_MONITOR"):
 app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
 _oauth_states = {}
 
-SECRET_KEYS = {"yt_client_secret", "tt_client_secret", "update_token", "twitch_client_secret"}
+SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
-                "twitch_client_id", "twitch_client_secret", "scan_hour", "min_stream_minutes",
+                "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "min_stream_minutes", "link_import_adhoc",
+                # clip production defaults
+                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",
+                "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
+                # publishing modes (automatic posting stays off until switched on and every gate passes)
+                "publish_mode", "auto_min_outcomes", "auto_min_score", "max_daily_posts", "auto_yt_privacy", "auto_tt_privacy",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
@@ -223,7 +249,16 @@ def _clip_json(c):
             "cards": json.loads(c["cards"]) if c.get("cards") else [], "decision": c.get("decision"),
             "qa": c.get("qa"), "checks": json.loads(c["checks"]) if c.get("checks") else [],
             "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
-            "project_id": c.get("project_id")}
+            "project_id": c.get("project_id"), "judge": _jload(c.get("judge")), "qc": _jload(c.get("qc")),
+            "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size"), "dead_air": bool(c.get("dead_air")),
+            "jumpcut": _jload(c.get("jumpcut"))}
+
+
+def _jload(s):
+    try:
+        return json.loads(s) if s else None
+    except Exception:
+        return None
 
 
 def _clean_opts(o):
@@ -236,7 +271,10 @@ def _clean_opts(o):
     return {"target": num("target", 15, 90, 30), "count": int(num("count", 0, 20, 0)), "layout": layout,
             "captions": bool(o.get("captions", True)), "range_start": num("range_start", 0, 86400, 0),
             "range_end": num("range_end", 0, 86400, 0), "language": (o.get("language") or "")[:8],
-            "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True))}
+            "brief": str(o.get("brief") or "").strip()[:1500], "cards": bool(o.get("cards", True)),
+            "cap_style": o.get("cap_style") if o.get("cap_style") in engine.CAPTION_STYLES else None,
+            "cap_size": int(num("cap_size", 50, 160, 100)) if o.get("cap_size") else None,
+            "dead_air": bool(o.get("dead_air", True))}
 
 
 def _with_context(user, body, opts):
@@ -283,6 +321,9 @@ async def project_from_url(request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Paste a full link that starts with http:// or https://")
     if not body.get("rights"):
         raise HTTPException(400, "Confirm you have the right to clip this video.")
+    if db.get_settings(user["id"]).get("link_import_adhoc") != "1":
+        raise HTTPException(400, "Importing from links is switched off. Upload the video file instead, or turn on "
+                                 "\"Import from links\" in Settings → Footage sources (only for footage you have permission to use).")
     opts = _clean_opts(body.get("options") or {})
     opts, camp_id, prof_id = _with_context(user, body, opts)
     pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
@@ -314,8 +355,19 @@ async def project_from_upload(file: UploadFile = File(...), options: str = Form(
     pdir = pipeline.project_dir(pid)
     pdir.mkdir(parents=True, exist_ok=True)
     dest = pdir / f"source{ext}"
+    limit = float(os.environ.get("MAX_UPLOAD_GB", "25")) * 1e9
+    written = 0
     with open(dest, "wb") as f:
-        shutil.copyfileobj(file.file, f, 1024 * 1024)
+        while chunk := file.file.read(1024 * 1024):
+            written += len(chunk)
+            if written > limit:
+                break
+            f.write(chunk)
+    if written > limit:
+        dest.unlink(missing_ok=True)
+        db.x("DELETE FROM projects WHERE id=?", (pid,))
+        raise HTTPException(413, f"That file is bigger than the {limit / 1e9:.0f} GB limit. Trim it first, or raise "
+                                 "MAX_UPLOAD_GB in .env.")
     db.update("projects", pid, src_path=str(dest.relative_to(DATA)))
     pipeline.submit(pipeline.run_project, pid)
     return {"id": pid}
@@ -436,6 +488,17 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
             extra["cap_pos"] = None if body["cap_pos"] in (None, "") else int(max(5, min(70, float(body["cap_pos"]))))
         except (TypeError, ValueError):
             raise HTTPException(400, "Caption position must be a number.")
+    if "cap_style" in body:
+        if body["cap_style"] not in engine.CAPTION_STYLES:
+            raise HTTPException(400, "Caption style must be one of: " + ", ".join(engine.CAPTION_STYLES) + ".")
+        extra["cap_style"] = body["cap_style"]
+    if "cap_size" in body:
+        try:
+            extra["cap_size"] = None if body["cap_size"] in (None, "") else int(max(50, min(160, float(body["cap_size"]))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Caption size must be a number.")
+    if "dead_air" in body:
+        extra["dead_air"] = 1 if body["dead_air"] else 0
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
@@ -452,7 +515,7 @@ async def refind(pid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "Wait for this project to finish first.")
     body = await request.json()
     keep = {k: v for k, v in _clean_opts({**json.loads(p["options"] or "{}"), **body}).items()
-            if k in ("brief", "count", "target", "layout", "cards", "captions")}
+            if k in ("brief", "count", "target", "layout", "cards", "captions", "cap_style", "cap_size", "dead_air")}
     ctx = rules.context_for_project(p)
     if ctx["campaign"] or ctx["profile"] or ctx["extra"]:      # the saved instructions stay; your note is added to them
         keep["brief"] = rules.brief_text(ctx, str(body.get("brief") or "").strip()[:1500])
@@ -542,6 +605,9 @@ def _media(rel, ctype, filename=None):
 
 
 api2.register(app, current_user, _clip_json, _project_json, DATA, _media)
+api3.register(app, current_user, _clip_json, _project_json, db.user_for_session, DATA)
+api4.register(app, current_user, DATA)
+api4.register_live(app, current_user, DATA)
 
 
 @app.get("/media/clip/{cid}")
@@ -642,10 +708,13 @@ async def manual_publish(cid: int, request: Request, user=Depends(current_user))
         raise HTTPException(404, "Clip not found.")
     body = await request.json()
     plat = body.get("platform")
-    if plat not in ("tiktok", "youtube"):
-        raise HTTPException(400, "Pick TikTok or YouTube.")
-    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
-         (cid, user["id"], plat, "done", "Posted by hand", time.time()))
+    if plat not in ("tiktok", "youtube", "instagram"):
+        raise HTTPException(400, "Pick TikTok, YouTube or Instagram.")
+    url = str(body.get("url") or "").strip()[:500]
+    if url and not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "The post link should start with https://")
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, message, created, mode, updated) VALUES(?,?,?,?,?,?,?,?,?)",
+         (cid, user["id"], plat, "done", url or None, "Posted by hand", time.time(), "by_hand", time.time()))
     return {"ok": True}
 
 
@@ -655,11 +724,28 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
     if not c or c["status"] != "ready":
         raise HTTPException(400, "Wait for this clip to finish rendering.")
     body = await request.json()
+    st = db.get_settings(user["id"])
+    pmode = publishing.mode(st)
+    if pmode == "full_manual":
+        raise HTTPException(400, "Publishing is set to full manual: ClipForge doesn't upload. Export the clip, post it "
+                                 "yourself, then mark it as posted. (Change this in Settings → Publishing.)")
     if not body.get("rights"):
         raise HTTPException(400, "Confirm you have the right to post this content.")
+    if "instagram" in (body.get("platforms") or []):
+        raise HTTPException(400, publishing.INSTAGRAM_NOTE)
     platforms = [p for p in body.get("platforms", []) if p in publish.PLATFORMS]
     if not platforms:
         raise HTTPException(400, "Pick at least one platform.")
+    if c.get("decision") != "approved":
+        if pmode == "manual_review" and not body.get("approve"):
+            raise HTTPException(400, "Approve this clip first (manual review mode), or tick 'Approve it' when publishing.")
+        if body.get("approve"):
+            rules.record_feedback(c, user["id"], "approved", "")
+    for p in platforms:
+        d = publishing.duplicate(cid, p)
+        if d and not body.get("repost"):
+            raise HTTPException(409, f"This clip {'is already on' if d['status'] == 'done' else 'is already being posted to'} "
+                                     f"{publish.PLATFORMS[p]['label']}. Tick 'post it again' to post a second copy.")
     if c.get("qa") == "fail" and not body.get("override"):
         raise HTTPException(400, "This clip doesn't meet its campaign's rules yet. Fix the items marked in red, or publish anyway.")
     proj = db.get_project(c["project_id"])
@@ -667,16 +753,20 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
         ok, why = rules.platform_allowed(proj, p)
         if not ok and not body.get("override"):
             raise HTTPException(400, why)
+    if proj.get("creator_id"):
+        for p in platforms:
+            ok, why, _ = permissions.check(proj["creator_id"], platform=p, campaign_id=proj.get("campaign_id"))
+            if not ok:      # never publish footage outside the granted permission, even with override
+                raise HTTPException(400, why)
     for p in platforms:
         if not db.get_connection(user["id"], p):
             raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")
     ids = []
     for p in platforms:
-        pub_id = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, message, created) VALUES(?,?,?,?,?,?)",
-                      (cid, user["id"], p, "queued", "Starting…", time.time()))
-        threading.Thread(target=publish.run_publish, args=(pub_id, user["id"], p, str(DATA / c["file"]), body),
-                         daemon=True).start()
-        ids.append(pub_id)
+        try:
+            ids.append(publishing.start(user["id"], c, p, body, how="manual"))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
     return {"ids": ids}
 
 
@@ -740,7 +830,7 @@ def relocate(request: Request, user=Depends(current_user)):
     shutil.copyfile(APP_ROOT / "move_home.sh", script)
     subprocess.Popen(["bash", str(script), str(APP_ROOT), str(dest), str(PORT)], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    threading.Timer(0.8, lambda: os._exit(0)).start()
+    threading.Timer(0.8, _hard_exit).start()
     return {"ok": True, "to": str(dest)}
 
 
@@ -781,11 +871,20 @@ def launcher_install(request: Request, user=Depends(current_user)):
 
 # ------------------------------------------------------------ quit
 
+def _hard_exit():
+    try:
+        import live
+        live.stop_all()          # stop any live recorders first (os._exit skips the usual clean-up)
+    except Exception:
+        pass
+    os._exit(0)
+
+
 @app.post("/api/quit")
 def quit_app(request: Request):
     if request.headers.get("x-clipforge") != "1":
         raise HTTPException(403, "Not allowed.")
-    threading.Timer(0.6, lambda: os._exit(0)).start()
+    threading.Timer(0.6, _hard_exit).start()
     return {"ok": True}
 
 
@@ -793,6 +892,17 @@ def quit_app(request: Request):
 
 @app.get("/")
 def index():
+    """The React dashboard (built into static/dist). Vite gives its files content-hashed names, so every update is
+    fetched fresh. Falls back to the classic page if the built files are missing."""
+    dist = HERE / "static" / "dist" / "index.html"
+    if dist.exists():
+        return HTMLResponse(dist.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
+    return classic()
+
+
+@app.get("/classic")
+def classic():
+    """The previous dashboard, kept reachable while the new one settles in."""
     # the version in the file addresses forces the browser to fetch fresh files after every update
     v = updater.current_version()
     html = (HERE / "static" / "index.html").read_text(encoding="utf-8")

@@ -1,0 +1,270 @@
+"""Viral Judge and Hook Detector.
+
+Takes a moment that the scoring engine (or the stream-first agents) already scored and gives it the final verdict
+the dashboard shows: four category scores with the spec weights (hook 40, engagement 25, viral 20, trend 15),
+a plain-language reason for each, the strongest hook line, the recommended length, layout and caption style,
+who it appeals to, its weaknesses, and a Publish / Review / Reject recommendation.
+
+It is an estimate built from what is said, how loud it is and where the payoff lands. It is never a promise
+of views, and the wording in the result says so.
+"""
+import re
+
+SCORING_VERSION = "judge-1"
+WEIGHTS = {"hook": 0.40, "engagement": 0.25, "viral": 0.20, "trend": 0.15}
+LABELS = {"hook": "Hook strength", "engagement": "Engagement", "viral": "Viral potential", "trend": "Trend fit"}
+CAPTION_STYLES = ("bold", "gaming", "minimal", "emphasis")
+DISCLAIMER = "An estimate from the transcript, audio and timing. It is not a prediction of views."
+
+_REACT = re.compile(r"\b(bro|no way|what the|oh my god|omg|let'?s go|wtf|insane|crazy|holy|yo+|dude|nah)\b", re.I)
+_LAUGH = re.compile(r"\b(haha+|lmao+|lol|hahaha+|dying|crying)\b", re.I)
+_GAME = re.compile(r"\b(kill|clutch|win|won|lost|round|game|boss|level|ranked|spawn|ult|headshot|gg|chat|stream|"
+                   r"donat\w*|sub\w*|raid)\b", re.I)
+_CONFLICT = re.compile(r"\b(fight|argu\w*|beef|scam|lied|cheat\w*|banned|exposed|drama|fired|caught)\b", re.I)
+_MONEY = re.compile(r"(\$\s?\d|\b\d+\s?(k|grand|thousand|million|dollars?|bucks)\b)", re.I)
+_YOU = re.compile(r"\b(you|your|you're|y'all)\b", re.I)
+_WEAK_START = re.compile(r"^(and|but|so|because|or|then|um+|uh+|like|yeah|okay|ok)\b", re.I)
+_HOUSEKEEPING = re.compile(r"\b(subscribe|follow|link in|sponsor|discount code|be right back|brb|bathroom|"
+                           r"technical difficulties|can you hear me)\b", re.I)
+
+AUDIENCES = [
+    (_GAME, "Gaming and stream fans"),
+    (_LAUGH, "People who share funny moments"),
+    (_CONFLICT, "Drama and commentary viewers"),
+    (_MONEY, "Viewers who like high stakes and money moments"),
+    (_REACT, "Gen Z short-form viewers who like big reactions"),
+]
+
+
+def _c(v):
+    return int(max(0, min(100, round(float(v)))))
+
+
+def _sentences(text):
+    parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _sentence_times(words, start):
+    """[(sentence, t)] from word timings, if the moment has them."""
+    out, cur, t0 = [], [], None
+    for w in words or []:
+        tok = str(w.get("w", "")).strip()
+        if not tok:
+            continue
+        if not cur:
+            t0 = float(w.get("s", start))
+        cur.append(tok)
+        if re.search(r"[.!?]$", tok):
+            out.append((" ".join(cur), t0))
+            cur = []
+    if cur:
+        out.append((" ".join(cur), t0))
+    return out
+
+
+def _hook_power(s):
+    s_l = s.lower()
+    n = len(s.split())
+    p = 0
+    if s.endswith("?"):
+        p += 14
+    if s.endswith("!"):
+        p += 8
+    p += 12 * len(_REACT.findall(s_l))
+    p += 10 * len(_MONEY.findall(s_l)) + 10 * len(_CONFLICT.findall(s_l)) + 6 * len(_LAUGH.findall(s_l))
+    if _YOU.search(s_l):
+        p += 5
+    if 3 <= n <= 14:
+        p += 10
+    elif n > 24:
+        p -= 12
+    if _WEAK_START.match(s_l):
+        p -= 15
+    if _HOUSEKEEPING.search(s_l):
+        p -= 25
+    return p
+
+
+def detect_hook(cand):
+    """The strongest line in the moment and whether it comes early enough to hook, plus whether the payoff lands."""
+    start, end = float(cand.get("start", 0)), float(cand.get("end", 0))
+    dur = max(end - start, 1.0)
+    timed = _sentence_times(cand.get("words"), start)
+    if not timed:
+        sents = _sentences(cand.get("text"))
+        step = dur / max(len(sents), 1)
+        timed = [(s, start + i * step) for i, s in enumerate(sents)]
+    if not timed:
+        return None
+    best = max(timed, key=lambda st: (_hook_power(st[0]) - 2.5 * max(0.0, st[1] - start - 3.0), -st[1]))
+    sent, t = best
+    at = round(max(0.0, t - start), 1)
+    why = []
+    s_l = sent.lower()
+    if sent.endswith("?"):
+        why.append("asks a question the viewer wants answered")
+    if _REACT.search(s_l):
+        why.append("a big reaction")
+    if _MONEY.search(s_l):
+        why.append("money or numbers on the line")
+    if _CONFLICT.search(s_l):
+        why.append("conflict")
+    if _LAUGH.search(s_l):
+        why.append("laughter")
+    if not why:
+        why.append("the clearest, punchiest line in the moment")
+    peak = cand.get("peak_t")
+    ppos = ((float(peak) - start) / dur) if peak is not None else None
+    delivers = ppos is not None and 0.2 <= ppos <= 0.92
+    if ppos is None:
+        payoff = "No clear peak in the audio, so the payoff is hard to judge."
+    elif delivers:
+        payoff = f"The payoff lands at {round(float(peak) - start)} s, with time to react after."
+    elif ppos < 0.2:
+        payoff = "The big moment comes almost at once, so the rest has to hold attention."
+    else:
+        payoff = "The payoff comes right at the end, so it may feel cut short."
+    return {"t": at, "sentence": sent[:220], "why": "Strongest hook: " + ", ".join(why) + ".",
+            "early": at <= 3.0, "payoff": payoff, "delivers": bool(delivers)}
+
+
+def _subs4(cand):
+    """Map whichever sub-scores the moment has (classic 4 or stream-first 8) onto hook/engagement/viral/trend."""
+    s = cand.get("subs") or {}
+    g = lambda k, d=50: float(s.get(k, d) if s.get(k) is not None else d)
+    if "entertainment" in s:          # stream-first agents
+        engagement = (g("entertainment") + g("retention") + g("engagement")) / 3
+        viral = 0.45 * g("payoff") + 0.30 * g("shortform") + 0.25 * g("entertainment")
+        trend = g("trend", (g("engagement") + g("shortform")) / 2)
+        return g("hook"), engagement, viral, trend
+    engagement = 0.45 * g("flow") + 0.55 * g("value")
+    return g("hook"), engagement, None, g("trend")
+
+
+def _viral_from_text(cand, base):
+    t = (cand.get("text") or "").lower()
+    v = base if base is not None else 30.0
+    if base is None:
+        v += min(len(_REACT.findall(t)), 6) * 4
+        v += min(len(_LAUGH.findall(t)), 3) * 6
+        v += min(len(_CONFLICT.findall(t)), 3) * 6
+        v += min(len(_MONEY.findall(t)), 2) * 5
+        quotes = [s for s in _sentences(cand.get("text")) if 2 <= len(s.split()) <= 9 and ("!" in s or _REACT.search(s))]
+        v += min(len(quotes), 3) * 4
+        if len(_YOU.findall(t)) >= 2:
+            v += 4
+    return v
+
+
+def best_layout(cand, layout=None):
+    if layout in ("crop", "blur", "split"):
+        return {"crop": "face", "blur": "screen", "split": "split"}[layout]
+    t = (cand.get("text") or "").lower()
+    if len(_GAME.findall(t)) >= 2:
+        return "split"
+    return "face"
+
+
+def caption_style(cand):
+    t = (cand.get("text") or "").lower()
+    if len(_GAME.findall(t)) >= 2:
+        return "gaming"
+    if len(_REACT.findall(t)) + len(_LAUGH.findall(t)) >= 3:
+        return "emphasis"
+    wps = len(t.split()) / max(float(cand.get("end", 0)) - float(cand.get("start", 0)), 1.0)
+    if wps > 3.6:
+        return "minimal"          # fast talkers: keep the screen clean
+    return "bold"
+
+
+def recommended_duration(cand, hook, lo=20, hi=60):
+    dur = float(cand.get("end", 0)) - float(cand.get("start", 0))
+    peak = cand.get("peak_t")
+    if peak is not None:
+        ideal = (float(peak) - float(cand["start"])) + 4.0
+        if hook and hook["t"] > 2:
+            ideal -= hook["t"] - 1
+    else:
+        ideal = dur
+    ideal = max(lo, min(hi, ideal))
+    return int(round(ideal))
+
+
+def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
+    """The Viral Judge verdict for one moment. Adds cand['judge'] and returns it."""
+    hook_s, eng, viral_base, trend = _subs4(cand)
+    viral = _viral_from_text(cand, viral_base)
+    hook = detect_hook(cand)
+    if hook:
+        if hook["early"]:
+            hook_s += 6
+        elif hook["t"] > 6:
+            hook_s -= 8
+        if hook["delivers"]:
+            viral += 6
+    cats = {"hook": _c(hook_s), "engagement": _c(eng), "viral": _c(viral), "trend": _c(trend)}
+    w = weights or WEIGHTS
+    total = _c(sum(cats[k] * w[k] for k in WEIGHTS))
+    flags = [f for f in (cand.get("flags") or [])]
+    text = cand.get("text") or ""
+    if _HOUSEKEEPING.search(text.lower()):
+        flags.append("Mentions housekeeping (subscribe, sponsor, be right back)")
+    dur = float(cand.get("end", 0)) - float(cand.get("start", 0))
+    if dur < lo - 0.5:
+        flags.append(f"Shorter than your {lo} s minimum")
+    if dur > hi + 0.5:
+        flags.append(f"Longer than your {hi} s maximum")
+    if hook and not hook["early"]:
+        flags.append(f"Best hook only arrives at {hook['t']:.0f} s")
+    if hook and not hook["delivers"] and cand.get("peak_t") is not None:
+        flags.append(hook["payoff"])
+    weaknesses = list(dict.fromkeys(flags))[:5]
+    severe = any(re.search(r"avoid|housekeeping|mid-thought|nothing much", f, re.I) for f in weaknesses)
+    if total >= 75 and cats["hook"] >= 65 and not severe:
+        rec = "publish"
+    elif total < 50:
+        rec = "reject"
+    else:
+        rec = "review"
+    explain = {
+        "hook": _explain_hook(cats["hook"], hook),
+        "engagement": _band(cats["engagement"], "Keeps moving with reactions and a clear story",
+                            "Some slower stretches between the good bits", "Slow, with long gaps or little happening"),
+        "viral": _band(cats["viral"], "Quotable, shareable lines and a clear payoff",
+                       "Has a moment people could share, but it is not the strongest", "Few lines people would repeat or send to a friend"),
+        "trend": _band(cats["trend"], "Fits current slang, topics or streamer culture",
+                       "Some fit with what is popular now", "Little link to what is trending right now"),
+    }
+    aud = [label for rx, label in AUDIENCES if rx.search(text)][:3] or ["General short-form viewers"]
+    out = {
+        "version": version or SCORING_VERSION, "weights": w, "humour": _humour(text), "scores": cats, "total": total, "explain": explain, "hook": hook,
+        "duration": recommended_duration(cand, hook, lo, hi), "layout": best_layout(cand, layout),
+        "caption_style": caption_style(cand), "audience": aud, "weaknesses": weaknesses,
+        "recommendation": rec, "note": DISCLAIMER,
+        "peak_t": cand.get("peak_t"), "finder_score": cand.get("total"), "span": [round(float(cand.get("start", 0)), 2), round(float(cand.get("end", 0)), 2)],
+    }
+    cand["judge"] = out
+    return out
+
+
+def _humour(text):
+    try:
+        import intel
+        return intel.humour(text)[:3]
+    except Exception:
+        return []
+
+
+def _band(v, hi, mid, lo):
+    return hi if v >= 70 else mid if v >= 50 else lo
+
+
+def _explain_hook(v, hook):
+    if not hook:
+        return "No clear opening line found."
+    if v >= 70:
+        return "Grabs attention in the first seconds: " + hook["why"][len("Strongest hook: "):]
+    if hook["early"]:
+        return "Opens reasonably, but the first line could hit harder."
+    return f"The best line comes at {hook['t']:.0f} s. Trimming the start would make it hit sooner."

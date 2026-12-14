@@ -11,6 +11,7 @@ from pathlib import Path
 import db
 import captions
 import engine
+import judge
 import rules
 import scoring
 
@@ -42,7 +43,7 @@ def init(data_dir):
         traceback.print_exc()
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
-    threading.Thread(target=lambda: (audit_clips(), backfill_captions()), daemon=True).start()
+    threading.Thread(target=lambda: (audit_clips(), backfill_judge(), backfill_captions()), daemon=True).start()
 
 
 _cancelled = set()
@@ -393,17 +394,28 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
             brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
     brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
     tl = scoring.build_timeline(words, energy, brief["style"], t_end=r1)
-    lo_len, hi_len = max(8.0, target * 0.35), target * 1.7
-    if opts.get("min_len"):
-        lo_len = max(lo_len, float(opts["min_len"]))
+    lo, hi = clip_length_limits(opts, st)          # default 20–60 s, from Settings or the campaign
+    lo_len, hi_len = lo, hi - 0.6                    # (the render adds a half-second tail)
+    if opts.get("target") and not opts.get("min_len") and not opts.get("max_len"):   # a length picked for this video
+        if target < lo_len:
+            lo_len = max(8.0, target * 0.6)
+        hi_len = min(hi_len, max(lo_len + 5, target * 1.7))
     if opts.get("max_len"):          # a campaign's maximum is a hard limit
-        hi_len = float(opts["max_len"]) - 0.6          # (the render adds a half-second tail)
         lo_len = min(lo_len, hi_len * 0.6)
     cands = scoring.build_candidates(words, lo_len, hi_len, tl)
+    if not cands and not opts.get("min_len"):        # short video or very quick talk: allow shorter moments
+        lo_len = max(8.0, min(lo_len, target * 0.35))
+        cands = scoring.build_candidates(words, lo_len, hi_len, tl)
     if exclude:
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
     if cands:
         trends = scoring.get_trends(DATA, st.get("trends_geo") or "US")
+        try:          # keep a dated record of what was trending, and add the trends you entered yourself
+            import intel
+            intel.sync_google(prow.get("user_id") or 0, DATA, st.get("trends_geo") or "US")
+            trends = sorted(set(trends) | set(intel.active_terms(prow.get("user_id") or 0)))
+        except Exception:
+            traceback.print_exc()
         scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
     else:
         scoring.score_all([], target, None, tl, brief)
@@ -434,20 +446,54 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
     return picks
 
 
+def clip_length_limits(opts, st):
+    """The shortest and longest clip wanted, in seconds. A campaign's limits win; otherwise Settings (default 20–60 s)."""
+    def num(v, d):
+        try:
+            return float(v) if v not in (None, "") else d
+        except (TypeError, ValueError):
+            return d
+    lo = num(opts.get("min_len"), num(st.get("clip_min_sec"), 20.0))
+    hi = num(opts.get("max_len"), num(st.get("clip_max_sec"), 60.0))
+    if hi < lo + 5:
+        hi = lo + 5
+    return lo, hi
+
+
 def _create_clips(pid, picks, opts, base_idx):
     ids = []
+    uid = (db.get_project(pid) or {}).get("user_id") or 0
+    st = db.get_settings(uid)
+    lo, hi = clip_length_limits(opts, st)
+    try:
+        import intel
+        weights, wver = intel.active_weights(uid)
+    except Exception:
+        weights, wver = None, None
+    want_style = opts.get("cap_style") or st.get("cap_style_default")
+    try:
+        cap_size = int(opts.get("cap_size") or st.get("cap_size_default") or 0) or None
+    except (TypeError, ValueError):
+        cap_size = None
     layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
     for i, c in enumerate(picks, base_idx + 1):
         cards = []
         if opts.get("cards", True):
             cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
+        try:
+            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver)
+        except Exception:
+            traceback.print_exc()
+            jd = None
+        style = want_style if want_style in engine.CAPTION_STYLES else ((jd or {}).get("caption_style") or "bold")
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
-            "captions, status, created, cards) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (pid, i, c["start"], c["end"], c["auto_title"], c["total"], json.dumps(c["subs"]),
+            "captions, status, created, cards, judge, cap_style, cap_size, dead_air) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, i, c["start"], c["end"], c["auto_title"], jd["total"] if jd else c["total"], json.dumps(c["subs"]),
              json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
-             layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards))))
+             layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards),
+             json.dumps(jd) if jd else None, style, cap_size, 1 if opts.get("dead_air", True) else 0)))
     return ids
 
 
@@ -520,7 +566,9 @@ KEEP_VERSIONS = 6
 
 def _settings_of(c):
     return {"t0": c["t0"], "t1": c["t1"], "layout": c["layout"], "captions": c["captions"], "cards": c.get("cards"),
-            "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used")}
+            "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used"),
+            "cap_style": c.get("cap_style"), "cap_size": c.get("cap_size"), "dead_air": c.get("dead_air"),
+            "jumpcut": c.get("jumpcut")}
 
 
 def snapshot_current(cid):
@@ -576,25 +624,58 @@ def render_clip_row(cid):
         except Exception:
             cards = []
         wm = rules.watermark_spec(c, p)       # applied last, so changing it later only needs a re-render
-        used = engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
-                                  cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
-                                  cap_pct=c.get("cap_pos"))
+        cut = {}
+        def do_render():
+            cut.clear()
+            return engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
+                                      cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
+                                      cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
+                                      cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut)
+        used = do_render()
+        qres = _quality_check(out, c, words, off)
+        if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render
+            used = do_render()
+            qres = _quality_check(out, c, words, off)
+            if qres:
+                qres["rerendered"] = True
+        jumpcut = json.dumps({"cuts": cut["cuts"], "removed": cut["removed"], "length": cut["length"]}) if cut.get("cuts") else None
         w, h, _ = engine.probe(out)
         thumb = cdir / f"{cid}_v{ver}.jpg"
         try:
-            engine.thumbnail(out, (c["t1"] - c["t0"]) * 0.3, thumb)
+            engine.thumbnail(out, (cut.get("length") or (c["t1"] - c["t0"])) * 0.3, thumb)
         except Exception:
             pass
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h, used=used,
-                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver)
+                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
+                  qc=json.dumps(qres) if qres else None, jumpcut=jumpcut)
         c = db.get_clip(cid)
         db.x("INSERT INTO clip_versions(clip_id, version, file, thumb, settings, created) VALUES(?,?,?,?,?,?)",
              (cid, ver, c["file"], c["thumb"], json.dumps(_settings_of(c)), time.time()))
         _prune_versions(cid)
+        try:          # trimmed since the verdict was made: judge the new cut
+            span = (json.loads(c.get("judge") or "null") or {}).get("span")
+            if c.get("judge") and span and (abs(span[0] - c["t0"]) > 0.05 or abs(span[1] - c["t1"]) > 0.05):
+                jd = judge_row(c)
+                db.update("clips", cid, judge=json.dumps(jd), score=jd["total"])
+        except Exception:
+            traceback.print_exc()
         run_checks(cid)
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
+
+
+def _quality_check(path, c, words, off):
+    """Run the QC agent on a finished file. Never stops the render: a crash in QC is recorded as 'not checked'."""
+    try:
+        import qc
+        clip = {**c, "t0": c["t0"] - off, "t1": c["t1"] - off}
+        return qc.check(path, clip, words)
+    except engine.Cancelled:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        return {"ok": None, "checks": [], "error": str(e)[:200]}
 
 
 def revert_clip(cid, version_id):
@@ -605,8 +686,11 @@ def revert_clip(cid, version_id):
         raise RuntimeError("That version's file is no longer there.")
     snapshot_current(cid)
     s = json.loads(v["settings"] or "{}")
-    keep = {k: s[k] for k in ("t0", "t1", "layout", "captions", "cards", "wm", "cap_pos", "used") if k in s}
-    db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", **keep)
+    keep = {k: s[k] for k in ("t0", "t1", "layout", "captions", "cards", "wm", "cap_pos", "used", "cap_style", "cap_size",
+                              "dead_air", "jumpcut") if k in s}
+    if "dead_air" not in s:             # a render from before dead air removal existed: it has no cuts
+        keep.update(dead_air=0, jumpcut=None)
+    db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", qc=None, **keep)
     try:
         w, h, _ = engine.probe(DATA / v["file"])
         db.update("clips", cid, w=w, h=h)
@@ -672,3 +756,49 @@ def delete_project_files(pid):
 def backfill_captions():
     for c in db.q("SELECT id FROM clips WHERE status='ready' AND cap IS NULL"):
         write_captions(c["id"])
+
+
+def judge_row(c):
+    """Viral Judge verdict for a clip saved before the judge existed (no word timings: uses the saved transcript)."""
+    try:
+        subs = json.loads(c.get("subs") or "{}")
+        notes = json.loads(c.get("reasons") or "[]")
+    except Exception:
+        subs, notes = {}, []
+    cand = {"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or "", "subs": subs,
+            "flags": [n[2:] for n in notes if str(n).startswith("⚠ ")]}
+    words = [w for w in _transcript_of(c["project_id"]) if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
+    if words:
+        cand["words"] = words
+    try:
+        prev = json.loads(c.get("judge") or "null") or {}
+    except Exception:
+        prev = {}
+    if prev.get("peak_t") is not None and c["t0"] <= prev["peak_t"] <= c["t1"]:
+        cand["peak_t"] = prev["peak_t"]
+    cand["total"] = prev.get("finder_score", c.get("score"))      # the clip finder's own score, kept for comparison
+    uid = (db.get_project(c["project_id"]) or {}).get("user_id") or 0
+    try:
+        import intel
+        weights, wver = intel.active_weights(uid)
+    except Exception:
+        weights, wver = None, None
+    lo, hi = clip_length_limits({}, db.get_settings(uid))
+    return judge.evaluate(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
+                          int(lo), int(hi), weights, wver)
+
+
+def _transcript_of(pid):
+    try:
+        return json.loads((project_dir(pid) / "transcript.json").read_text())
+    except Exception:
+        return []
+
+
+def backfill_judge():
+    for c in db.q("SELECT * FROM clips WHERE judge IS NULL AND status IN ('ready','queued','rendering')"):
+        try:
+            jd = judge_row(c)
+            db.update("clips", c["id"], judge=json.dumps(jd), score=jd["total"])
+        except Exception:
+            traceback.print_exc()

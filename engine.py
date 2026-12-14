@@ -80,7 +80,7 @@ def probe_info(path):
     if rot and round(abs(float(rot[1]))) % 180 == 90:
         w, h = h, w
     f = re.search(r"(\d+(?:\.\d+)?) fps", err)
-    return {"w": w, "h": h, "dur": dur, "fps": float(f[1]) if f else 30.0}
+    return {"w": w, "h": h, "dur": dur, "fps": float(f[1]) if f else 30.0, "audio": bool(re.search(r"Stream #.*Audio:", err))}
 
 
 def probe(path):
@@ -140,6 +140,30 @@ def _ydl_base(extra=None):
         "js_runtimes": {"deno": {}, "node": {}},
         **(extra or {}),
     }
+
+
+def extract_limited(url, opts, limit=150):
+    """yt-dlp extract_info(download=False) with an overall time limit. A single stalled request inside yt-dlp once held a
+    real YouTube look-up for 21 minutes, so a stuck look-up is abandoned (its thread is left to finish on its own) and
+    TimeoutError is raised instead."""
+    import threading
+    import yt_dlp
+    box = {}
+
+    def go():
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                box["d"] = ydl.extract_info(url, download=False)
+        except BaseException as ex:      # noqa: BLE001  (re-raised in the caller's thread)
+            box["e"] = ex
+    t = threading.Thread(target=go, daemon=True, name="ytdlp-lookup")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise TimeoutError(f"the site took more than {limit} s to answer")
+    if "e" in box:
+        raise box["e"]
+    return box.get("d")
 
 
 def probe_url(url):
@@ -341,8 +365,49 @@ def _transcribe_chunk(model, audio, language, on_frac):
     return _collect(segments, length_s, on_frac), info.language
 
 
+MLX_REPOS = {"tiny": "mlx-community/whisper-tiny-mlx", "base": "mlx-community/whisper-base-mlx",
+             "small": "mlx-community/whisper-small-mlx", "medium": "mlx-community/whisper-medium-mlx",
+             "large-v3": "mlx-community/whisper-large-v3-mlx"}
+
+
+def _mlx_ok():
+    import platform as _pf
+    if _pf.system() != "Darwin" or _pf.machine() != "arm64":
+        return False
+    try:
+        import mlx_whisper  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _transcribe_mlx(wav, model_size, language, offset, progress):
+    """Apple Silicon GPU transcription with MLX Whisper (only when the mlx-whisper package is installed)."""
+    import mlx_whisper
+    if progress:
+        progress(0.05, "Transcribing on the Apple chip (MLX)…")
+    r = mlx_whisper.transcribe(str(wav), path_or_hf_repo=MLX_REPOS.get(model_size or "small", MLX_REPOS["small"]),
+                               word_timestamps=True, language=language or None)
+    words = []
+    for seg in r.get("segments") or []:
+        for w in seg.get("words") or []:
+            t = str(w.get("word", "")).strip()
+            if t:
+                words.append({"w": t, "s": round(float(w["start"]) + offset, 2), "e": round(float(w["end"]) + offset, 2)})
+    if progress:
+        progress(1.0, "Transcribing… 100%")
+    return words, r.get("language") or language
+
+
 def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
-    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times."""
+    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times.
+    Uses MLX Whisper on Apple Silicon when it is installed (falls back to faster-whisper if it fails)."""
+    if _mlx_ok():
+        try:
+            return _transcribe_mlx(wav, model_size, language, offset, progress)
+        except Exception:
+            import traceback
+            traceback.print_exc()
     try:
         import faster_whisper  # noqa: F401
     except ImportError:
@@ -456,12 +521,26 @@ def card_text(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
-def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=None, cards=None, card_y=None):
+# Caption looks. Colours are ASS &HBBGGRR. "hi" is the colour of the word being spoken (None = no karaoke highlight).
+CAPTION_STYLES = {
+    "bold":     {"scale": 1.00, "upper": True,  "hi": "&H7B4FFF&", "outline": 14, "shadow": 2, "chunk": 3, "pop": False},
+    "gaming":   {"scale": 1.12, "upper": True,  "hi": "&H00E5FF&", "outline": 9,  "shadow": 3, "chunk": 2, "pop": False},
+    "minimal":  {"scale": 0.78, "upper": False, "hi": None,        "outline": 22, "shadow": 1, "chunk": 5, "pop": False},
+    "emphasis": {"scale": 1.25, "upper": True,  "hi": "&H66FF33&", "outline": 10, "shadow": 2, "chunk": 1, "pop": True},
+}
+
+
+def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin_v=None, cards=None, card_y=None,
+              style="bold", size_pct=None):
+    """Burned-in captions. style: bold | gaming | minimal | emphasis. size_pct scales the font (100 = normal)."""
+    sty = CAPTION_STYLES.get(style) or CAPTION_STYLES["bold"]
+    per_chunk = per_chunk or sty["chunk"]
     vertical = H > W
-    fs = int(W * 0.075) if vertical else int(H * 0.06)
+    scale = sty["scale"] * (min(max(float(size_pct), 50), 160) / 100 if size_pct else 1.0)
+    fs = int((W * 0.075 if vertical else H * 0.06) * scale)
     if margin_v is None:
         margin_v = int(H * 0.22) if vertical else int(H * 0.08)
-    outline = max(3, fs // 14)
+    outline = max(2, fs // sty["outline"])
     cfs = int(W * 0.064)
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
@@ -470,7 +549,7 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Default,{font},{fs},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
-        f"{outline},2,2,60,60,{margin_v},1",
+        f"{outline},{sty['shadow']},2,60,60,{margin_v},1",
         # a white label with dark text (BorderStyle 3 = opaque box; the box colour is the outline colour)
         f"Style: Card,{font},{cfs},&H00111111,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
         f"{int(cfs * 0.42)},0,5,120,120,0,1",
@@ -507,9 +586,11 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=3, margin_v=
                 end = start + 0.1
             parts = []
             for j, cw in enumerate(chunk):
-                txt = re.sub(r"[{}\\]", "", cw["w"]).upper()
-                parts.append("{\\c&H7B4FFF&}" + txt + "{\\c&HFFFFFF&}" if j == i else txt)
-            out.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{' '.join(parts)}")
+                txt = re.sub(r"[{}\\]", "", cw["w"])
+                txt = txt.upper() if sty["upper"] else txt
+                parts.append("{\\c" + sty["hi"] + "}" + txt + "{\\c&HFFFFFF&}" if j == i and sty["hi"] else txt)
+            pop = "{\\fscx80\\fscy80\\t(0,90,\\fscx100\\fscy100)}" if sty["pop"] and i == 0 else ""
+            out.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{pop}{' '.join(parts)}")
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
@@ -554,9 +635,10 @@ SPLIT_TOP = 1152      # 60% of 1920: the game, chart or screen
 SPLIT_BOT = OUT_H - SPLIT_TOP   # 40%: the face camera (768)
 
 
-def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
+def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]"):
     """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works.
-    layout: crop (follow the face) | blur (whole frame over a blurred copy) | split (content on top, face camera below)."""
+    layout: crop (follow the face) | blur (whole frame over a blurred copy) | split (content on top, face camera below).
+    src: the label of the picture to frame (the source video, or the jump-cut version of it)."""
     fps = "fps=30," if fps_cap else ""
     if layout == "split" and cam:
         cx, cy, fw, fh = cam
@@ -566,7 +648,7 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
         ch = cw * sw * SPLIT_BOT / OUT_W / sh                     # height as a fraction of the picture
         if ch > 1.0:
             ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
-        return (f"[0:v]{fps}split[a][b];[b]split[b1][c];"
+        return (f"{src}{fps}split[a][b];[b]split[b1][c];"
                 f"[a]scale=216:230:force_original_aspect_ratio=increase,crop=216:230,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
                 f"[b1]scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
                 f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2[top];"
@@ -576,25 +658,168 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080)):
                 f"[top][bot]vstack,setsar=1,setdar=9/16[base]")
     if layout == "blur" or layout == "split":
         # whole frame fitted in the middle over a blurred copy of itself; the blur is done small, then enlarged (3x faster)
-        return (f"[0:v]{fps}split[a][b];"
+        return (f"{src}{fps}split[a][b];"
                 f"[a]scale=216:384:force_original_aspect_ratio=increase,crop=216:384,boxblur=6:2,scale={OUT_W}:{OUT_H}:flags=bilinear[bg];"
                 f"[b]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];"
                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,setdar=9/16[base]")
     cx = 0.5 if fx is None else min(max(fx, 0.0), 1.0)
-    return (f"[0:v]{fps}crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2':"
+    return (f"{src}{fps}crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2':"
             f"x='max(0,min(iw-ow,{cx:.4f}*iw-ow/2))':y='(ih-oh)/2',"
             f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},setsar=1,setdar=9/16[base]")
+
+
+# ---------------------------------------------------------------- dead air and jump cuts
+
+# A pause longer than MIN_GAP with nobody talking and nothing loud happening is cut out, leaving PAD of quiet on each
+# side so the cut lands between words instead of on them. "Loud" means within LOUD_DB of how loud the speaking is, so
+# screams, laughs and big reactions with no words are kept, while silence and quiet background music are removed.
+DEAD_AIR = {"min_gap": 0.5, "pad": 0.12, "tail": 0.3, "loud_db": 14.0, "floor_db": -50.0, "frame": 0.02, "min_saved": 0.3}
+
+
+def loudness(video, start, dur, cancel=None, frame=DEAD_AIR["frame"]):
+    """Loudness (dB) of the video's sound every 20 ms over [start, start + dur]. None if there is no sound."""
+    import numpy as np
+    with tempfile.TemporaryDirectory() as td:
+        wav = Path(td) / "a.wav"
+        try:
+            extract_audio(video, wav, start, start + dur, cancel)
+        except RuntimeError:
+            return None
+        x = _read_wav(wav, 0.0, dur + 1.0)
+    n = int(16000 * frame)
+    m = len(x) // n
+    if m < 10:
+        return None
+    rms = np.sqrt((x[:m * n].reshape(m, n) ** 2).mean(axis=1) + 1e-12)
+    return 20 * np.log10(rms + 1e-6)
+
+
+def dead_air_plan(db, words, t0, cfg=None):
+    """Which parts of a clip to keep once the dead air is taken out.
+    db: loudness per frame, starting at t0 (seconds in the source). words: [{"s","e"}] in source seconds.
+    Returns [(a, b), ...] in source seconds, in order, or None when there is nothing worth cutting."""
+    import numpy as np
+    c = {**DEAD_AIR, **(cfg or {})}
+    fr = c["frame"]
+    n = len(db)
+    if n < 10:
+        return None
+    db = np.asarray(db, dtype=np.float32)
+    idx = lambda t: int(round((t - t0) / fr))       # noqa: E731
+    talk = np.zeros(n, dtype=bool)
+    for w in words or []:
+        a, b = max(0, idx(w["s"])), min(n, idx(w["e"]) + 1)
+        if b > a:
+            talk[a:b] = True
+    ref = db[talk] if talk.sum() >= 25 else db      # how loud the speaking is (or the whole clip, with no transcript)
+    speech = float(np.percentile(ref, 90))
+    busy = talk | (db > max(speech - c["loud_db"], c["floor_db"]))
+    if not busy.any():
+        return None
+    pad = max(1, int(round(c["pad"] / fr)))
+    # grow every busy stretch by PAD on both sides (a running max over a window)
+    grown = busy.copy()
+    for k in range(1, pad + 1):
+        grown[k:] |= busy[:-k]
+        grown[:-k] |= busy[k:]
+    tail = int(round(c["tail"] / fr))
+    last = int(np.nonzero(busy)[0][-1])
+    grown[last:min(n, last + tail + 1)] = True        # let the last word ring out a little
+    # quiet stretches long enough to be dead air
+    min_run = max(1, int(round((c["min_gap"] - 2 * c["pad"]) / fr)))
+    keep, cut, i = [], 0, 0
+    while i < n:
+        j = i
+        while j < n and grown[j] == grown[i]:
+            j += 1
+        edge = i == 0 or j == n                     # quiet at the very start or end: no word on the other side
+        if grown[i] or (j - i < min_run and not (edge and j - i >= pad)):
+            keep.append([i, j])
+        else:
+            cut += j - i
+        i = j
+    if cut * fr < c["min_saved"]:
+        return None
+    merged = []
+    for a, b in keep:                               # neighbours that touch become one piece
+        if merged and merged[-1][1] == a:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    return [(round(t0 + a * fr, 3), round(t0 + b * fr, 3)) for a, b in merged]
+
+
+def remap_time(t, pieces):
+    """A time in the source -> the same moment in the jump-cut clip (seconds from its start).
+    A time inside a removed pause moves to the next cut point."""
+    out = 0.0
+    for a, b in pieces:
+        if t < a:
+            return out
+        if t <= b:
+            return out + (t - a)
+        out += b - a
+    return out
+
+
+def remap_words(words, pieces):
+    out = []
+    for w in words:
+        s, e = remap_time(w["s"], pieces), remap_time(w["e"], pieces)
+        if e > s:
+            out.append({**w, "s": round(s, 3), "e": round(e, 3)})
+    return out
+
+
+def jumpcut_graph(pieces, cut_start, fps, audio, loudnorm):
+    """ffmpeg graph pieces that keep only `pieces` (source seconds) of the input, joined back to back.
+    Picture -> [vin]; sound -> [aout] (with a 15 ms fade at every join so the cuts don't click)."""
+    rel = [(max(0.0, a - cut_start), max(0.0, b - cut_start)) for a, b in pieces]
+    k = len(rel)
+    fr = [(int(round(a * fps)), int(round(b * fps))) for a, b in rel]    # pieces sit on the frame grid: count frames
+    if k == 1:
+        v = f"[0:v]fps={fps:g},trim=start_frame={fr[0][0]}:end_frame={fr[0][1]},setpts=PTS-STARTPTS[vin]"
+    else:
+        v = (f"[0:v]fps={fps:g},split={k}" + "".join(f"[s{i}]" for i in range(k)) + ";"
+             + ";".join(f"[s{i}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[p{i}]" for i, (a, b) in enumerate(fr))
+             + ";" + "".join(f"[p{i}]" for i in range(k)) + f"concat=n={k}:v=1:a=0[vin]")
+    if not audio:
+        return v, None
+    fade = 0.015
+    a_parts = [f"[0:a]asplit={k}" + "".join(f"[r{i}]" for i in range(k))] if k > 1 else []
+    for i, (a, b) in enumerate(rel):
+        src = f"[r{i}]" if k > 1 else "[0:a]"
+        ln = b - a
+        f = (f",afade=t=in:d={fade}:curve=tri,afade=t=out:st={max(0.0, ln - fade):.3f}:d={fade}:curve=tri"
+             if ln > 4 * fade else "")
+        a_parts.append(f"{src}atrim=start={a:.4f}:end={b:.4f},asetpts=PTS-STARTPTS{f}[q{i}]")
+    tail = ",loudnorm=I=-14:TP=-1.5:LRA=11" if loudnorm else ""
+    a_parts.append("".join(f"[q{i}]" for i in range(k)) + f"concat=n={k}:v=0:a=1{tail}[aout]")
+    return v, ";".join(a_parts)
 
 
 LAYOUTS = ("auto", "crop", "blur", "split")
 
 
+def snap_pieces(pieces, cut_start, fps):
+    """Move every cut onto a frame boundary so picture and sound stay in step however many cuts there are."""
+    out = []
+    for a, b in pieces:
+        a = cut_start + round((a - cut_start) * fps) / fps
+        b = cut_start + round((b - cut_start) * fps) / fps
+        if b - a >= 1.5 / fps:
+            out.append((round(a, 4), round(b, 4)))
+    return out
+
+
 def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
-                watermark=None, cap_pct=None):
+                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
     watermark: {path,size,pos,opacity,start,duration} burned in last, so it can be changed later by re-rendering.
     cap_pct: caption height as a percent of the frame measured from the bottom (None = automatic).
+    dead_air: take out pauses where nobody is talking (jump cuts). report, a dict, is filled with what was taken out:
+    {"pieces", "cuts", "removed", "length"} (cuts = 0 when nothing was cut).
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
     layout = layout if layout in LAYOUTS else "auto"
     if layout == "original":
@@ -624,7 +849,24 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             layout = "blur"
     if layout == "split" and not cam:
         layout = "blur"
-    base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
+    pieces = None
+    if dead_air and info["audio"]:
+        db = loudness(video, cut_start, dur, cancel)
+        if db is not None:
+            fps = min(info["fps"], 30.0) if info["fps"] >= 10 else 30.0
+            pieces = dead_air_plan(db, words, cut_start)
+            pieces = snap_pieces(pieces, cut_start, fps) if pieces else None
+    out_len = sum(b - a for a, b in pieces) if pieces else dur
+    if report is not None:
+        report.update(pieces=pieces or [], cuts=max(0, len(pieces) - 1) if pieces else 0,
+                      removed=round(dur - out_len, 2), length=round(out_len, 2))
+    if pieces:
+        vcut, acut = jumpcut_graph(pieces, cut_start, fps, True, has_filter("loudnorm"))
+        base = vcut + ";" + vertical_graph(layout, fx, False, cam, (info["w"], info["h"]), src="[vin]") + ";" + acut
+        words, cap_start = remap_words(words, pieces), 0.0
+    else:
+        base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
+        cap_start = cut_start
 
     cards = [c for c in (cards or []) if card_text(c.get("text", ""))]
     use_caps = bool(has_filter("ass") and ((captions and words) or cards))
@@ -635,22 +877,27 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             mv = int(SPLIT_BOT * 0.4) if layout == "split" else None
             if cap_pct is not None:
                 mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
-            build_ass(words if captions else [], cut_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None)
+            build_ass(words if captions else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
+                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None,
+                      style=cap_style or "bold", size_pct=cap_size)
             graph = base + ";[base]ass=subs.ass[v0]"
         else:
             graph = base + ";[base]null[v0]"
         wm_in = []
         if watermark and Path(watermark["path"]).exists():
             wm_in = ["-loop", "1", "-i", str(Path(watermark["path"]).resolve())]
-            graph += ";" + watermark_filter(watermark, dur)
+            graph += ";" + watermark_filter(watermark, out_len)
         else:
             graph += ";[v0]null[v]"
-        af = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if has_filter("loudnorm") else []
+        if pieces:          # the sound went through the jump cuts (and loudness) inside the graph
+            amap, af = ["-map", "[aout]"], []
+        else:
+            amap = ["-map", "0:a?"]
+            af = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if has_filter("loudnorm") else []
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
             cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in,
-                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", *enc, *af,
+                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
                 run(cmd, cwd=td, cancel=cancel)

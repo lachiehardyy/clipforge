@@ -1,3 +1,34 @@
+2026-12-14 04 - New dashboard, dead air removal, Viral Judge, quality check, campaigns, publishing modes, footage permission, and faster link reading.
+- A new dark dashboard with 12 pages: Overview, Live Creators, Creator Management, Detected Videos, Clip Opportunities, Clip Editor, Review Queue, Campaign Manager, Social Intelligence, Performance Analytics, Publishing and Settings. It updates live while it is open. The old screens are still at /classic.
+- Viral Judge: every clip gets hook (40%), engagement (25%), viral (20%) and trend (15%) scores with a reason for each, the strongest hook line and when it lands, the best length, layout and caption style, who it appeals to, its weaknesses, and Publish / Review first / Skip. It is an estimate, never a promise of views.
+- Quality check after every render: size, video and audio format, length, black screen, silence, distortion, caption safe area and words cut off. Technical faults are re-rendered automatically; clips that still fail stay out of the Review Queue.
+- Four caption styles (Bold, Gaming, Minimal, Word pop) with a size slider. Clips are 20–60 s by default (Settings). New settings: lowest score to review, most clips a day.
+- Social Intelligence: trends kept with their source and expiry date, the humour types in your clips, and a ranker that learns from your approve/reject decisions after 30 of them. Every version is kept and you can switch back.
+- Clip Results: record views, likes, watch time and earnings for posted clips.
+- Campaign Manager: paste a brief and ClipForge reads the payout, length, platforms and rules (showing the line each came from); match score for each clip; submissions with the 30-minute submit timer and a reminder; recorded and estimated earnings. ClipForge never joins or submits for you.
+- Publishing: three modes (Manual review is the default; Campaign automation is off and only posts when every check passes; Full manual never uploads), no accidental double posts, and automatic retries when the connection drops before an upload starts. Instagram is post-by-hand, with the reason shown.
+- Footage permission records replace the single tick box: basis (campaign or direct), source, evidence, dates, platforms, editing and campaigns. Nothing is processed or published without one in force, with alerts before expiry. Creators you had ticked keep working.
+- Finding streams now uses the official APIs where you have set them up: YouTube (your connected account or an API key), Twitch, and Kick (live status). Settings → Monitoring.
+- On M1/M2/M3 Macs you can switch speech-to-text to MLX Whisper, which runs on the Apple chip and is faster: Settings → Local AI → Install MLX Whisper (about 1 GB, runs in the background). If anything goes wrong it falls back to the old transcriber.
+- Live clipping (Live Creators page): stream from OBS into ClipForge, point it at the recording file OBS is writing, or a stream address you control. It keeps the last 10 minutes, clips strong moments from 20 s before to 15 s after the peak while you're live, and deletes the buffer when you stop.
+- Fetching footage from links is now off unless you switch it on per creator (and only with direct permission).
+- Your YouTube and TikTok sign-ins and secrets are stored encrypted (key in data/secret.key). Existing connections keep working.
+- Dead air removal: new clips now have the pauses where nobody is talking cut out, so they move faster. Each cut leaves a tiny breath (about a tenth of a second) on each side so it lands between words, and the last word still rings out at the end. Short natural pauses (under half a second) are left alone.
+- Loud moments with no words (a scream, a laugh, a big reaction) are kept. Silence and quiet background music are cut.
+- Captions, text cards and watermarks follow the cuts. Sound and picture stay in step at every cut.
+- Each clip shows how many jump cuts were made and how much dead air was removed, and its length is the finished length. Campaign length checks use the finished length too.
+- Turn it off for a project with "Remove dead air (jump cuts)" under Find clips, or for one clip in its Trim / extend editor. Clips made before this update keep their full length until you tick it there and re-render.
+- Note: cutting the pauses makes clips shorter than the length you picked (a 30 s clip with lots of pauses can come out at 20 s).
+- Tested on real Kick, Twitch and YouTube recordings: all six could be analysed without downloading the whole thing.
+- Fix: one of the three ways of reading a recording (range requests) failed on every Mac, because it needed a tool (ffprobe) that ClipForge's own ffmpeg doesn't include. It now uses ffmpeg alone.
+- YouTube is much faster to scan: ClipForge now reads YouTube's audio using the file's own table of contents, fetching just the bytes for each part. On a real 3½-hour replay the old way took about 5 minutes per 10 minutes of audio; this should take seconds. If it can't be used, the old ways are still there as backups.
+- YouTube: ClipForge now also glances at the picture while it scans (it used to only listen), using YouTube's tiny 144p copy and reading just a few seconds of it around each moment. "Test a link" now checks this too.
+- Fix: looking up a link could occasionally hang for 20+ minutes when the site stalled. ClipForge now gives up after 2½ minutes and tries the look-up again (up to 3 times) instead of freezing the project. The daily creator check gets the same 2-minute limit per channel.
+- YouTube clips now fetch less: the picture comes in small pieces and the sound from its own file, read the same fast way, instead of streaming a bigger stretch through ffmpeg.
+- No more 20-minute stalls: if reading part of a recording takes far too long, ClipForge gives up on that way and uses the next one.
+- Less data: the deeper second look at a moment now reuses the audio the first scan already fetched instead of downloading it again (on a real Twitch test that was 16 MB saved per 10 minutes).
+- Kick: installs the small add-on yt-dlp uses to look like a normal browser, so Kick is less likely to block it. (The update takes a minute longer while it installs.)
+
 2026-12-14 02 - Kick test results: fix the backup download method, clearer "Test a link".
 - Fix: the yt-dlp backup method said "ffmpeg is not installed" on Macs without ffmpeg, even though ClipForge has its own copy. It now finds it.
 - The ffmpeg backup for streams now accepts any segment file type (a guess at the Kick failure, not confirmed).
