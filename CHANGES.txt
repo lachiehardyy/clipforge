@@ -4,6 +4,8 @@
 - YouTube is much faster to scan: ClipForge now reads YouTube's audio using the file's own table of contents, fetching just the bytes for each part. On a real 3½-hour replay the old way took about 5 minutes per 10 minutes of audio; this should take seconds. If it can't be used, the old ways are still there as backups.
 - YouTube: ClipForge now also glances at the picture while it scans (it used to only listen), using YouTube's tiny 144p copy and reading just a few seconds of it around each moment. "Test a link" now checks this too.
 - Fix: looking up a link could occasionally hang for 20+ minutes when the site stalled. ClipForge now gives up after 2½ minutes and tries the look-up again (up to 3 times) instead of freezing the project. The daily creator check gets the same 2-minute limit per channel.
+- YouTube clips now fetch less: the picture comes in small pieces and the sound from its own file, read the same fast way, instead of streaming a bigger stretch through ffmpeg.
+- No more 20-minute stalls: if reading part of a recording takes far too long, ClipForge gives up on that way and uses the next one.
 - Less data: the deeper second look at a moment now reuses the audio the first scan already fetched instead of downloading it again (on a real Twitch test that was 16 MB saved per 10 minutes).
 - Kick: installs the small add-on yt-dlp uses to look like a normal browser, so Kick is less likely to block it. (The update takes a minute longer while it installs.)
 

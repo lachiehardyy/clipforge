@@ -430,6 +430,47 @@ class Source:
                 time.sleep(min(0.4 * 2 ** i, 4))
         raise IOError(f"download failed after 4 tries: {last}")
 
+    def _index_piece(self, which, t0, t1, path, kind, cancel=None):
+        """Write the file's header plus the bytes covering [t0, t1] (by byte_index) to `path`. -> the piece's start time.
+        Read it through a pipe: its internal offsets refer to the original file."""
+        ix = self._media_index(which)
+        st, a, b = ix.span(t0, t1)
+        f = self.fmt(which)
+        with open(path, "wb") as fh:
+            fh.write(ix.init)
+            pos, end = a, (b or ix.size)
+            while pos < end:
+                if cancel and cancel():
+                    raise engine.Cancelled()
+                data, _ = self._range(f, pos, min(pos + self.RANGE_CHUNK, end), kind)
+                if not data:
+                    break
+                fh.write(data)
+                pos += len(data)
+        return st
+
+    def _audio_track(self, which, t0, t1, work, kind, cancel):
+        """The separate audio of a video-only rendition for [t0, t1], as a local file. -> (path, its start time)"""
+        f = self.fmt(which)
+        work = Path(work)
+        work.mkdir(parents=True, exist_ok=True)
+        if f["protocol"] == "hls":
+            return self._hls_local(which, t0, t1, work, kind, cancel)[:2]
+        if (f.get("ext") or "") in ("webm", "m4a", "mp4", "weba"):
+            try:
+                piece, out = work / "piece", work / "a.mka"
+                st = self._index_piece(which, t0, t1, piece, kind, cancel)
+                with open(piece, "rb") as fin:
+                    engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", "pipe:0", "-ss", f"{max(0.0, t0 - st):.3f}",
+                                "-t", f"{t1 - t0:.3f}", "-vn", "-c:a", "copy", str(out)], cancel=cancel, stdin=fin)
+                return out, max(t0, st)
+            except engine.Cancelled:
+                raise
+            except Exception:
+                pass
+        cut, c0 = self._remote_cut([f], t0, t1, work / "a.mkv", audio_only=True, cancel=cancel)
+        return cut, c0
+
     def _media_index(self, which):
         """The file's own time -> byte map (WebM Cues / MP4 sidx), read once from the head (and, for WebM with the index
         at the end, the index element itself)."""
@@ -568,23 +609,9 @@ class Source:
             self.meter.add(kind, int((f.get("tbr") or 128) * 1000 / 8 * (t1 - t0 + 4)), exact=False)
             return {"method": m, "bytes": 0, "start": max(t0, c0)}
         if m == "byte_index":
-            ix = self._media_index("audio")
-            st, a, b = ix.span(t0, t1)
-            f = self.fmt("audio")
             with tempfile.TemporaryDirectory() as td:
                 piece = Path(td) / "piece"
-                with open(piece, "wb") as fh:
-                    fh.write(ix.init)
-                    pos, end = a, (b or ix.size)
-                    while pos < end:
-                        if cancel and cancel():
-                            raise engine.Cancelled()
-                        n = min(self.RANGE_CHUNK, end - pos)
-                        data, _ = self._range(f, pos, pos + n, kind)
-                        fh.write(data)
-                        pos += len(data)
-                        if not data:
-                            break
+                st = self._index_piece("audio", t0, t1, piece, kind, cancel)
                 # fed through a pipe so ffmpeg reads the piece front to back and never follows the original file's offsets
                 with open(piece, "rb") as fin:
                     engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", "pipe:0", "-ss", f"{max(0.0, t0 - st):.3f}",
@@ -718,11 +745,14 @@ class Source:
                 aud = None
                 f = self.fmt(which)
                 if which == "final" and not f["audio"] and self.fmt("final_audio"):
-                    apl, a0, a1 = self._hls_local("final_audio", t0, t1, Path(td) / "a", kind, cancel)
-                    aud = (apl, a0)
+                    # the picture comes in pieces; its sound may be another playlist or one plain file (YouTube)
+                    aud = self._audio_track("final_audio", s0, s1, Path(td) / "a", kind, cancel)
                 cmd = [engine.ffmpeg(), "-y", "-loglevel", "error", "-allowed_extensions", "ALL", "-i", str(pl)]
                 if aud:
-                    cmd += ["-ss", f"{s0 - aud[1]:.3f}" if s0 > aud[1] else "0", "-allowed_extensions", "ALL", "-i", str(aud[0])]
+                    hls_in = ["-allowed_extensions", "ALL"] if str(aud[0]).endswith(".m3u8") else []
+                    # line the sound up with the picture: skip its extra start, or delay it if it starts late
+                    sync = ["-ss", f"{s0 - aud[1]:.3f}"] if s0 >= aud[1] else ["-itsoffset", f"{aud[1] - s0:.3f}"]
+                    cmd += [*sync, *hls_in, "-i", str(aud[0])]
                     cmd += ["-map", "0:v:0", "-map", "1:a:0"]
                 cmd += ["-c", "copy", "-movflags", "+faststart", str(out)]
                 engine.run(cmd, cancel=cancel)
@@ -748,10 +778,19 @@ class Source:
 
     def _src_start(self, f):
         """The recording's own first timestamp (HLS/MPEG-TS starts at e.g. 1.4 s rather than 0)."""
+        key = "start:" + f["url"]
+        if key in self._idx:              # asked once per address: each ask opens the stream again
+            return self._idx[key]
         cmd = [engine.ffmpeg(), "-hide_banner", *self._hdr_args(f), *self._hls_in(f), "-i", f["url"]]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise IOError("the stream took more than a minute to say where it starts")
         m = re.search(r"start:\s*(-?[\d.]+)", r.stderr)
-        return float(m[1]) if m else 0.0
+        v = float(m[1]) if m else 0.0
+        with self._lock:
+            self._idx[key] = v
+        return v
 
     def _first_pts(self, path, stream="v:0"):
         """Timestamp (seconds) of the first packet of `stream` in a stream-copied cut. Uses ffmpeg alone: the ffmpeg bundled
@@ -788,7 +827,24 @@ class Source:
         else:
             cmd += ["-map", "0:v:0"] + (["-map", "1:a:0"] if len(fmts) > 1 else ["-map", "0:a:0?"]) + ["-c", "copy"]
         cmd += [str(out)]
-        engine.run(cmd, cancel=cancel)
+        # ffmpeg reading a remote file can crawl (YouTube once took 27 minutes for 20 s, then gave up): cap it, so the
+        # caller moves on to the next way of reading
+        limit = 60 + 2 * max(0.0, t1 - t0)
+        deadline, timed = time.time() + limit, []
+
+        def stop():
+            if cancel and cancel():
+                return True
+            if time.time() > deadline:
+                timed.append(1)
+                return True
+            return False
+        try:
+            engine.run(cmd, cancel=stop)
+        except engine.Cancelled:
+            if timed:
+                raise IOError(f"reading that part took more than {limit:.0f} s, so it was abandoned")
+            raise
         first = self._first_pts(out, "a:0" if audio_only else "v:0")
         return out, first - base
 

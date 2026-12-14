@@ -61,5 +61,41 @@ for name, ext in (("end.webm", "webm"), ("front.webm", "webm"), ("a.m4a", "m4a")
         check(f"{name}: fetched a small part of the file", rs.STATS["bytes"] < size * 0.1,
               f"{rs.STATS['bytes'] / 1e3:.0f} KB of {size / 1e6:.1f} MB in {rs.STATS['requests']} requests")
         check(f"{name}: meter equals what the server sent", s.meter.total() == rs.STATS["bytes"], f"{s.meter.total()} vs {rs.STATS['bytes']}")
+
+# YouTube-style footage: the picture as an HLS playlist without sound, the sound as one plain indexed file
+
+
+def flash_time(mp4):
+    r = subprocess.run([ff, "-loglevel", "error", "-i", str(mp4), "-vf", "scale=16:9,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    fr = np.frombuffer(r.stdout, dtype=np.uint8).reshape(-1, 144)
+    info = engine.probe_info(mp4)
+    hit = np.where(fr.mean(axis=1) > 235)[0]
+    return hit[0] / (info.get("fps") or 15) if len(hit) else None
+
+
+v = d / "v"
+if not (v / "index.m3u8").exists():
+    v.mkdir(exist_ok=True)
+    subprocess.run([ff, "-y", "-loglevel", "error", "-i", str(RIG / "full.mp4"), "-an", "-c:v", "copy", "-f", "hls", "-hls_time", "4",
+                    "-hls_playlist_type", "vod", "-hls_segment_filename", str(v / "seg_%05d.ts"), str(v / "index.m3u8")], check=True)
+for name, ext in (("a.m4a", "m4a"), ("end.webm", "webm")):
+    fin = {"id": "v", "url": f"http://127.0.0.1:{port}/byteindex/v/index.m3u8", "protocol": "hls", "height": 720, "tbr": 2500,
+           "video": True, "audio": False, "ext": "mp4", "headers": {}, "drm": False}
+    fa = {"id": "a", "url": f"http://127.0.0.1:{port}/byteindex/{name}", "protocol": "http", "height": None, "tbr": 64,
+          "video": False, "audio": True, "ext": ext, "headers": {}, "drm": False}
+    s = source.Source({"kind": "page", "url": "x", "key": "yt:" + name, "platform": "youtube", "duration": 1800,
+                       "fmts": {"final": fin, "final_audio": fa, "audio": fa}, "max_height": 1080})
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "c.mp4"
+        r = s.video_segment(1490, 1520, out)
+        ft = flash_time(out)
+        wav = Path(td) / "c.wav"
+        engine.run([ff, "-y", "-loglevel", "error", "-i", str(out), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+        bt = beep_time(wav)
+        check(f"footage with separate {ext} sound read by {r['method']}", r["method"] == "hls_segments", r["method"])
+        check(f"footage with separate {ext} sound: picture lands at 1500 s", ft is not None and abs(r["start"] + ft - 1500) < 0.2,
+              f"flash at {r['start'] + (ft or 0):.2f}")
+        check(f"footage with separate {ext} sound: sound in sync with picture", ft is not None and bt is not None and abs(bt - ft) < 0.1,
+              f"beep {bt}, flash {ft}")
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
