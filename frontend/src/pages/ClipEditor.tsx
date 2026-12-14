@@ -72,7 +72,7 @@ export default function ClipEditor() {
                   <Chip>{fmt(c.start)}–{fmt(c.end)} in source</Chip><Chip>{Math.round(c.jumpcut ? c.jumpcut.length : c.duration)}s</Chip>
                   {c.w && <Chip tone={c.w === 1080 && c.h === 1920 ? 'ok' : 'bad'}>{c.w}×{c.h}{c.w === 1080 && c.h === 1920 ? ' · 9:16' : ''}</Chip>}
                   {c.used && <Chip>{c.layout === 'auto' ? 'Auto → ' : ''}{LAYOUT_NAME[c.used] || c.used}</Chip>}
-                  {c.jumpcut && <Chip>{c.jumpcut.cuts} jump cuts · {(+c.jumpcut.removed).toFixed(1)}s removed</Chip>}
+                  {c.jumpcut && <Chip>{c.jumpcut.cuts} jump cut{c.jumpcut.cuts === 1 ? '' : 's'} · {(+c.jumpcut.removed).toFixed(1)}s removed</Chip>}
                   {c.qa === 'pass' && <Chip tone="ok">Meets campaign rules</Chip>}{c.qa === 'fail' && <Chip tone="bad">Needs fixes</Chip>}
                   <QCChip qc={c.qc} />
                 </div>

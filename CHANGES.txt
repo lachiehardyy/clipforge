@@ -1,4 +1,4 @@
-2026-12-14 03 - New dashboard, Viral Judge, quality check, campaigns, publishing modes and footage permission.
+2026-12-14 04 - New dashboard, dead air removal, Viral Judge, quality check, campaigns, publishing modes, footage permission, and faster link reading.
 - A new dark dashboard with 12 pages: Overview, Live Creators, Creator Management, Detected Videos, Clip Opportunities, Clip Editor, Review Queue, Campaign Manager, Social Intelligence, Performance Analytics, Publishing and Settings. It updates live while it is open. The old screens are still at /classic.
 - Viral Judge: every clip gets hook (40%), engagement (25%), viral (20%) and trend (15%) scores with a reason for each, the strongest hook line and when it lands, the best length, layout and caption style, who it appeals to, its weaknesses, and Publish / Review first / Skip. It is an estimate, never a promise of views.
 - Quality check after every render: size, video and audio format, length, black screen, silence, distortion, caption safe area and words cut off. Technical faults are re-rendered automatically; clips that still fail stay out of the Review Queue.

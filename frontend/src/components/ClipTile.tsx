@@ -25,6 +25,7 @@ export default function ClipTile({ c, onChange, showSource }: { c: Clip; onChang
           {showSource && c.platform && <Chip>{PLAT[c.platform] || c.platform}</Chip>}
           {c.campaign && <Chip tone="brand">{c.campaign}</Chip>}
           <Chip>{Math.round(c.jumpcut ? c.jumpcut.length : c.duration)}s</Chip>
+          {c.jumpcut && c.jumpcut.cuts > 0 && <Chip title="Pauses where nobody was talking were cut out">{c.jumpcut.cuts} jump cut{c.jumpcut.cuts === 1 ? '' : 's'}</Chip>}
           {c.used && <Chip>{LAYOUT_NAME[c.used] || c.used}</Chip>}
           {c.qa === 'fail' && <Chip tone="bad">Needs fixes</Chip>}
           {c.qc?.ok === false && <Chip tone="bad">Failed quality check</Chip>}
