@@ -12,7 +12,7 @@ Nothing listed as working depends on an API that ClipForge doesn't really call.
 | Encrypted secrets and sign-ins | Working | Fernet key in `data/secret.key`; tokens never sent to the browser. |
 | Link import (yt-dlp, stream-first) | Working, opt-in | Off by default; per creator and only with direct permission. |
 | Scout: monitoring via official APIs | Working, needs your keys | YouTube Data API (connected account or API key), Twitch Helix, Kick public API for live status. Kick has no API for past broadcasts, so Kick replays still come from the channel page (yt-dlp, opt-in). Falls back to yt-dlp listing without keys. Twitch EventSub not used: the daily scan plus live checks cover it. |
-| Live clipping from a rolling buffer (OBS/RTMP) | Not built | Stage 5. Clips are made from finished recordings and uploads. |
+| Live clipping from a rolling buffer | Working | OBS → ClipForge (RTMP), a recording file OBS is writing, or a stream address you control. 30 s pieces, last 10 min kept, clip = 20 s before to 15 s after the peak, buffer deleted on stop. Tested with a file feed (`devtools/test_live.py`); not yet tried with a real OBS. |
 | Transcription | Working | faster-whisper. MLX Whisper (Apple Silicon) not added yet. |
 | Content analyst, audio, visual agents | Working | Stream-first stage 2 agents. |
 | Hook detector | Working | Strongest line, time, why, payoff, delivers. |
@@ -33,4 +33,4 @@ Nothing listed as working depends on an API that ClipForge doesn't really call.
 | Publishing modes (manual review / campaign automation / full manual) | Working | Automation off by default and gated on 30+ learned decisions, joined campaign, permission, QC, verdict. |
 | Local AI page (Ollama status, models, test) | Working | Detects Ollama; never assumes a model is installed. |
 | Start / stop without Terminal | Working | Spotlight app to open; Settings → Quit to stop. First install still uses the installer. |
-| Tests | Working | `python -m pytest tests` (51 tests, platforms mocked) and `devtools/test_e2e.py` on the local rig (20 checks). |
+| Tests | Working | `python -m pytest tests` (52 tests, platforms mocked) and `devtools/test_e2e.py` on the local rig (20 checks). |

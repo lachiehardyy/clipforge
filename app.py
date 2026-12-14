@@ -603,6 +603,7 @@ def _media(rel, ctype, filename=None):
 api2.register(app, current_user, _clip_json, _project_json, DATA, _media)
 api3.register(app, current_user, _clip_json, _project_json, db.user_for_session, DATA)
 api4.register(app, current_user, DATA)
+api4.register_live(app, current_user, DATA)
 
 
 @app.get("/media/clip/{cid}")
@@ -825,7 +826,7 @@ def relocate(request: Request, user=Depends(current_user)):
     shutil.copyfile(APP_ROOT / "move_home.sh", script)
     subprocess.Popen(["bash", str(script), str(APP_ROOT), str(dest), str(PORT)], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    threading.Timer(0.8, lambda: os._exit(0)).start()
+    threading.Timer(0.8, _hard_exit).start()
     return {"ok": True, "to": str(dest)}
 
 
@@ -866,11 +867,20 @@ def launcher_install(request: Request, user=Depends(current_user)):
 
 # ------------------------------------------------------------ quit
 
+def _hard_exit():
+    try:
+        import live
+        live.stop_all()          # stop any live recorders first (os._exit skips the usual clean-up)
+    except Exception:
+        pass
+    os._exit(0)
+
+
 @app.post("/api/quit")
 def quit_app(request: Request):
     if request.headers.get("x-clipforge") != "1":
         raise HTTPException(403, "Not allowed.")
-    threading.Timer(0.6, lambda: os._exit(0)).start()
+    threading.Timer(0.6, _hard_exit).start()
     return {"ok": True}
 
 

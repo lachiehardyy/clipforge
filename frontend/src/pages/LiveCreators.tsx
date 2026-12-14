@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import LiveClipping from '../components/LiveClipping';
 import { creatorStatus, permissionChip, streamStatus } from '../components/creators';
 import { Chip, Empty, Loading, PageHeader } from '../components/ui';
 import { useData } from '../hooks/useData';
@@ -15,6 +16,7 @@ export default function LiveCreators() {
   return (
     <>
       <PageHeader title="Live Creators" sub="Live and offline status for everyone you monitor, their latest detected content and permission status. Status comes from each platform’s checks; it can only update while ClipForge is open." />
+      <LiveClipping creators={cs} />
       {!cs.length && <Empty>No creators yet. <Link className="text-brand-300" to="/creators">Add one in Creator Management</Link>.</Empty>}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {cs.map(c => (

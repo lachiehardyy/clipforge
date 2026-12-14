@@ -311,3 +311,72 @@ def register(app, current_user, data_dir):
             raise HTTPException(400, "Only a job waiting to try again can be cancelled.")
         db.update("publishes", jid, status="cancelled", next_try=None, message="Cancelled by you")
         return {"ok": True}
+
+
+def register_live(app, current_user, data_dir):
+    import re
+    import secrets
+    from pathlib import Path
+
+    import live
+    import permissions
+
+    db.x("UPDATE live_sessions SET state='stopped', message='Stopped when ClipForge closed.' WHERE state IN ('starting','live')")
+    PLATFORM_PAGE = re.compile(r"(youtube\.com|youtu\.be|twitch\.tv|kick\.com|tiktok\.com|instagram\.com)/", re.I)
+
+    def sess_json(r):
+        return {**{k: r[k] for k in ("id", "kind", "source", "creator_id", "threshold", "state", "message", "clips", "created", "updated")},
+                "running": live.running(r["id"])}
+
+    @app.get("/api/live")
+    def live_list(user=Depends(current_user)):
+        return [sess_json(r) for r in db.q("SELECT * FROM live_sessions WHERE user_id=? ORDER BY id DESC LIMIT 20", (user["id"],))]
+
+    @app.post("/api/live")
+    async def live_start(request: Request, user=Depends(current_user)):
+        b = await request.json()
+        kind = b.get("kind")
+        source = str(b.get("source") or "").strip()
+        cid = b.get("creator_id")
+        if cid:
+            cr = db.q("SELECT * FROM creators WHERE id=? AND user_id=?", (int(cid), user["id"]), one=True)
+            if not cr:
+                raise HTTPException(404, "Creator not found.")
+            ok, why, _ = permissions.check(cr["id"], campaign_id=cr["campaign_id"])
+            if not ok:
+                raise HTTPException(400, why)
+        elif not b.get("own"):
+            raise HTTPException(400, "Confirm this is your own stream, or pick a creator you have permission for.")
+        if kind == "file":
+            p = Path(source).expanduser()
+            if not p.is_file():
+                raise HTTPException(400, "That file doesn't exist. Use the full path of the recording OBS is writing.")
+            source = str(p)
+        elif kind == "url":
+            if not re.match(r"^(https?|rtmps?|srt)://", source, re.I):
+                raise HTTPException(400, "Paste a stream address starting with https://, rtmp:// or srt://.")
+            if PLATFORM_PAGE.search(source):
+                raise HTTPException(400, "That is a platform page, not a stream address you control. ClipForge doesn't pull video "
+                                         "out of YouTube, Twitch or Kick pages. Use OBS → ClipForge instead.")
+        elif kind == "rtmp_listen":
+            source = f"rtmp://127.0.0.1:{int(b.get('port') or 1935)}/live/{secrets.token_hex(6)}"
+        else:
+            raise HTTPException(400, "Pick where the live feed comes from.")
+        try:
+            thr = int(max(40, min(95, float(b.get("threshold") or 65))))
+        except (TypeError, ValueError):
+            thr = 65
+        if sum(1 for r in db.q("SELECT id FROM live_sessions WHERE user_id=? AND state IN ('starting','live')", (user["id"],))
+               if live.running(r["id"])) >= 2:
+            raise HTTPException(400, "Two live sessions are already running. Stop one first.")
+        sid = live.start(user["id"], kind, source, int(cid) if cid else None, thr, data_dir)
+        return sess_json(db.q("SELECT * FROM live_sessions WHERE id=?", (sid,), one=True))
+
+    @app.post("/api/live/{sid}/stop")
+    def live_stop(sid: int, user=Depends(current_user)):
+        r = db.q("SELECT * FROM live_sessions WHERE id=? AND user_id=?", (sid, user["id"]), one=True)
+        if not r:
+            raise HTTPException(404, "Session not found.")
+        if not live.stop(sid):
+            db.update("live_sessions", sid, state="stopped")
+        return {"ok": True}

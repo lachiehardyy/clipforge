@@ -75,10 +75,19 @@ def _m4_intel_campaigns_publishing():
                             ("updated", "REAL")))
 
 
+def _m5_live():
+    db.x("""CREATE TABLE IF NOT EXISTS live_sessions(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT, source TEXT, creator_id INTEGER, threshold INTEGER,
+        state TEXT, message TEXT, clips INTEGER DEFAULT 0, created REAL, updated REAL)""")
+    # sessions that were running when the app last stopped are over
+    db.x("UPDATE live_sessions SET state='stopped', message='Stopped when ClipForge closed.' WHERE state IN ('starting','live')")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
-               _m4_intel_campaigns_publishing)]
+               _m4_intel_campaigns_publishing),
+              (5, "live clipping sessions", _m5_live)]
 
 
 def migrate():
