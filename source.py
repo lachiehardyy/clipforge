@@ -824,27 +824,16 @@ RESOLVE_LIMIT = 150    # seconds; a normal look-up takes 5-15 s
 
 
 def _extract_page(url, limit=RESOLVE_LIMIT):
-    """yt-dlp's look-up of a page, with an overall time limit. One stalled request inside yt-dlp once held a real YouTube
-    look-up for 21 minutes (the same link took 7 s straight after), so a stuck look-up is abandoned and reported as a
-    network problem: the job's normal retry then tries again."""
-    import yt_dlp
-    box = {}
-
-    def go():
-        try:
-            with yt_dlp.YoutubeDL(engine._ydl_base({"skip_download": True})) as ydl:
-                box["d"] = ydl.extract_info(url, download=False)
-        except BaseException as e:      # noqa: BLE001  (handed back to the caller below)
-            box["e"] = e
-    t = threading.Thread(target=go, daemon=True, name="resolve")
-    t.start()
-    t.join(limit)
-    if t.is_alive():
+    """yt-dlp's look-up of a page, time-limited: a stuck look-up becomes a "network" error so the job retries it."""
+    try:
+        return engine.extract_limited(url, engine._ydl_base({"skip_download": True}), limit)
+    except TimeoutError:
         raise SourceError(f"The site took more than {limit // 60} minutes to answer, so ClipForge stopped waiting.", "network",
                           "Try again in a minute. If it keeps happening, the site may be blocking or rate-limiting.")
-    if "e" in box:
-        raise classify_error(engine._clean(box["e"]))
-    return box["d"]
+    except engine.Cancelled:
+        raise
+    except Exception as e:
+        raise classify_error(engine._clean(e))
 
 
 def _resolve_page(url, max_height):
