@@ -1,14 +1,14 @@
-import { ArrowRight, Bot, Clock, FlaskConical, Info, Megaphone, Sparkles, Star, TrendingUp, Users } from 'lucide-react';
+import { ArrowRight, Bot, Clock, FlaskConical, Info, Megaphone, MoveRight, NotebookPen, Sparkles, Star, TrendingUp, Users } from 'lucide-react';
 import { useState } from 'react';
 import { pad2, ProfileIcon } from '../components/profiles';
-import { Button, Card, Chip, ErrorText, Loading, Modal, Muted, PageHeader, Select, Textarea, cx } from '../components/ui';
+import { Button, Card, Chip, ErrorText, Field, Loading, Modal, Muted, PageHeader, Select, Textarea, cx } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { heat, PLAT } from '../services/format';
-import type { Campaign, ClipProfile, Creator, ProfileTry } from '../types';
+import type { Campaign, ClipProfile, Creator, LegacyProfile, ProfileTry } from '../types';
 
-type Lib = { profiles: ClipProfile[]; default: string; note: string };
+type Lib = { profiles: ClipProfile[]; default: string; note: string; legacy: LegacyProfile[]; priority_keys: Record<string, string> };
 const JUDGE: [string, string][] = [['hook', 'Hook'], ['engagement', 'Engagement'], ['viral', 'Viral'], ['trend', 'Trend']];
 const FINDER: [string, string][] = [['hook', 'Hook'], ['flow', 'Flow'], ['value', 'Value'], ['trend', 'Trend']];
 const STYLE: Record<string, string> = { laugh: 'Laughter', react: 'Big reactions', conflict: 'Conflict and drama', money: 'Money and stakes', genz: 'Gen Z slang', loud: 'Shouting and volume' };
@@ -54,6 +54,7 @@ function ProfileCard({ p, onOpen }: { p: ClipProfile; onOpen: () => void }) {
         {p.standard && <Chip tone="brand" title="ClipForge’s original behaviour, unchanged"><Star className="size-3" />Original</Chip>}
         {p.uses === 'campaign' && <Chip tone="ok" title="Uses the campaign’s brief and rules"><Megaphone className="size-3" />Campaigns</Chip>}
         {p.uses === 'trends' && <Chip tone="info" title="Uses the trends in Social Intelligence"><TrendingUp className="size-3" />Trends</Chip>}
+        {p.has_notes && <Chip tone="brand" title="You added your own instructions to this profile"><NotebookPen className="size-3" />Yours</Chip>}
       </div>
       <p className="relative mt-3 text-[13px] leading-relaxed text-zinc-400">{p.summary}</p>
       <div className="relative mt-3 flex flex-wrap gap-1.5">
@@ -70,7 +71,7 @@ function ProfileCard({ p, onOpen }: { p: ClipProfile; onOpen: () => void }) {
   );
 }
 
-function Detail({ p, creators, campaigns, onClose, reload }: { p: ClipProfile; creators: Creator[]; campaigns: Campaign[]; onClose: () => void; reload: () => void }) {
+function Detail({ p, creators, campaigns, keys, onClose, reload }: { p: ClipProfile; creators: Creator[]; campaigns: Campaign[]; keys: Record<string, string>; onClose: () => void; reload: () => void }) {
   const toast = useToast();
   const [who, setWho] = useState('');
   const assign = async () => {
@@ -127,6 +128,7 @@ function Detail({ p, creators, campaigns, onClose, reload }: { p: ClipProfile; c
           </section>
         </div>
 
+        <NotesEditor key={p.key + (p.notes?.updated || '')} p={p} keys={keys} reload={reload} />
         <section className="flex flex-col gap-2 border-t border-ink-700 pt-4">
           <H>Who uses it</H>
           {!p.creators.length && !p.campaigns.length && <Muted>No creator or campaign has picked this profile. It still scores every clip, and is used for any clip it fits best.</Muted>}
@@ -180,7 +182,62 @@ function TryIt({ className }: { className?: string }) {
   );
 }
 
-export default function ClipProfiles() {
+const LEVELS: [number, string][] = [[0, 'Ignore'], [1, 'Normal'], [2, 'High'], [3, 'Top priority']];
+
+/** Your own instructions for one profile: they only apply when a clip is scored as this profile. */
+function NotesEditor({ p, keys, reload }: { p: ClipProfile; keys: Record<string, string>; reload: () => void }) {
+  const toast = useToast();
+  const n = p.notes || { instructions: '', avoid: '', priorities: {} };
+  const [ins, setIns] = useState(n.instructions), [avoid, setAvoid] = useState(n.avoid), [busy, setBusy] = useState(false);
+  const [pri, setPri] = useState<Record<string, number>>(Object.fromEntries(Object.keys(keys).map(k => [k, n.priorities?.[k] ?? 1])));
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border p-4" style={{ borderColor: p.color + '40', background: p.color + '0a' }}>
+      <div><H>Your instructions for {p.name}</H>
+        <Muted className="-mt-1">Used whenever a clip is scored as {p.name}, on top of what the profile already looks for. The local AI reads them too.</Muted></div>
+      <Field label="What to look for" hint="(plain English)"><Textarea rows={3} maxLength={3000} value={ins} onChange={e => setIns(e.target.value)} placeholder="e.g. rage at the game, chat roasting him, anything with a big win" /></Field>
+      <Field label="What to avoid" hint="(one per line)"><Textarea rows={2} maxLength={1500} value={avoid} onChange={e => setAvoid(e.target.value)} placeholder={'menus and loading screens\ndonation reading'} /></Field>
+      <div className="grid gap-3 sm:grid-cols-4">{Object.entries(keys).map(([k, label]) => <Field key={k} label={label}><Select value={pri[k]} onChange={e => setPri({ ...pri, [k]: +e.target.value })} options={LEVELS} /></Field>)}</div>
+      <div><Button size="sm" variant="primary" busy={busy} onClick={async () => {
+        setBusy(true);
+        try { await api(`/api/clip-profiles/${p.key}/notes`, { method: 'PUT', body: { instructions: ins, avoid, priorities: pri } }); toast('Saved'); reload(); }
+        catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); }
+      }}>Save instructions</Button></div>
+    </section>
+  );
+}
+
+/** Saved instructions from before Clip Profiles, with a one-click move into a profile. */
+function LegacyMove({ legacy, profiles, reload }: { legacy: LegacyProfile[]; profiles: ClipProfile[]; reload: () => void }) {
+  const toast = useToast();
+  const [pick, setPick] = useState<Record<number, string>>(Object.fromEntries(legacy.map(l => [l.id, l.suggested])));
+  if (!legacy.length) return null;
+  return (
+    <Card className="mb-5 flex flex-col gap-3 border-amber-500/30 bg-amber-500/5">
+      <div className="flex items-center gap-2"><MoveRight className="size-4 text-amber-300" /><h2 className="font-semibold text-white">Move your saved instructions into a clip profile</h2></div>
+      <Muted>AI instructions now live inside the clip profiles. Pick the profile each one belongs to: its text, things to avoid and priorities join that profile and count whenever it judges a clip. Every profile still runs on every clip. Nothing you wrote is lost.</Muted>
+      {legacy.map(l => {
+        const to = profiles.find(x => x.key === pick[l.id]);
+        return (
+          <div key={l.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-ink-700 bg-ink-900/70 p-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-medium text-white">{l.name}</div>
+              <div className="truncate text-[12.5px] text-zinc-400" title={l.instructions}>{l.instructions || 'No written instructions'}</div>
+              {(l.creators.length + l.campaigns.length > 0) && <div className="mt-1 text-[11.5px] text-zinc-500">Used by {[...l.creators, ...l.campaigns].join(', ')}</div>}
+            </div>
+            <Select className="w-80" value={pick[l.id]} onChange={e => setPick({ ...pick, [l.id]: e.target.value })}
+              options={profiles.map(x => [x.key, `${pad2(x.number)} · ${x.name}${x.key === l.suggested ? ' (suggested)' : ''}`] as [string, string])} />
+            <Button size="sm" variant="primary" onClick={async () => {
+              try { await api(`/api/profiles/${l.id}/merge`, { method: 'POST', body: { key: pick[l.id] } }); toast(`Moved into ${to?.name}`); reload(); }
+              catch (ex) { toast((ex as Error).message, true); }
+            }}>Move into {to?.name}</Button>
+          </div>);
+      })}
+    </Card>
+  );
+}
+
+/** The whole library: on its own page, and as the Clip Profiles tab of Campaign Manager. */
+export function ProfileLibrary({ embedded }: { embedded?: boolean }) {
   const L = useData(() => api<Lib>('/api/clip-profiles'), [], false);
   const C = useData(() => api<Creator[]>('/api/creators'), [], false);
   const K = useData(() => api<Campaign[]>('/api/campaigns'), [], false);
@@ -191,18 +248,21 @@ export default function ClipProfiles() {
   const inUse = L.data.profiles.filter(x => x.creators.length + x.campaigns.length > 0).length;
   return (
     <>
-      <PageHeader title="Clip Profiles" sub="A library of specialised clipping profiles. Each one judges moments by what makes that kind of content work: a gaming clutch, a streamer’s reaction and a podcast quote are good for different reasons."
-        right={<div className="flex gap-2"><Chip tone="brand">{L.data.profiles.length} profiles</Chip><Chip>{inUse} in use</Chip></div>} />
+      {!embedded && <PageHeader title="Clip Profiles" sub="A library of specialised clipping profiles. Each one judges moments by what makes that kind of content work: a gaming clutch, a streamer’s reaction and a podcast quote are good for different reasons."
+        right={<div className="flex gap-2"><Chip tone="brand">{L.data.profiles.length} profiles</Chip><Chip>{inUse} in use</Chip></div>} />}
+      <LegacyMove legacy={L.data.legacy || []} profiles={L.data.profiles} reload={reload} />
       <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-ink-700 bg-ink-900/60 px-4 py-3 text-[13px] text-zinc-400">
         <span className="font-medium text-zinc-200">Every clip is scored by all {L.data.profiles.length} profiles. The score that counts:</span>
         {['Picked for the video', 'The creator’s', 'The campaign’s', 'The clip’s best fit'].map((s, i) => <span key={s} className="inline-flex items-center gap-2">{i > 0 && <ArrowRight className="size-3.5 text-zinc-600" />}<span className="rounded-md bg-ink-800 px-2 py-0.5 text-zinc-200">{s}</span></span>)}
-        <span className="text-zinc-500">First match wins. You only need to pick one to override the best fit: in Creator Management, Campaign Manager or when you add a video.</span>
+        <span className="text-zinc-500">First match wins. Open a profile to add your own instructions for it.</span>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {L.data.profiles.map(x => <ProfileCard key={x.key} p={x} onOpen={() => setOpen(x.key)} />)}
         <TryIt className="sm:col-span-2" />
       </div>
-      {p && <Detail p={p} creators={C.data || []} campaigns={K.data || []} onClose={() => setOpen(null)} reload={reload} />}
+      {p && <Detail p={p} creators={C.data || []} campaigns={K.data || []} keys={L.data.priority_keys} onClose={() => setOpen(null)} reload={reload} />}
     </>
   );
 }
+
+export default function ClipProfiles() { return <ProfileLibrary />; }

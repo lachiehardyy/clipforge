@@ -393,14 +393,59 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         crs = db.q("SELECT id, name, platform, clip_profile FROM creators WHERE user_id=?", (user["id"],))
         cps = db.q("SELECT id, name, clip_profile FROM campaigns WHERE user_id=?", (user["id"],))
         out = []
+        notes = clip_profiles.notes_for(user["id"])
         for p in clip_profiles.library():
+            p["notes"] = notes.get(p["key"]) or clip_profiles.note_json(None)
+            p["has_notes"] = clip_profiles.has_note(p["notes"])
             p["creators"] = [{"id": c["id"], "name": c["name"], "platform": c["platform"]} for c in crs if c["clip_profile"] == p["key"]]
             p["campaigns"] = [{"id": c["id"], "name": c["name"]} for c in cps if c["clip_profile"] == p["key"]]
             p["best_fit_clips"] = db.q("SELECT COUNT(*) AS n FROM clips k JOIN projects j ON j.id=k.project_id "
                                        "WHERE j.user_id=? AND k.judge LIKE ?", (user["id"], f'%"best_fit": "{p["key"]}"%'), one=True)["n"]
             out.append(p)
-        return {"profiles": out, "default": clip_profiles.DEFAULT,
+        legacy = []
+        for r in db.q("SELECT * FROM profiles WHERE user_id=? ORDER BY id", (user["id"],)):
+            j = profile_json(r)
+            j["suggested"] = clip_profiles.guess_for_text(f"{r['name']} {r['instructions']}")
+            j["creators"] = [c["name"] for c in db.q("SELECT name FROM creators WHERE profile_id=?", (r["id"],))]
+            j["campaigns"] = [c["name"] for c in db.q("SELECT name FROM campaigns WHERE profile_id=?", (r["id"],))]
+            legacy.append(j)
+        return {"profiles": out, "default": clip_profiles.DEFAULT, "legacy": legacy, "priority_keys": rules.PRIORITY_KEYS,
                 "note": "Every profile works without the local AI. With it, the AI gets the profile's own instructions as a second opinion."}
+
+    @app.put("/api/clip-profiles/{key}/notes")
+    async def save_clip_profile_notes(key: str, request: Request, user=Depends(current_user)):
+        """Your own instructions for one clip profile: what to look for, what to avoid, which kinds of moment count more."""
+        if key not in clip_profiles.BY_KEY:
+            raise HTTPException(404, "No such clip profile.")
+        b = await request.json()
+        pr = b.get("priorities") if isinstance(b.get("priorities"), dict) else {}
+        pr = {k: int(_num(v, 0, 3, 1)) for k, v in pr.items() if k in rules.PRIORITY_KEYS}
+        return clip_profiles.save_note(user["id"], key, str(b.get("instructions") or ""), str(b.get("avoid") or ""), pr)
+
+    @app.post("/api/profiles/{pid}/merge")
+    async def merge_profile(pid: int, request: Request, user=Depends(current_user)):
+        """Move saved instructions into a clip profile: the text, avoid list and priorities join that profile's own
+        instructions, creators and campaigns stop using the old entry, and the old entry is removed."""
+        old = _own("profiles", pid, user)
+        key = str((await request.json()).get("key") or "")
+        if key not in clip_profiles.BY_KEY:
+            raise HTTPException(400, "Pick a clip profile from the list.")
+        cur = clip_profiles.notes_for(user["id"]).get(key) or clip_profiles.note_json(None)
+        join = lambda a, b: "\n".join(x for x in ((a or "").strip(), (b or "").strip()) if x)
+        old_pr = rules._j(old["priorities"], {})
+        pr = {k: (cur["priorities"].get(k) if cur["priorities"].get(k, 1) != 1 else old_pr.get(k, 1)) for k in rules.PRIORITY_KEYS}
+        ins = cur["instructions"] if (old["instructions"] or "").strip() in cur["instructions"] else join(cur["instructions"], old["instructions"])
+        av = cur["avoid"] if (old["avoid"] or "").strip() in cur["avoid"] else join(cur["avoid"], old["avoid"])
+        note = clip_profiles.save_note(user["id"], key, ins, av, pr)
+        # creators and campaigns keep their clip profile pick (usually "auto": every profile runs on every clip);
+        # the moved instructions now count whenever this profile judges a clip
+        moved = {"creators": 0, "campaigns": 0}
+        for table in ("creators", "campaigns"):
+            for r in db.q(f"SELECT id FROM {table} WHERE profile_id=? AND user_id=?", (pid, user["id"])):
+                db.update(table, r["id"], profile_id=None)
+                moved[table] += 1
+        db.x("DELETE FROM profiles WHERE id=?", (pid,))
+        return {"ok": True, "key": key, "notes": note, "moved": moved}
 
     @app.post("/api/clip-profiles/try")
     async def try_clip_profiles(request: Request, user=Depends(current_user)):

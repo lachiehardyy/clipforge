@@ -284,3 +284,80 @@ def test_old_clips_are_judged_by_every_profile(client):
 def test_auto_can_be_picked_explicitly(client):
     cr = client.post("/api/creators", json={"name": "autoc", "platform": "twitch"}).json()
     assert client.patch(f"/api/creators/{cr['id']}", json={"clip_profile": "auto"}).json()["clip_profile"] == "auto"
+
+
+# ---------------------------------------------------------------- your own instructions inside each clip profile
+
+def test_notes_shape_only_their_own_profile():
+    base = scoring.parse_brief("")
+    note = {"instructions": "Look for speedrun world records.", "avoid": "gambling", "priorities": {"laugh": 3}}
+    briefs = clip_profiles.briefs_for(base, None, {"gaming": note})
+    g, e = briefs["gaming"], briefs["education"]
+    assert "speedrun world records" in g["text"] and "speedrun world records" not in (e.get("text") or "")
+    assert "gambling" in " ".join(g["avoid"]) and "gambling" not in " ".join(e["avoid"])
+    assert g["style"].get("laugh", 1) > e["style"].get("laugh", 1)
+    # no notes: the same as before notes existed
+    assert clip_profiles.briefs_for(base, None, {})["gaming"] == clip_profiles.briefs_for(base, None)["gaming"]
+
+
+def test_save_and_read_notes(client):
+    r = client.put("/api/clip-profiles/podcast/notes", json={"instructions": "Prefer guests over the host.", "avoid": "ads",
+                                                              "priorities": {"conflict": 2, "made-up": 3}})
+    assert r.status_code == 200 and r.json()["priorities"] == {"conflict": 2}
+    lib = {p["key"]: p for p in client.get("/api/clip-profiles").json()["profiles"]}
+    assert lib["podcast"]["has_notes"] and lib["podcast"]["notes"]["instructions"] == "Prefer guests over the host."
+    assert not lib["gaming"]["has_notes"]
+    assert client.put("/api/clip-profiles/nope/notes", json={}).status_code == 404
+    uid = me(client)
+    assert clip_profiles.notes_for(uid)["podcast"]["avoid"] == "ads"
+
+
+def test_old_instructions_show_up_and_move_into_a_clip_profile(client):
+    p = client.post("/api/profiles", json={"name": "Gaming clutches", "instructions": "Clutch plays, headshots and wins.",
+                                           "avoid": "lobby waiting", "priorities": {"react": 3}}).json()
+    cr = client.post("/api/creators", json={"name": "fps1", "platform": "twitch"}).json()
+    client.patch(f"/api/creators/{cr['id']}", json={"profile_id": p["id"]})
+    k = client.post("/api/campaigns", json={"name": "FPS camp", "profile_id": p["id"], "clip_profile": "rewards"}).json()
+    lib = client.get("/api/clip-profiles").json()
+    old = next(x for x in lib["legacy"] if x["id"] == p["id"])
+    assert old["suggested"] == "gaming" and old["creators"] == ["fps1"] and old["campaigns"] == ["FPS camp"]
+    assert "react" in lib["priority_keys"]
+
+    r = client.post(f"/api/profiles/{p['id']}/merge", json={"key": "gaming"}).json()
+    assert r["moved"] == {"creators": 1, "campaigns": 1}
+    n = r["notes"]
+    assert "Clutch plays" in n["instructions"] and n["avoid"] == "lobby waiting" and n["priorities"]["react"] == 3
+    assert db.q("SELECT 1 FROM profiles WHERE id=?", (p["id"],)) == []
+    c = db.q("SELECT profile_id, clip_profile FROM creators WHERE id=?", (cr["id"],), one=True)
+    assert c["profile_id"] is None and not c["clip_profile"]           # still every profile (auto)
+    kc = db.q("SELECT profile_id, clip_profile FROM campaigns WHERE id=?", (k["id"],), one=True)
+    assert kc["profile_id"] is None and kc["clip_profile"] == "rewards"  # its own pick is kept
+    assert not any(x["id"] == p["id"] for x in client.get("/api/clip-profiles").json()["legacy"])
+    # moving the same text twice does not duplicate it
+    p2 = client.post("/api/profiles", json={"name": "again", "instructions": "Clutch plays, headshots and wins."}).json()
+    n2 = client.post(f"/api/profiles/{p2['id']}/merge", json={"key": "gaming"}).json()["notes"]
+    assert n2["instructions"].count("Clutch plays") == 1
+    assert client.post(f"/api/profiles/{p2['id']}/merge", json={"key": "gaming"}).status_code == 404
+    p3 = client.post("/api/profiles", json={"name": "x"}).json()
+    assert client.post(f"/api/profiles/{p3['id']}/merge", json={"key": "bad"}).status_code == 400
+
+
+def test_scoring_uses_your_notes(client, monkeypatch):
+    import intel
+    import pipeline
+    monkeypatch.setattr(scoring, "get_trends", lambda *a, **k: [])
+    monkeypatch.setattr(intel, "sync_google", lambda *a, **k: None)
+    uid = me(client)
+    client.put("/api/clip-profiles/gaming/notes", json={"instructions": "Look for speedrun world records."})
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, created, options) VALUES(?,?,?,?,?,?,?)",
+               (uid, "v", "x", "file", "done", time.time(), "{}"))
+    words = clip_profiles._fake_words(" ".join([SAMPLES["gaming"]] * 6))
+    _c, _tl, brief, _lo, _hi = pipeline.score_pool(pid, words, None, {"target": 30}, {}, 0, words[-1]["e"])
+    assert "speedrun world records" in brief["_by_profile"]["gaming"]["text"]
+    assert "speedrun world records" not in (brief["_by_profile"]["education"].get("text") or "")
+
+
+def test_migration_8_creates_the_notes_table():
+    import schema
+    assert any(m[0] == 8 for m in schema.MIGRATIONS)
+    assert db.q("SELECT name FROM sqlite_master WHERE name='clip_profile_notes'")

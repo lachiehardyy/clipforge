@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { PosPicker } from '../components/clipPanels';
-import { ProfileChip, ProfileSelect } from '../components/profiles';
+import { AUTO_LABEL, ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Check, Chip, Collapse, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Seg, Tabs, Textarea } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api, lookups } from '../services/api';
-import type { BriefAnalysis, Campaign, Creator, Lookups, Profile, Watermark } from '../types';
+import type { BriefAnalysis, Campaign, Creator, Lookups, Watermark } from '../types';
 import { Submissions, Matches } from '../components/campaignParts';
+import { ProfileLibrary } from './ClipProfiles';
 
 const blank: Partial<Campaign> = { name: '', url: '', start_date: '', end_date: '', platforms: '', min_len: 0, max_len: 0, attribution: '', hashtags: '', editing: '', restrictions: '', instructions: '', active: 1, creators: [] };
 
@@ -51,8 +52,8 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
         <Field label="Clip length (s)"><div className="flex items-center gap-2"><Input type="number" min={0} max={600} value={f.min_len} onChange={set('min_len')} placeholder="min" /><Input type="number" min={0} max={600} value={f.max_len} onChange={set('max_len')} placeholder="max" /></div></Field></div>
       <div className="grid gap-3 md:grid-cols-2"><Field label="Mandatory hashtags and tags"><Input value={f.hashtags} onChange={set('hashtags')} placeholder="#creator #contentrewards" /></Field><Field label="Required caption / disclosure"><Input value={f.attribution} onChange={set('attribution')} placeholder="e.g. Credit @creator in the caption" /></Field></div>
       <div className="grid gap-3 md:grid-cols-2"><Field label="Watermark"><Select value={f.watermark_id} onChange={set('watermark_id')} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
-        <Field label="Instruction profile"><Select value={f.profile_id} onChange={set('profile_id')} options={[['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field></div>
-      <ProfileSelect value={f.clip_profile} onChange={v => setF({ ...f, clip_profile: v })} profiles={L.clipProfiles} inherit="Viral Moments (the default)"
+        {L.profiles.length > 0 && <Field label="Old instruction profile" hint="(move it into a Clip Profile on the Clip Profiles tab)"><Select value={f.profile_id} onChange={set('profile_id')} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}</div>
+      <ProfileSelect value={f.clip_profile} onChange={v => setF({ ...f, clip_profile: v })} profiles={L.clipProfiles} inherit={AUTO_LABEL}
         hint="(used for this campaign's creators unless a creator has their own)" />
       <Field label="Editing requirements" hint="(listed on each clip to confirm)"><Textarea rows={2} value={f.editing} onChange={set('editing')} placeholder='e.g. "captions required, 9:16 only, no music"' /></Field>
       <Field label="Content restrictions" hint="(also steers the AI away)"><Textarea rows={2} value={f.restrictions} onChange={set('restrictions')} placeholder='e.g. "no gambling, no profanity in the first 3 seconds"' /></Field>
@@ -86,25 +87,6 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
       <div className="flex gap-2"><Button variant="primary" onClick={save}>{isNew ? 'Create campaign' : 'Save campaign'}</Button>
         {!isNew && <Button variant="quiet" onClick={async () => { await api('/api/campaigns/' + c!.id, { method: 'PATCH', body: { active: !c!.active } }); reload(); }}>{c!.active ? 'Mark inactive' : 'Mark active'}</Button>}
         {!isNew && <Button variant="danger" onClick={async () => { if (!confirm('Delete this campaign? Clips already made are kept.')) return; await api('/api/campaigns/' + c!.id, { method: 'DELETE' }); reload(); }}>Delete</Button>}</div>
-    </div>
-  );
-}
-
-const LEVELS: [number, string][] = [[0, 'Ignore'], [1, 'Normal'], [2, 'High'], [3, 'Top priority']];
-function ProfileEditor({ p, keys, reload }: { p: Profile | null; keys: Record<string, string>; reload: () => void }) {
-  const toast = useToast();
-  const [name, setName] = useState(p?.name || ''), [ins, setIns] = useState(p?.instructions || ''), [avoid, setAvoid] = useState(p?.avoid || '');
-  const [pri, setPri] = useState<Record<string, number>>(Object.fromEntries(Object.keys(keys).map(k => [k, p?.priorities?.[k] ?? 1])));
-  const [err, setErr] = useState('');
-  return (
-    <div className="flex flex-col gap-3">
-      <Field label="Profile name"><Input value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="e.g. Chaos and funny reactions" /></Field>
-      <Field label="What to look for" hint="(plain English)"><Textarea rows={4} maxLength={3000} value={ins} onChange={e => setIns(e.target.value)} placeholder="Unexpected, funny moments; strong openings; clear payoff." /></Field>
-      <Field label="What to avoid" hint="(one per line)"><Textarea rows={3} maxLength={1500} value={avoid} onChange={e => setAvoid(e.target.value)} placeholder={'long introductions\ndonation reading'} /></Field>
-      <div className="grid gap-3 sm:grid-cols-4">{Object.entries(keys).map(([k, label]) => <Field key={k} label={label}><Select value={pri[k]} onChange={e => setPri({ ...pri, [k]: +e.target.value })} options={LEVELS} /></Field>)}</div>
-      <ErrorText>{err}</ErrorText>
-      <div className="flex gap-2"><Button variant="primary" onClick={async () => { setErr(''); try { await api(p ? '/api/profiles/' + p.id : '/api/profiles', { method: p ? 'PATCH' : 'POST', body: { name, instructions: ins, avoid, priorities: pri } }); toast('Saved'); reload(); } catch (ex) { setErr((ex as Error).message); } }}>{p ? 'Save profile' : 'Create profile'}</Button>
-        {p && <Button variant="danger" onClick={async () => { if (!confirm('Delete this profile?')) return; await api('/api/profiles/' + p.id, { method: 'DELETE' }); reload(); }}>Delete</Button>}</div>
     </div>
   );
 }
@@ -157,7 +139,7 @@ export default function Campaigns() {
   return (
     <>
       <PageHeader title="Campaign Manager" sub="Content Rewards and other clipping campaigns: requirements, eligible creators, deadlines and the rules every clip is checked against. ClipForge never joins a campaign or accepts terms for you." />
-      <Tabs value={tab} onChange={setTab} items={[['campaigns', 'Campaigns'], ['submissions', 'Submissions & earnings'], ['instructions', 'AI instructions'], ['watermarks', 'Watermarks']]} />
+      <Tabs value={tab} onChange={setTab} items={[['campaigns', 'Campaigns'], ['submissions', 'Submissions & earnings'], ['instructions', 'Clip Profiles'], ['watermarks', 'Watermarks']]} />
       {tab === 'submissions' && <Submissions campaigns={L.data.campaigns} />}
       {tab === 'campaigns' && <div className="flex flex-col gap-3">
         <Card><Collapse open={!L.data.campaigns.length} title="New campaign"><CampaignEditor c={null} L={L.data} creators={creators.data} reload={reload} /></Collapse></Card>
@@ -166,9 +148,8 @@ export default function Campaigns() {
           <div className="mt-5 border-t border-ink-700 pt-4"><Matches campaign={c} /></div></Collapse></Card>)}
       </div>}
       {tab === 'instructions' && <div className="flex flex-col gap-3">
-        <Muted>An instruction profile tells the AI what “good” means. Instructions stack: profile → campaign → creator → the note you type for one video.</Muted>
-        <Card><Collapse open={!L.data.profiles.length} title="New profile"><ProfileEditor p={null} keys={L.data.priorityKeys} reload={reload} /></Collapse></Card>
-        {L.data.profiles.map(p => <Card key={p.id}><Collapse title={<span className="flex items-center gap-2"><span className="text-[15px] text-white">{p.name}</span>{p.used_by > 0 && <Chip>used by {p.used_by}</Chip>}</span>}><ProfileEditor p={p} keys={L.data!.priorityKeys} reload={reload} /></Collapse></Card>)}
+        <Muted>Every clip is scored by all of these profiles and uses its best fit, unless a video, creator or campaign picks one. Open a profile to add your own instructions, things to avoid and priorities: they shape every clip judged with it.</Muted>
+        <ProfileLibrary embedded />
       </div>}
       {tab === 'watermarks' && <div className="flex flex-col gap-3">
         <Card><Collapse open={!L.data.watermarks.length} title="New watermark"><WatermarkEditor w={null} reload={reload} /></Collapse></Card>

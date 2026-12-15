@@ -84,7 +84,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
         {!compact && L && (L.campaigns.length > 0 || L.profiles.length > 0) && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Campaign"><Select value={campaign} onChange={e => { setCampaign(e.target.value); const k = L.campaigns.find(x => String(x.id) === e.target.value); if (k?.profile_id && !profile) setProfile(String(k.profile_id)); }} options={[['', 'No campaign'], ...L.campaigns.filter(x => x.active).map(x => [x.id, x.name] as [number, string])]} /></Field>
-            <Field label="Instruction profile"><Select value={profile} onChange={e => setProfile(e.target.value)} options={[['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>
+            {L.profiles.length > 0 && <Field label="Old instruction profile"><Select value={profile} onChange={e => setProfile(e.target.value)} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}
           </div>
         )}
         {!compact && <Field label="What are you looking for?" hint="(optional)"><Textarea rows={2} maxLength={1500} value={brief} onChange={e => setBrief(e.target.value)} placeholder='e.g. "reactions to fans, loud funny moments, anything with money or a big loss. Skip donation reading."' /></Field>}
