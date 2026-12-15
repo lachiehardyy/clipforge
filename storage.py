@@ -1,0 +1,294 @@
+"""Keeps ClipForge's own storage small and tidy by itself, and keeps the Mac responsive while it works.
+
+What is kept, and for how long (each one can be changed in Settings > Storage & speed):
+  * Footage pieces: the short stretches of a stream fetched to make clips. Deleted a few hours after they were last
+    used (6 by default). If a clip is re-rendered later, its piece is fetched again from the same link.
+  * Rejected clips: their video is deleted 2 days after you reject them. The title, score, thumbnail and transcript
+    stay, so ClipForge keeps learning from your decision, and the clip can be rendered again if you change your mind.
+  * Posted clips: their video is deleted 14 days after it was last posted (and nothing is still waiting to post).
+    The post link, views and earnings records stay.
+  * A size limit (10 GB by default): when ClipForge's clips and footage go over it, the oldest footage goes first,
+    then the oldest posted and rejected clip videos. Clips you haven't reviewed yet, and approved clips that aren't
+    posted, are never deleted.
+  * The built-in AI's engine and models are not counted or touched: they are needed for every clip.
+
+Speed:
+  * ClipForge runs at low priority, so anything you are doing on the Mac comes first (it only uses spare power).
+  * On battery it works with fewer helpers at once, so it is gentler on the battery and the fans.
+"""
+import os
+import shutil
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import db
+
+DATA = None
+DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_days": "2", "posted_keep_days": "14",
+            "gentle_mode": "1"}
+KEYS = tuple(DEFAULTS)
+EVERY = 10 * 60          # tidy up every 10 minutes
+_lock = threading.Lock()
+_last = {"at": None, "freed": 0, "removed": {}}
+_started = False
+
+
+# ---------------------------------------------------------------- settings
+
+def settings():
+    """ClipForge has one storage folder, so the first account's settings apply to it."""
+    st = {}
+    try:
+        first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
+        if first:
+            st = db.get_settings(first["id"])
+    except Exception:
+        pass
+    out = {}
+    for k, d in DEFAULTS.items():
+        v = str(st.get(k) or "").strip()
+        out[k] = v if v != "" else d
+    return out
+
+
+def _num(st, k, lo=0.0, hi=1e9):
+    try:
+        return max(lo, min(hi, float(st.get(k))))
+    except (TypeError, ValueError):
+        return float(DEFAULTS[k])
+
+
+# ---------------------------------------------------------------- speed
+
+def be_gentle():
+    """Run the whole app (and every ffmpeg / AI helper it starts, which inherit this) at low priority. The Mac gives
+    ClipForge only the power nothing else wants, so the apps you're using stay fast. Can't be undone without a
+    restart, so it is applied once at start."""
+    if os.environ.get("CLIPFORGE_NICE") == "0" or settings().get("gentle_mode") == "0":
+        return False
+    try:
+        if os.getpriority(os.PRIO_PROCESS, 0) < 10:
+            os.nice(10 - os.getpriority(os.PRIO_PROCESS, 0))
+        return True
+    except Exception:
+        return False
+
+
+_batt = {"at": 0.0, "v": None}
+
+
+def on_battery():
+    """True when a Mac is running on battery (checked at most once a minute). False otherwise or when it can't tell."""
+    if sys.platform != "darwin":
+        return False
+    now = time.time()
+    if now - _batt["at"] > 60:
+        try:
+            import keepawake
+            ac = keepawake.on_charger()
+            _batt["v"] = (ac is False)
+        except Exception:
+            _batt["v"] = False
+        _batt["at"] = now
+    return bool(_batt["v"])
+
+
+def limit_workers(cfg):
+    """On battery, do one thing at a time (slower, but cool and quiet)."""
+    if settings().get("gentle_mode") != "0" and on_battery():
+        cfg = dict(cfg)
+        cfg["section_workers"] = 1
+        cfg["stage2_workers"] = 1
+        cfg["on_battery"] = True
+    return cfg
+
+
+# ---------------------------------------------------------------- measuring
+
+def _size(p):
+    p = Path(p)
+    try:
+        if p.is_file():
+            return p.stat().st_size
+        total = 0
+        for root, _dirs, files in os.walk(p):
+            for f in files:
+                try:
+                    total += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+        return total
+    except OSError:
+        return 0
+
+
+def usage():
+    """-> how much space ClipForge uses, by kind, in bytes."""
+    d = Path(DATA)
+    projects = d / "projects"
+    clips = sum(_size(p / "clips") for p in projects.iterdir() if p.is_dir()) if projects.exists() else 0
+    project_other = _size(projects) - clips
+    footage = _size(d / "cache" / "footage")
+    cache_other = _size(d / "cache") - footage + _size(d / "live")
+    ai = _size(d / "ai")
+    other = max(0, _size(d) - clips - project_other - footage - cache_other - ai)
+    st = settings()
+    cap = _num(st, "storage_cap_gb", 0, 10000) * 1e9
+    managed = clips + footage + cache_other + project_other
+    free = None
+    try:
+        free = shutil.disk_usage(str(d)).free
+    except Exception:
+        pass
+    return {"clips": clips, "footage": footage, "working": cache_other + project_other + other, "ai": ai,
+            "managed": managed, "total": managed + ai, "cap": int(cap), "disk_free": free,
+            "last_tidy": _last["at"], "last_freed": _last["freed"], "last_removed": _last["removed"],
+            "on_battery": on_battery(), "gentle": st.get("gentle_mode") != "0"}
+
+
+# ---------------------------------------------------------------- tidying
+
+def _busy():
+    """True while anything is being fetched or rendered, so footage in use is never pulled out from under it."""
+    try:
+        if db.q("SELECT id FROM projects WHERE status NOT IN ('done','error') LIMIT 1", one=True):
+            return True
+        if db.q("SELECT id FROM clips WHERE status IN ('queued','rendering') LIMIT 1", one=True):
+            return True
+        import pipeline
+        if pipeline._q.unfinished_tasks:
+            return True
+    except Exception:
+        return True
+    return False
+
+
+def _drop_footage(row):
+    (Path(DATA) / row["file"]).unlink(missing_ok=True)
+    db.x("DELETE FROM segments WHERE id=?", (row["id"],))
+    return row["bytes"] or 0
+
+
+def _clear_clip(c, why):
+    """Delete a clip's video files (current and older versions). Its details, thumbnail and transcript stay."""
+    freed = 0
+    vers = db.q("SELECT file, thumb FROM clip_versions WHERE clip_id=?", (c["id"],))
+    files = [c["file"]] + [v["file"] for v in vers] + [v["thumb"] for v in vers if v["thumb"] != c["thumb"]]
+    for f in {f for f in files if f}:
+        p = Path(DATA) / f
+        try:
+            freed += p.stat().st_size
+        except OSError:
+            pass
+        p.unlink(missing_ok=True)
+    db.x("DELETE FROM clip_versions WHERE clip_id=?", (c["id"],))
+    db.update("clips", c["id"], file=None, cleared=time.time(), cleared_why=why)
+    return freed
+
+
+def _posted_clips():
+    """Clips posted somewhere with nothing still waiting to post, oldest post first: [(clip, last_posted)]."""
+    rows = db.q("SELECT c.*, MAX(COALESCE(p.updated, p.created)) AS last_posted FROM clips c "
+                "JOIN publishes p ON p.clip_id=c.id AND p.status='done' "
+                "WHERE c.file IS NOT NULL AND c.cleared IS NULL AND NOT EXISTS (SELECT 1 FROM publishes q WHERE "
+                "q.clip_id=c.id AND q.status NOT IN ('done','skipped','failed','error','cancelled')) "
+                "GROUP BY c.id ORDER BY last_posted")
+    return rows
+
+
+def _rejected_clips():
+    for c in db.q("SELECT id FROM clips WHERE decision='rejected' AND decided IS NULL"):
+        db.update("clips", c["id"], decided=time.time())      # rejected before this existed: start the clock now
+    return db.q("SELECT * FROM clips WHERE decision='rejected' AND file IS NOT NULL AND cleared IS NULL "
+                "AND status NOT IN ('queued','rendering') ORDER BY decided")
+
+
+def tidy(force=False):
+    """One clean-up pass. -> {"freed": bytes, "removed": {kind: count}}"""
+    if not _lock.acquire(blocking=False):
+        return {"freed": 0, "removed": {}, "busy": True}
+    try:
+        st = settings()
+        now = time.time()
+        freed, removed = 0, {"footage": 0, "rejected": 0, "posted": 0}
+        busy = _busy()
+        # 1. footage nobody has used for a few hours
+        if not busy:
+            cut = now - _num(st, "footage_keep_hours", 0, 24 * 60) * 3600
+            for r in db.q("SELECT * FROM segments WHERE COALESCE(used, created) < ?", (cut,)):
+                freed += _drop_footage(r)
+                removed["footage"] += 1
+        # 2. rejected clips' videos
+        days = _num(st, "rejected_keep_days", 0, 3650)
+        if days > 0:
+            for c in _rejected_clips():
+                if (c["decided"] or now) < now - days * 86400:
+                    freed += _clear_clip(c, "rejected")
+                    removed["rejected"] += 1
+        # 3. posted clips' videos
+        days = _num(st, "posted_keep_days", 0, 3650)
+        if days > 0:
+            for c in _posted_clips():
+                if (c["last_posted"] or now) < now - days * 86400:
+                    freed += _clear_clip(c, "posted")
+                    removed["posted"] += 1
+        # 4. the size limit
+        cap = _num(st, "storage_cap_gb", 0, 10000) * 1e9
+        if cap > 0:
+            u = usage()["managed"]
+            if u > cap and not busy:
+                for r in db.q("SELECT * FROM segments ORDER BY COALESCE(used, created)"):
+                    if u <= cap:
+                        break
+                    b = _drop_footage(r)
+                    u -= b
+                    freed += b
+                    removed["footage"] += 1
+            if u > cap:
+                olds = [(c["last_posted"], c, "posted") for c in _posted_clips()] + \
+                       [(c["decided"] or now, c, "rejected") for c in _rejected_clips()]
+                for _t, c, why in sorted(olds, key=lambda x: x[0]):
+                    if u <= cap:
+                        break
+                    b = _clear_clip(c, why)
+                    u -= b
+                    freed += b
+                    removed[why] += 1
+        _last.update(at=now, freed=freed, removed=removed)
+        return {"freed": freed, "removed": removed}
+    finally:
+        _lock.release()
+
+
+def _loop():
+    time.sleep(90)       # let ClipForge finish starting up first
+    while True:
+        try:
+            tidy()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(EVERY)
+
+
+def hide_in_finder():
+    """The data folder is ClipForge's private storage: hide it in Finder so it doesn't clutter the ClipForge folder.
+    (Nothing moves; it is only marked hidden. ClipForge reads it as before.)"""
+    if sys.platform != "darwin":
+        return
+    try:
+        import subprocess
+        subprocess.run(["chflags", "hidden", str(DATA)], capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
+def init(data_dir):
+    global DATA, _started
+    DATA = Path(data_dir)
+    hide_in_finder()
+    if not _started:
+        _started = True
+        threading.Thread(target=_loop, daemon=True).start()

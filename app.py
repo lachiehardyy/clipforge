@@ -32,6 +32,7 @@ import orchestrator
 import pipeline
 import publish
 import publishing
+import storage
 import rules
 import updater
 
@@ -58,6 +59,8 @@ PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 DATA.mkdir(parents=True, exist_ok=True)
 db.init(DATA / "clipforge.db")
+storage.init(DATA)
+storage.be_gentle()          # low priority before any worker starts, so every helper inherits it
 pipeline.init(DATA)
 
 def _refresh_downloader():
@@ -96,7 +99,9 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
-                "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers"}
+                "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers",
+                # storage and speed (see storage.py)
+                *storage.KEYS}
 
 
 # ------------------------------------------------------------ auth
@@ -182,6 +187,17 @@ def get_settings(user=Depends(current_user)):
     return out
 
 
+@app.get("/api/storage")
+async def storage_usage(user=Depends(current_user)):
+    return {**await asyncio.to_thread(storage.usage), "settings": storage.settings()}
+
+
+@app.post("/api/storage/tidy")
+async def storage_tidy(user=Depends(current_user)):
+    r = await asyncio.to_thread(storage.tidy, True)
+    return {**r, **await asyncio.to_thread(storage.usage)}
+
+
 @app.put("/api/settings")
 async def put_settings(request: Request, user=Depends(current_user)):
     body = await request.json()
@@ -252,7 +268,7 @@ def _clip_json(c):
             "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
             "project_id": c.get("project_id"), "judge": _jload(c.get("judge")), "qc": _jload(c.get("qc")),
             "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size"), "dead_air": bool(c.get("dead_air")),
-            "jumpcut": _jload(c.get("jumpcut"))}
+            "jumpcut": _jload(c.get("jumpcut")), "cleared": bool(c.get("cleared")), "cleared_why": c.get("cleared_why")}
 
 
 def _jload(s):

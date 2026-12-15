@@ -202,7 +202,13 @@ def record_feedback(clip, user_id, verdict, reason=""):
              "VALUES(?,?,?,?,?,?,?,?,?)",
              (user_id, clip["id"], (p or {}).get("creator_id"), verdict, (reason or "")[:300],
               (clip.get("transcript") or "")[:4000], clip.get("subs") or "{}", clip.get("score"), time.time()))
-    db.update("clips", clip["id"], decision=verdict if verdict in ("approved", "rejected") else None)
+    db.update("clips", clip["id"], decision=verdict if verdict in ("approved", "rejected") else None,
+              decided=time.time() if verdict in ("approved", "rejected") else None)
+    if verdict != "rejected" and clip.get("cleared") and clip.get("cleared_why") == "rejected":
+        # changed your mind about a rejected clip whose video was removed to save space: make it again
+        import pipeline
+        db.update("clips", clip["id"], cleared=None, cleared_why=None, status="queued")
+        pipeline.submit(pipeline.render_clip_row, clip["id"])
 
 
 # ------------------------------------------------------------------ watermarks

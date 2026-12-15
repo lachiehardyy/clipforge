@@ -104,7 +104,8 @@ def init(path):
                              ("clips", "decision", "TEXT"), ("clips", "wm", "TEXT"), ("clips", "qa", "TEXT"),
                              ("clips", "checks", "TEXT"), ("clips", "cap_pos", "INTEGER"),
                              ("projects", "ingest", "TEXT"), ("projects", "stage", "TEXT"), ("clips", "candidate_id", "INTEGER"),
-                             ("clips", "dead_air", "INTEGER"), ("clips", "jumpcut", "TEXT")):
+                             ("clips", "dead_air", "INTEGER"), ("clips", "jumpcut", "TEXT"),
+                             ("clips", "decided", "REAL"), ("clips", "cleared", "REAL"), ("clips", "cleared_why", "TEXT")):
         try:
             x(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError:

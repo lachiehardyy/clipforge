@@ -43,8 +43,12 @@ export default function ClipEditor() {
   useEffect(() => { api('/api/features').then(f => setDeadAir(!!f.dead_air)).catch(() => {}); }, []);
   if (error) return <ErrorText>{error}</ErrorText>;
   if (!c) return <Loading />;
-  const ready = c.status === 'ready';
+  const ready = c.status === 'ready' && !c.cleared;
   const p = c.project;
+  async function bringBack() {
+    try { await api(`/api/clips/${c!.id}/render`, { method: 'POST', body: { start: c!.start, end: c!.end, layout: c!.layout, captions: c!.captions } }); toast('Making the video again. It takes a minute or two.'); reload(); }
+    catch (ex) { toast((ex as Error).message, true); }
+  }
   return (
     <>
       <Link to={p ? '/p/' + p.id : '/editor'} className="mb-4 inline-flex items-center gap-1 text-[13px] text-zinc-400 hover:text-white"><ArrowLeft className="size-4" />{p?.title || 'Back'}</Link>
@@ -52,6 +56,7 @@ export default function ClipEditor() {
         <div className="flex flex-col gap-4">
           <div className="relative overflow-hidden rounded-2xl border border-ink-700 bg-black">
             {ready ? <video ref={vid} key={c.version} className="aspect-[9/16] w-full object-contain" controls playsInline poster={c.has_thumb ? `/media/clipthumb/${c.id}?v=${c.version}` : undefined} src={`/media/clip/${c.id}?v=${c.version}`} />
+              : c.cleared ? <div className="grid aspect-[9/16] place-items-center p-6 text-center text-sm text-zinc-300"><div className="flex flex-col items-center gap-3"><span>This clip’s video was removed to save space ({c.cleared_why === 'posted' ? 'it was posted a while ago' : 'you rejected it'}). Its details are all still here.</span><Button variant="primary" onClick={bringBack}>Make the video again</Button></div></div>
               : <div className="grid aspect-[9/16] place-items-center p-6 text-center text-sm text-zinc-400">{c.status === 'error' ? <span className="text-red-300">Render failed: {c.error}</span> : c.status === 'rendering' ? 'Rendering… this page updates by itself.' : 'Waiting in line to render…'}</div>}
           </div>
           {ready && <div className="flex flex-wrap gap-2">

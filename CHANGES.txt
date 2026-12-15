@@ -1,3 +1,13 @@
+2026-12-15 13 - ClipForge now keeps its storage small and your Mac fast, by itself.
+- Clips and footage stay in ClipForge's own folder, which is now hidden in Finder. Nothing goes into Documents, Downloads or Desktop.
+- Every 10 minutes ClipForge tidies up: the short bits of stream fetched to make clips are deleted once they haven't been used for 6 hours, rejected clips' videos after 2 days, and posted clips' videos 2 weeks after posting.
+- Only the video file goes. The title, score, thumbnail, post links and results stay, and a "Make the video again" button brings any clip back. Approving a clip you'd rejected brings its video back by itself.
+- Clips you haven't reviewed, and approved clips waiting to be posted, are never deleted.
+- A 10 GB size limit for clips and footage. If it's reached, the oldest footage goes first, then the oldest posted and rejected videos.
+- ClipForge now works at low priority, so whatever you're doing on the Mac comes first. On battery it does one thing at a time to stay cool and save the battery.
+- See it all, and change any of it, under Settings > Storage & speed. "Clean up now" tidies up straight away.
+- Each clip now keeps its last 3 versions instead of 6, since each version is a whole video.
+
 2026-12-15 12 - Phone alerts now arrive as normal iPhone notifications.
 - The ntfy app on iPhone often only showed alerts once you opened it. ClipForge now sends iPhone alerts through the free Bark app instead, which uses Apple's own notifications: lock screen, banner and sound, without opening anything.
 - To set it up: on the Publishing page, under Phone alerts, install Bark, copy the address it shows, paste it in and press Connect. That's it. No account.
