@@ -174,9 +174,16 @@ def ytdlp_list(url, n=6):
     return info or {}, [e for e in (info or {}).get("entries") or [] if e]
 
 
+def clean_url(url):
+    """Drop yt-dlp's '#__youtubedl_smuggle=...' suffix. Kick's channel listing adds it to every video link, and looking
+    up a link that still carries it returns only a stub (no title, length or start time), so the video never counted
+    as a finished broadcast and was never clipped."""
+    return (url or "").split("#__youtubedl_smuggle", 1)[0]
+
+
 def ytdlp_info(url):
     import engine
-    return engine.extract_limited(url, _ydl({"noplaylist": True}), 120) or {}
+    return engine.extract_limited(clean_url(url), _ydl({"noplaylist": True}), 120) or {}
 
 
 def _state_of(info):
@@ -194,6 +201,7 @@ def _norm(info, fallback_url=""):
     url = info.get("webpage_url") or info.get("url") or fallback_url
     if url and not url.startswith("http"):
         url = fallback_url or url
+    url = clean_url(url)
     ts = info.get("release_timestamp") or info.get("timestamp")
     return {"ext_id": str(info.get("id") or ""), "url": url, "title": info.get("title") or "Untitled stream",
             "started": float(ts) if ts else None, "duration": float(info["duration"]) if info.get("duration") else None,
@@ -360,8 +368,12 @@ def _upsert(creator, it):
     row = db.q("SELECT * FROM streams WHERE user_id=? AND platform=? AND ext_id=?",
                (creator["user_id"], creator["platform"], it["ext_id"]), one=True)
     if row:
-        fields = {"title": it["title"], "duration": it["duration"] or row["duration"], "state": it["state"],
-                  "started": it["started"] or row["started"]}
+        state = row["state"] if it["state"] == "unknown" and row["state"] in ("replay", "live", "upcoming") else it["state"]
+        if state == "unknown" and (it["duration"] or row["duration"]) and creator["platform"] == "kick":
+            state = "replay"             # a Kick video with a length is a past broadcast (Kick lists no others)
+        fields = {"title": it["title"] if not it["title"].startswith("kick-vod video #") else row["title"],
+                  "duration": it["duration"] or row["duration"], "state": state,
+                  "started": it["started"] or row["started"], "url": clean_url(it["url"]) or row["url"]}
         if row["status"] in ("live_wait", "upcoming") and it["state"] == "replay":
             fields["status"] = "found"
         db.update("streams", row["id"], **fields)
