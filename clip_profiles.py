@@ -642,15 +642,100 @@ def in_play(campaign=None):
     return [p for p in PROFILES if p.uses != "campaign" or campaign]
 
 
-def briefs_for(base_brief, campaign=None):
-    """{profile key: brief} for every profile in play, each a copy of what you asked for plus that profile."""
+def briefs_for(base_brief, campaign=None, notes=None):
+    """{profile key: brief} for every profile in play, each a copy of what you asked for plus that profile, plus your own
+    instructions for that profile (notes: {key: {"instructions", "avoid", "priorities"}})."""
     out = {}
     for p in in_play(campaign):
         b = dict(base_brief)
         b["style"] = dict(base_brief.get("style") or {})
         b["want"], b["avoid"] = list(base_brief.get("want") or []), list(base_brief.get("avoid") or [])
+        b = apply_notes(b, (notes or {}).get(p.key))
         out[p.key] = apply(b, p.key, campaign)
     return out
+
+
+# ---------------------------------------------------------------- your own instructions for each profile
+
+PRIORITY_MULT = {0: 0.6, 1: 1.0, 2: 1.5, 3: 2.0}
+
+
+def _pri(v):
+    import json
+    try:
+        d = json.loads(v) if isinstance(v, str) else (v or {})
+    except Exception:
+        d = {}
+    return {k: int(x) for k, x in (d or {}).items() if str(x).lstrip("-").isdigit() and 0 <= int(x) <= 3}
+
+
+def note_json(row):
+    row = row or {}
+    return {"instructions": row.get("instructions") or "", "avoid": row.get("avoid") or "", "priorities": _pri(row.get("priorities")),
+            "updated": row.get("updated")}
+
+
+def has_note(n):
+    n = n or {}
+    return bool((n.get("instructions") or "").strip() or (n.get("avoid") or "").strip() or
+                any(v != 1 for v in _pri(n.get("priorities")).values()))
+
+
+def notes_for(user_id):
+    import db
+    try:
+        rows = db.q("SELECT * FROM clip_profile_notes WHERE user_id=?", (user_id,))
+    except Exception:
+        return {}
+    return {r["key"]: note_json(r) for r in rows if r["key"] in BY_KEY}
+
+
+def save_note(user_id, key, instructions="", avoid="", priorities=None):
+    import json
+    import time
+    import db
+    db.x("INSERT INTO clip_profile_notes(user_id, key, instructions, avoid, priorities, updated) VALUES(?,?,?,?,?,?) "
+         "ON CONFLICT(user_id, key) DO UPDATE SET instructions=excluded.instructions, avoid=excluded.avoid, "
+         "priorities=excluded.priorities, updated=excluded.updated",
+         (user_id, key, (instructions or "").strip()[:3000], (avoid or "").strip()[:1500], json.dumps(_pri(priorities)), time.time()))
+    return notes_for(user_id).get(key) or note_json(None)
+
+
+def apply_notes(brief, note):
+    """Add your instructions for a profile to that profile's brief: words to look for or avoid, which kinds of moment
+    count more, and the text the local AI reads."""
+    if not has_note(note):
+        return brief
+    import scoring
+    text = (note.get("instructions") or "").strip()
+    avoid = [x.strip() for x in re.split(r"[\n;,]+", note.get("avoid") or "") if x.strip()]
+    nb = scoring.parse_brief(text)
+    # things to avoid go straight onto the avoid list (so "gambling" is avoided, not read as "more money moments")
+    nb["avoid"] += [a.lower()[:60] for a in avoid]
+    have_w, have_a = set(brief["want"]), set(brief["avoid"])
+    brief["want"] += [w for w in nb["want"] if w not in have_w]
+    brief["avoid"] += [w for w in dict.fromkeys(nb["avoid"]) if w not in have_a]
+    for k, m in nb["style"].items():
+        brief["style"][k] = brief["style"].get(k, 1.0) * m
+    for k, lvl in _pri(note.get("priorities")).items():
+        brief["style"][k] = brief["style"].get(k, 1.0) * PRIORITY_MULT.get(lvl, 1.0)
+    extra = "\n".join([text] + [f"Avoid {a}." for a in avoid]).strip()
+    if extra:
+        brief["text"] = ((brief.get("text") or "") + "\n" + extra).strip()[:3000]
+    return brief
+
+
+def guess_for_text(text):
+    """Which profile some written instructions sound most like (for moving old saved instructions into a profile)."""
+    text = (text or "").lower()
+    best, score = DEFAULT, 0
+    for p in PROFILES:
+        n = sum(len(s.rx.findall(text)) for s in p.signals if s.pts > 0)
+        n += sum(1 for w in p.looks_for for t in re.findall(r"[a-z]{4,}", w.lower()) if t in text)
+        n += sum(2 for t in re.findall(r"[a-z]{4,}", p.name.lower()) if t in text)
+        if n > score:
+            best, score = p.key, n
+    return best
 
 
 def score_everywhere(cands, target, trend_re, base_tl, briefs, primary=None):

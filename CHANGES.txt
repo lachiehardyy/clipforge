@@ -1,3 +1,10 @@
+2026-12-15 09 - Your AI instructions now live inside the Clip Profiles.
+- In Campaign Manager, the "AI instructions" tab is now called "Clip Profiles" and shows all 13 profiles, the same as the Clip Profiles page.
+- Open any profile to add your own instructions: what to look for, what to avoid and which kinds of moment count more. They are used whenever a clip is scored with that profile, and the local AI reads them too.
+- Instructions you saved before are still used. At the top of the tab, each one has a "Move into..." button with a suggested profile. Moving it adds its text, things to avoid and priorities to that profile and removes the old entry. Nothing you wrote is lost.
+- Every clip is still scored by all 13 profiles and uses its best fit. Moving instructions does not change which profile a creator or campaign uses.
+- The old "Instruction profile" picker only shows while you still have old instructions left to move.
+
 2026-12-15 08 - No more permission prompts. Every stream is clipped by itself, once.
 - All the permission questions are gone: no "Only do this if you have permission" pop-up, no "Needs permission" or "Link import off" labels, no Footage permission sections and no permission tick boxes when importing or posting.
 - There are no Process buttons any more. Every finished stream ClipForge has found for your creators, including ones already sitting on the Detected Videos page, is clipped automatically, oldest first, and the best clips go to your Review Queue with an alert as before. Streams you deleted the clips of stay deleted.

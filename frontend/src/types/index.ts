@@ -94,7 +94,11 @@ export interface ClipProfile {
   signals: ProfileSignal[]; style: Record<string, number>; finder: Record<string, number>; judge: Record<string, number>;
   length: [number, number]; caption: string | null; late_payoff: boolean; calm: boolean; uses: 'campaign' | 'trends' | null; standard: boolean;
   creators: { id: number; name: string; platform: string }[]; campaigns: { id: number; name: string }[]; best_fit_clips?: number;
+  notes?: ProfileNotes; has_notes?: boolean;
 }
+export interface ProfileNotes { instructions: string; avoid: string; priorities: Record<string, number>; updated?: number | null }
+export interface LegacyProfile { id: number; name: string; instructions: string; avoid: string; priorities: Record<string, number>; used_by: number;
+  suggested: string; creators: string[]; campaigns: string[] }
 export interface ProfileTry { key: string; number: number; name: string; color: string; icon: string; score: number; finder: number;
   recommendation: 'publish' | 'review' | 'reject'; looks_for: string[]; reasons: string[]; flags: string[] }
 export interface QCCheck { key: string; label: string; ok: boolean; detail: string; level: 'fail' | 'warn' }

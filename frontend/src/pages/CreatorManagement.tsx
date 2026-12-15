@@ -44,7 +44,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
             <Field label="Display name"><Input value={name} maxLength={80} onChange={e => setName(e.target.value)} /></Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Campaign"><Select value={camp} onChange={e => setCamp(e.target.value)} options={[['', 'No campaign'], ...L.campaigns.map(x => [x.id, x.name] as [number, string])]} /></Field>
-              <Field label="Instruction profile"><Select value={prof} onChange={e => setProf(e.target.value)} options={[['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>
+              {L.profiles.length > 0 && <Field label="Old instruction profile"><Select value={prof} onChange={e => setProf(e.target.value)} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}
               <Field label="Watermark"><Select value={wm} onChange={e => setWm(e.target.value)} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
             </div>
             <ProfileSelect value={cp} onChange={setCp} profiles={L.clipProfiles} hint="(what kind of clips this creator makes)"

@@ -414,7 +414,7 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
     # otherwise each moment's best fit does
     camp = ctx.get("campaign")
     pkey = clip_profiles.resolve(opts, ctx.get("creator"), camp)
-    briefs = clip_profiles.briefs_for(brief, camp)
+    briefs = clip_profiles.briefs_for(brief, camp, clip_profiles.notes_for(prow.get("user_id") or 0))
     primary = pkey if pkey in briefs else None
     base_tl = scoring.build_timeline(words, energy, {}, t_end=r1, signals=clip_profiles.ALL_SIGNALS)
     if primary:
