@@ -33,6 +33,9 @@ MAX_ATTEMPTS = 3
 DEFAULT_SCAN_HOUR = 6          # 6am Perth
 DEFAULT_EVERY_MIN = 30         # also check every creator this often (Settings → Monitoring); 0 = once a day only
 LIVE_EVERY_MIN = 10            # while a creator is live, check every 10 min so the replay is picked up soon after
+JUST_ENDED_SEC = 3 * 3600      # ...and keep checking every 10 min for 3 h after the stream ends (Kick can take a while
+                               # to publish the replay)
+CATCHUP_GRACE_SEC = 2 * 86400  # replays this long before you added the creator still count as "new" for catching up
 EVERY_CHOICES = (0, 10, 15, 30, 60, 120, 240)
 DEFAULT_MIN_MIN = 20           # ignore streams shorter than this (minutes)
 _started = False
@@ -397,6 +400,21 @@ def eligible(stream, st):
             and stream["status"] in ("found", "waiting_permission", "import_off"))
 
 
+def to_clip(creator, rows, st):
+    """Which of the replays just listed should be clipped: the newest one (as always), plus every other replay that
+    started after you began tracking this creator. So if the Mac slept through two streams, both are clipped when it
+    wakes, but adding a creator never back-fills their whole archive. Oldest first, so clips arrive in order."""
+    replays = [r for r in rows if r["state"] == "replay"]
+    if not replays:
+        return []
+    since = (creator.get("created") or 0) - CATCHUP_GRACE_SEC
+    newest = replays[0]
+    pick = [r for r in replays if r["id"] == newest["id"] or (r["started"] and r["started"] >= since)]
+    pick = [r for r in pick if eligible(r, st)]
+    pick.sort(key=lambda r: r["started"] or 0)
+    return pick
+
+
 def daily_room(user_id, st):
     """False once today's clips (Perth day) reach Settings > maximum clips per day. 0 or blank = no limit."""
     try:
@@ -435,6 +453,11 @@ def scan_creator(cid, manual=False):
             return {"error": friendly(e)}
         fields = {"fails": 0, "last_ok": now(), "last_error": None, "next_retry": None,
                   "last_status": "live" if live else "ok", "verified": 1}
+        if live:
+            fields["last_live"] = now()
+            if c["last_status"] != "live" and now() - (c["last_live"] or 0) > JUST_ENDED_SEC:
+                notify(c["user_id"], f"{c['name'] or c['handle']} just went live. ClipForge will clip the stream as soon "
+                       "as the replay is up.", "#/creators")
         if info.get("channel_id") and not c["channel_id"]:
             fields["channel_id"] = str(info["channel_id"])
         if info.get("name") and (not c["name"] or c["name"] == c["handle"]):
@@ -442,19 +465,20 @@ def scan_creator(cid, manual=False):
         db.update("creators", cid, **fields)
         c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
         rows = [_upsert(c, it) for it in items]
-        queued = None
-        cand = next((r for r in rows if r["state"] == "replay"), None)     # newest replay wins
-        if cand is not None and eligible(cand, st):
+        queued = []
+        for cand in to_clip(c, rows, st):
             allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
             linkable = permissions.link_import_ok(c)[0]
             if allowed and linkable and c["auto"] and daily_room(c["user_id"], st):
-                queued = queue_stream(cand["id"])
+                pid = queue_stream(cand["id"])
+                if pid:
+                    queued.append(pid)
             elif allowed and linkable and c["auto"]:
                 db.update("streams", cand["id"], status="found")        # today's clip limit reached: waits for you
             else:
                 db.update("streams", cand["id"], status="waiting_permission" if not allowed
                           else "import_off" if not linkable else "found")
-        return {"found": len(rows), "live": bool(live), "queued": queued}
+        return {"found": len(rows), "live": bool(live), "queued": queued[0] if queued else None, "queued_all": queued}
     finally:
         with _busy_lock:
             _scan_busy.discard(cid)
@@ -591,11 +615,14 @@ def every_minutes(st):
 
 
 def interval_for(creator, st):
-    """Seconds between checks for this creator, or None for once a day."""
+    """Seconds between checks for this creator, or None for once a day. Live (or ended within the last 3 hours):
+    every 10 minutes, even when regular checks are set to once a day, so the replay is clipped soon after."""
     every = every_minutes(st)
     if not every:
+        if creator.get("last_status") == "live" or now() - (creator.get("last_live") or 0) < JUST_ENDED_SEC:
+            return LIVE_EVERY_MIN * 60
         return None
-    if creator.get("last_status") == "live":
+    if creator.get("last_status") == "live" or now() - (creator.get("last_live") or 0) < JUST_ENDED_SEC:
         every = min(every, LIVE_EVERY_MIN)
     return every * 60
 
@@ -653,6 +680,11 @@ def _scan_due():
 
 
 def tick():
+    try:
+        import keepawake
+        keepawake.sync()         # stay awake on the charger while creators are followed (Mac only)
+    except Exception:
+        traceback.print_exc()
     try:
         permissions.expiry_sweep(notify)
     except Exception:

@@ -5,6 +5,8 @@ import db
 import monitor
 from helpers import me
 
+REAL_SCAN = monitor.scan_creator      # conftest stubs it out for the API tests
+
 
 def test_creators_checked_through_the_day(client):
     uid = me(client)
@@ -53,4 +55,79 @@ def test_kick_videos_count_as_replays_despite_smuggled_links(client, monkeypatch
     row = monitor._upsert(c, it)
     assert row["title"] == "Big stream" and row["state"] == "replay"
     db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
+    db.x("DELETE FROM creators WHERE id=?", (cid,))
+
+
+def test_every_missed_replay_is_clipped_after_sleep(client, monkeypatch):
+    """The Mac slept through two streams: both replays are clipped when it wakes, but nothing from before the creator
+    was added (apart from the newest replay) is back-filled."""
+    uid = me(client)
+    ts = time.time()
+    cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, auto, created) VALUES(?,?,?,?,?,?,?,?)",
+               (uid, "tj", "kick", "tj", "https://kick.com/tj", "active", 1, ts - 5 * 86400))
+    items = [{"ext_id": f"v{i}", "url": f"https://kick.com/tj/videos/v{i}", "title": f"Stream {i}",
+              "started": ts - d * 86400, "duration": 3 * 3600, "state": "replay"}
+             for i, d in ((1, 0.3), (2, 1.2), (3, 30))]        # two since the creator was added, one long before
+    monkeypatch.setattr(monitor, "list_streams", lambda c, st: (items, False, {}))
+    monkeypatch.setattr(monitor.permissions, "check", lambda *a, **k: (True, ""))
+    monkeypatch.setattr(monitor.permissions, "link_import_ok", lambda c: (True, ""))
+    queued = []
+    monkeypatch.setattr(monitor, "queue_stream", lambda sid: queued.append(sid) or sid)
+    out = REAL_SCAN(cid)
+    titles = [db.q("SELECT title FROM streams WHERE id=?", (s,), one=True)["title"] for s in queued]
+    assert titles == ["Stream 2", "Stream 1"] and out["queued_all"] == queued      # oldest first, old archive skipped
+    db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
+    db.x("DELETE FROM creators WHERE id=?", (cid,))
+
+
+def test_live_then_just_ended_checks_every_10_minutes(client, monkeypatch):
+    uid = me(client)
+    ts = time.time()
+    cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, auto, created, last_status) "
+               "VALUES(?,?,?,?,?,?,?,?,?)", (uid, "lv", "kick", "lv", "https://kick.com/lv", "active", 1, ts, "ok"))
+    monkeypatch.setattr(monitor, "list_streams", lambda c, st: ([], True, {}))
+    sent = []
+    monkeypatch.setattr(monitor, "notify", lambda u, text, link="": sent.append(text))
+    REAL_SCAN(cid)
+    REAL_SCAN(cid)
+    assert len(sent) == 1 and "just went live" in sent[0]          # one alert per stream, not per check
+    monkeypatch.setattr(monitor, "list_streams", lambda c, st: ([], False, {}))
+    REAL_SCAN(cid)                                       # the stream ended
+    c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
+    st = db.get_settings(uid)
+    assert c["last_status"] == "ok" and monitor.interval_for(c, st) == 600
+    db.set_setting(uid, "scan_every", "0")
+    assert monitor.interval_for(c, db.get_settings(uid)) == 600    # even with once-a-day checks
+    db.update("creators", cid, last_live=ts - 4 * 3600)
+    c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
+    assert monitor.interval_for(c, db.get_settings(uid)) is None
+    db.set_setting(uid, "scan_every", "30")
+    db.x("DELETE FROM creators WHERE id=?", (cid,))
+
+
+def test_keep_awake_only_on_mac_and_switchable(client, monkeypatch):
+    import keepawake
+    uid = me(client)
+    assert keepawake.enabled({}) and not keepawake.enabled({"keep_awake": "0"})
+    started = []
+
+    class P:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            started.append("stop")
+    monkeypatch.setattr(keepawake.sys, "platform", "darwin")
+    monkeypatch.setattr(keepawake.subprocess, "Popen", lambda cmd, **k: started.append(cmd) or P())
+    cid = db.x("INSERT INTO creators(user_id, name, platform, handle, status, auto, created) VALUES(?,?,?,?,?,?,?)",
+               (uid, "ka", "kick", "ka", "active", 1, time.time()))
+    db.set_setting(uid, "keep_awake", "1")
+    assert keepawake.sync() and started[0][:2] == ["caffeinate", "-s"]       # -s: only while on the charger
+    db.set_setting(uid, "keep_awake", "0")
+    others = db.q("SELECT COUNT(*) AS n FROM creators WHERE status='active' AND auto=1 AND user_id<>?", (uid,), one=True)
+    if not others["n"]:
+        assert not keepawake.sync() and started[-1] == "stop"
+    assert client.get("/api/monitor").json()["keep_awake"]["enabled"] is False
+    db.set_setting(uid, "keep_awake", "1")
+    keepawake._proc = None
     db.x("DELETE FROM creators WHERE id=?", (cid,))

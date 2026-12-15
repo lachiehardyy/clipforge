@@ -1,9 +1,15 @@
 2026-12-15 08 - No more permission prompts. Every stream is clipped by itself, once.
 - All the permission questions are gone: no "Only do this if you have permission" pop-up, no "Needs permission" or "Link import off" labels, no Footage permission sections and no permission tick boxes when importing or posting.
-- There are no Process buttons any more. Every finished stream ClipForge finds for your creators is clipped automatically, oldest first, and the best clips go to your Review Queue with an alert as before. Streams you deleted the clips of stay deleted.
+- There are no Process buttons any more. Every finished stream ClipForge has found for your creators, including ones already sitting on the Detected Videos page, is clipped automatically, oldest first, and the best clips go to your Review Queue with an alert as before. Streams you deleted the clips of stay deleted.
 - Each stream is read once. Automatic checks, a pasted link and retries can't start the same stream twice, even at the same moment. Pasting a link that was already clipped opens the clips it already has.
 - Only the high-scoring parts of a stream are saved. Full downloads are now off unless you switch them on in Settings.
 - Your only steps: look over the clips, then post them. Automatic posting stays off until you turn it on.
+
+2026-12-15 07 - Creators are followed by themselves, overnight too.
+- ClipForge now keeps your Mac awake while it's plugged in, so it can keep checking creators like TJR and clip their streams while you sleep. On battery the Mac sleeps as normal, so the battery isn't drained. The screen still turns off. Leave the lid open: closing it always puts a MacBook to sleep. You can switch this off in Settings > Monitoring.
+- If the Mac did sleep, ClipForge now clips every stream it missed when it wakes, not only the newest one. It never goes back through a creator's old archive from before you added them.
+- When a creator goes live you get one alert, and ClipForge checks them every 10 minutes while they're live and for 3 hours after, so the replay is clipped soon after the stream ends. Clips land in the Review Queue with a phone alert as before.
+- Only the high-scoring parts of each replay are saved. Full streams are never downloaded.
 
 2026-12-15 06 - Kick replays now get clipped automatically.
 - Kick adds a hidden code to the end of every video link on a channel page. ClipForge looked up those links as they were, and Kick answered with an empty stub, so no Kick video was ever seen as a finished broadcast. That's why they sat on "Found" or "Link import off" and nothing was clipped.

@@ -89,11 +89,16 @@ def _m6_clip_profiles():
     _add_cols("campaigns", (("clip_profile", "TEXT"),))
 
 
+def _m7_live_seen():
+    _add_cols("creators", [("last_live", "REAL")])     # when the creator was last seen live (just-ended window)
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
                _m4_intel_campaigns_publishing),
-              (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles)]
+              (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles),
+              (7, "remember when each creator was last live", _m7_live_seen)]
 
 
 def migrate():
