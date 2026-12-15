@@ -245,7 +245,18 @@ BATCH = 8
 
 
 def cpu_threads():
-    """Use every fast core. (The speech engine defaults to only 4, which wastes most of a modern Mac.)"""
+    """Use every fast core. (The speech engine defaults to only 4, which wastes most of a modern Mac.) On battery, half
+    of them, so the Mac stays cool and the battery lasts."""
+    try:
+        import storage
+        if storage.settings().get("gentle_mode") != "0" and storage.on_battery():
+            return max(2, _cpu_threads() // 2)
+    except Exception:
+        pass
+    return _cpu_threads()
+
+
+def _cpu_threads():
     n = os.cpu_count() or 4
     if sys.platform == "darwin":
         try:

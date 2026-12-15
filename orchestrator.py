@@ -57,7 +57,8 @@ def config(st):
             return d
     dm, dev = engine.default_model()
     mode = st.get("ingest_mode") if st.get("ingest_mode") in MODES else "auto"
-    return {"ingest_mode": mode, "allow_fallback": st.get("allow_fallback", "0") == "1",
+    import storage
+    return storage.limit_workers({"ingest_mode": mode, "allow_fallback": st.get("allow_fallback", "0") == "1",
             "section_len": num("section_len", 600, 120, 1800), "section_overlap": num("section_overlap", 45, 10, 120),
             "section_workers": int(num("section_workers", 3, 1, 8)), "stage2_workers": int(num("stage2_workers", 2, 1, 4)),
             "frame_every": num("frame_every", 60, 0, 600),
@@ -67,7 +68,7 @@ def config(st):
             "ctx_after": num("ctx_after", 10, 0, 60), "visual": st.get("visual_check", "1") != "0",
             "vision_model": st.get("vision_model") or "", "max_height": int(num("max_height", 1080, 360, 2160)),
             "retries": 3, "retry_pause": 1.0, "pool": int(num("stage2_pool", 0, 0, 200)), "stage1_floor": 30,
-            "project_workers": int(num("project_workers", 2, 1, 4))}
+            "project_workers": int(num("project_workers", 2, 1, 4))})
 
 
 def _hms(t):

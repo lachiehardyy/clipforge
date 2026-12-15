@@ -614,7 +614,7 @@ def run_refind(pid, new_opts):
 
 # ---------------------------------------------------------------- clip rendering
 
-KEEP_VERSIONS = 6
+KEEP_VERSIONS = 3       # each version is a whole video, so only the last few are kept
 
 
 def _settings_of(c):
@@ -698,7 +698,7 @@ def render_clip_row(cid):
             engine.thumbnail(out, (cut.get("length") or (c["t1"] - c["t0"])) * 0.3, thumb)
         except Exception:
             pass
-        db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), w=w, h=h, used=used,
+        db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), cleared=None, cleared_why=None, w=w, h=h, used=used,
                   thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
                   qc=json.dumps(qres) if qres else None, jumpcut=jumpcut)
         c = db.get_clip(cid)

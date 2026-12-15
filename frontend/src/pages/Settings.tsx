@@ -203,6 +203,48 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   );
 }
 
+function gb(b: number) { return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB'; }
+
+function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
+  const toast = useToast();
+  const u = useData<any>(() => api('/api/storage'), [], false);
+  const [busy, setBusy] = useState(false);
+  const { f, set } = useForm(s, ['storage_cap_gb', 'footage_keep_hours', 'rejected_keep_days', 'posted_keep_days', 'gentle_mode'],
+    { storage_cap_gb: '10', footage_keep_hours: '6', rejected_keep_days: '2', posted_keep_days: '14', gentle_mode: '1' });
+  const d = u.data;
+  const cap = d?.cap || 0, used = d?.managed || 0;
+  const rows: [string, number, string][] = d ? [['Clips', d.clips, 'bg-brand-500'], ['Footage pieces', d.footage, 'bg-violet-400'], ['Working files', d.working, 'bg-zinc-500']] : [];
+  const lastMsg = d?.last_tidy ? (() => { const r = d.last_removed || {}; const n = (r.footage || 0) + (r.rejected || 0) + (r.posted || 0); return n ? `Last clean-up freed ${gb(d.last_freed || 0)}.` : 'Last clean-up: nothing needed removing.'; })() : '';
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="flex flex-col gap-3"><div className="flex items-center gap-2"><HardDrive className="size-4 text-brand-300" /><h2 className="flex-1 font-semibold text-white">Storage</h2>{d && cap > 0 && <Chip tone={used > cap ? 'bad' : used > cap * 0.8 ? 'warn' : 'ok'}>{gb(used)} of {gb(cap)}</Chip>}</div>
+        <Muted>ClipForge keeps its clips in its own hidden folder and tidies up after itself every 10 minutes, so it never fills your Mac. Nothing you haven’t reviewed yet, and no approved clip waiting to be posted, is ever removed.</Muted>
+        {!d ? <Loading /> : <>
+          {cap > 0 && <div className="flex h-2.5 overflow-hidden rounded-full bg-ink-700">{rows.map(([l, b, c]) => <i key={l} className={'block h-full ' + c} style={{ width: Math.min(100, (b / cap) * 100) + '%' }} title={`${l}: ${gb(b)}`} />)}</div>}
+          <div className="grid grid-cols-3 gap-2 text-[12.5px]">{rows.map(([l, b, c]) => <div key={l} className="flex items-center gap-1.5 text-zinc-300"><i className={'size-2 rounded-full ' + c} />{l} <span className="num text-zinc-500">{gb(b)}</span></div>)}</div>
+          <Muted>The built-in AI uses another {gb(d.ai)}. It isn’t counted or touched because every clip needs it.{d.disk_free != null ? ` Your Mac has ${gb(d.disk_free)} free.` : ''} {lastMsg}</Muted>
+        </>}
+        <Field label="Size limit for clips and footage"><Select value={f.storage_cap_gb} onChange={set('storage_cap_gb')} options={[['3', '3 GB'], ['5', '5 GB'], ['10', '10 GB (recommended)'], ['20', '20 GB'], ['50', '50 GB'], ['0', 'No limit']]} /></Field>
+        <Field label="Footage pieces are deleted after"><Select value={f.footage_keep_hours} onChange={set('footage_keep_hours')} options={[['1', '1 hour unused'], ['6', '6 hours unused (recommended)'], ['24', '1 day unused'], ['168', '1 week unused']]} /></Field>
+        <Muted>These are the short bits of a stream fetched to make clips. If you re-render a clip later, ClipForge fetches its bit again from the link.</Muted>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Rejected clips’ videos deleted after"><Select value={f.rejected_keep_days} onChange={set('rejected_keep_days')} options={[['1', '1 day'], ['2', '2 days'], ['7', '1 week'], ['30', '30 days'], ['0', 'Never']]} /></Field>
+          <Field label="Posted clips’ videos deleted after"><Select value={f.posted_keep_days} onChange={set('posted_keep_days')} options={[['7', '1 week'], ['14', '2 weeks'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']]} /></Field>
+        </div>
+        <Muted>Only the video file goes. The title, score, thumbnail, post links and results stay, ClipForge keeps learning from your decisions, and any clip can be made again with one button. When the size limit is reached, the oldest footage goes first, then the oldest posted and rejected videos.</Muted>
+        <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: f }); toast('Saved'); reload(); u.reload(); }}>Save</Button>
+          <Button disabled={busy} onClick={async () => { setBusy(true); try { const r = await api('/api/storage/tidy', { method: 'POST' }); toast(r.busy ? 'Already tidying up.' : r.freed ? `Freed ${gb(r.freed)}.` : 'Nothing needed removing.'); u.reload(); } finally { setBusy(false); } }}>Clean up now</Button></div>
+      </Card>
+      <Card className="flex flex-col gap-3"><div className="flex items-center gap-2"><Cpu className="size-4 text-brand-300" /><h2 className="flex-1 font-semibold text-white">Speed</h2>{d?.on_battery && <Chip tone="warn">On battery</Chip>}</div>
+        <Check checked={f.gentle_mode !== '0'} onChange={v => set('gentle_mode')(v ? '1' : '0')}>Keep my Mac fast while ClipForge works</Check>
+        <Muted>ClipForge works at low priority, so whatever you’re doing comes first and it only uses spare power. On battery it also does one thing at a time, which is slower but keeps the Mac cool and the battery lasting. Turn this off only if you want clips as fast as possible. A change applies after ClipForge restarts.</Muted>
+        <Muted>Full streams are never downloaded: only the parts the AI rates highly are fetched.</Muted>
+        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { gentle_mode: f.gentle_mode } }); toast('Saved'); reload(); }}>Save</Button></div>
+      </Card>
+    </div>
+  );
+}
+
 function AppCard() {
   const toast = useToast();
   const up = useData<UpdateInfo>(() => api('/api/update/check?force=1'), [], false);
@@ -232,16 +274,17 @@ function AppCard() {
 }
 
 export default function SettingsPage() {
-  const [tab, setTab] = useState<'ai' | 'general' | 'footage' | 'app'>('ai');
+  const [tab, setTab] = useState<'ai' | 'general' | 'footage' | 'storage' | 'app'>('ai');
   const s = useData<Settings>(() => api('/api/settings'), [], false);
   if (!s.data) return <Loading />;
   return (
     <>
-      <PageHeader title="Settings" sub="Local AI models, monitoring, where footage comes from, clip production and updates." />
-      <Tabs value={tab} onChange={setTab} items={[['ai', 'Local AI'], ['general', 'Monitoring'], ['footage', 'Footage & production'], ['app', 'Updates & app']]} />
+      <PageHeader title="Settings" sub="Local AI models, monitoring, where footage comes from, clip production, storage and updates." />
+      <Tabs value={tab} onChange={setTab} items={[['ai', 'Local AI'], ['general', 'Monitoring'], ['footage', 'Footage & production'], ['storage', 'Storage & speed'], ['app', 'Updates & app']]} />
       {tab === 'ai' && <LocalAI s={s.data} reloadSettings={s.reload} />}
       {tab === 'general' && <General s={s.data} reload={s.reload} />}
       {tab === 'footage' && <Footage s={s.data} reload={s.reload} />}
+      {tab === 'storage' && <StorageCard s={s.data} reload={s.reload} />}
       {tab === 'app' && <AppCard />}
     </>
   );

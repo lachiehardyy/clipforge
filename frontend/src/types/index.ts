@@ -34,6 +34,7 @@ export interface Clip {
   decision: 'approved' | 'rejected' | null; qa: 'pass' | 'fail' | 'none' | null; checks: Check[];
   wm: Record<string, unknown> | null; cap_pos: number | null; project_id: number;
   dead_air?: boolean; jumpcut?: { cuts: number; removed: number; length: number } | null;
+  cleared?: boolean; cleared_why?: string | null;
   judge?: Judge | null; qc?: QC | null; cap_style?: string; cap_size?: number | null;
   // library / clip detail extras
   project_title?: string; creator?: string | null; platform?: string | null; campaign?: string | null; created?: number;
