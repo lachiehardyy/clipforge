@@ -26,7 +26,7 @@ def _setup(client, monkeypatch, **st):
 
 def test_tidy_removes_old_things_and_keeps_the_rest(client, monkeypatch):
     import storage
-    uid, pid = _setup(client, monkeypatch, storage_cap_gb="0", footage_keep_hours="6", rejected_keep_days="2",
+    uid, pid = _setup(client, monkeypatch, storage_cap_gb="0", footage_keep_hours="6", rejected_keep_minutes="15",
                       posted_keep_days="14")
     old, now = time.time() - 30 * 86400, time.time()
     seg_old = _file(f"cache/footage/t{pid}/old.mp4")
@@ -36,9 +36,9 @@ def test_tidy_removes_old_things_and_keeps_the_rest(client, monkeypatch):
     sid_new = db.x("INSERT INTO segments(source_key, t0, t1, file, bytes, method, quality, created, used) VALUES(?,?,?,?,?,?,?,?,?)",
                    ("k", 10, 20, seg_new, 1000, "hls", "final", now, now))
     rej = clip(pid, decision="rejected", file=_file(f"projects/{pid}/clips/rej.mp4"))
-    db.update("clips", rej, decided=old)
+    db.update("clips", rej, decided=now - 16 * 60)                # rejected 16 minutes ago: goes
     rej_recent = clip(pid, decision="rejected", file=_file(f"projects/{pid}/clips/rej2.mp4"))
-    db.update("clips", rej_recent, decided=now)
+    db.update("clips", rej_recent, decided=now - 5 * 60)          # rejected 5 minutes ago: not yet
     unreviewed = clip(pid, file=_file(f"projects/{pid}/clips/new.mp4"))
     approved = clip(pid, decision="approved", file=_file(f"projects/{pid}/clips/ok.mp4"))
     posted = clip(pid, decision="approved", file=_file(f"projects/{pid}/clips/posted.mp4"))
@@ -60,7 +60,7 @@ def test_tidy_removes_old_things_and_keeps_the_rest(client, monkeypatch):
 
 def test_cap_never_touches_unreviewed_or_approved(client, monkeypatch):
     import storage
-    uid, pid = _setup(client, monkeypatch, storage_cap_gb="0.000001", rejected_keep_days="0", posted_keep_days="0",
+    uid, pid = _setup(client, monkeypatch, storage_cap_gb="0.000001", rejected_keep_minutes="0", posted_keep_days="0",
                       footage_keep_hours="1000")
     keep = clip(pid, file=_file(f"projects/{pid}/clips/big.mp4", 5000))
     ok = clip(pid, decision="approved", file=_file(f"projects/{pid}/clips/big2.mp4", 5000))

@@ -99,7 +99,7 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
-                "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers",
+                "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers", "max_clips_per_stream",
                 # storage and speed (see storage.py)
                 *storage.KEYS}
 

@@ -100,13 +100,20 @@ def _m8_clip_profile_notes():
         PRIMARY KEY(user_id, key))""")
 
 
+def _m9_stricter():
+    """The quality bar used to be 55, which let through about one clip per 10 minutes of stream, most of them rejected.
+    Anyone still on that old default moves to the new, stricter one (72). A bar someone chose themselves is kept."""
+    db.x("UPDATE settings SET value='72' WHERE key='quality_threshold' AND value IN ('55', '')")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
                _m4_intel_campaigns_publishing),
               (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles),
               (7, "remember when each creator was last live", _m7_live_seen),
-              (8, "your own instructions per clip profile", _m8_clip_profile_notes)]
+              (8, "your own instructions per clip profile", _m8_clip_profile_notes),
+              (9, "stricter quality bar", _m9_stricter)]
 
 
 def migrate():

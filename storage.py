@@ -3,7 +3,7 @@
 What is kept, and for how long (each one can be changed in Settings > Storage & speed):
   * Footage pieces: the short stretches of a stream fetched to make clips. Deleted a few hours after they were last
     used (6 by default). If a clip is re-rendered later, its piece is fetched again from the same link.
-  * Rejected clips: their video is deleted 2 days after you reject them. The title, score, thumbnail and transcript
+  * Rejected clips: their video is deleted 15 minutes after you reject them (so a mis-click can still be undone). The title, score, thumbnail and transcript
     stay, so ClipForge keeps learning from your decision, and the clip can be rendered again if you change your mind.
   * Posted clips: their video is deleted 14 days after it was last posted (and nothing is still waiting to post).
     The post link, views and earnings records stay.
@@ -27,10 +27,10 @@ from pathlib import Path
 import db
 
 DATA = None
-DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_days": "2", "posted_keep_days": "14",
+DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_minutes": "15", "posted_keep_days": "14",
             "gentle_mode": "1"}
 KEYS = tuple(DEFAULTS)
-EVERY = 10 * 60          # tidy up every 10 minutes
+EVERY = 5 * 60           # tidy up every 5 minutes
 _lock = threading.Lock()
 _last = {"at": None, "freed": 0, "removed": {}}
 _started = False
@@ -222,10 +222,10 @@ def tidy(force=False):
                 freed += _drop_footage(r)
                 removed["footage"] += 1
         # 2. rejected clips' videos
-        days = _num(st, "rejected_keep_days", 0, 3650)
-        if days > 0:
+        mins = _num(st, "rejected_keep_minutes", 0, 60 * 24 * 365)
+        if mins > 0:
             for c in _rejected_clips():
-                if (c["decided"] or now) < now - days * 86400:
+                if (c["decided"] or now) < now - mins * 60:
                     freed += _clear_clip(c, "rejected")
                     removed["rejected"] += 1
         # 3. posted clips' videos
