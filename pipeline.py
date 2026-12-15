@@ -11,6 +11,7 @@ from pathlib import Path
 import db
 import captions
 import engine
+import clip_profiles
 import judge
 import localai
 import rules
@@ -394,7 +395,10 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
         if k in brief["style"] and str(lvl).isdigit():
             brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
     brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
-    tl = scoring.build_timeline(words, energy, brief["style"], t_end=r1)
+    ctx = rules.context_for_project(prow) if prow else {}
+    pkey = clip_profiles.resolve(opts, ctx.get("creator"), ctx.get("campaign"))
+    brief = clip_profiles.apply(brief, pkey, ctx.get("campaign"))       # the clip profile: what this kind of content needs
+    tl = scoring.build_timeline(words, energy, brief["style"], t_end=r1, signals=brief.get("_signals"))
     lo, hi = clip_length_limits(opts, st)          # default 20–60 s, from Settings or the campaign
     lo_len, hi_len = lo, hi - 0.6                    # (the render adds a half-second tail)
     if opts.get("target") and not opts.get("min_len") and not opts.get("max_len"):   # a length picked for this video
@@ -437,7 +441,7 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
         setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
         scoring.llm_refine(short, llm_host, llm_model,
                            lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"),
-                           opts.get("brief") or "")
+                           brief.get("text") or opts.get("brief") or "", brief.get("profile_key"), brief.get("weights"))
         picks = scoring.pick(short, limit)
     else:
         picks = scoring.pick(cands, limit)
@@ -463,8 +467,11 @@ def clip_length_limits(opts, st):
 
 def _create_clips(pid, picks, opts, base_idx):
     ids = []
-    uid = (db.get_project(pid) or {}).get("user_id") or 0
+    prow = db.get_project(pid) or {}
+    uid = prow.get("user_id") or 0
     st = db.get_settings(uid)
+    ctx = rules.context_for_project(prow) if prow else {}
+    pkey = clip_profiles.resolve(opts, ctx.get("creator"), ctx.get("campaign"))
     lo, hi = clip_length_limits(opts, st)
     try:
         import intel
@@ -483,7 +490,8 @@ def _create_clips(pid, picks, opts, base_idx):
             cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
         try:
-            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver)
+            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
+                                profile=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
         except Exception:
             traceback.print_exc()
             jd = None
@@ -777,15 +785,18 @@ def judge_row(c):
     if prev.get("peak_t") is not None and c["t0"] <= prev["peak_t"] <= c["t1"]:
         cand["peak_t"] = prev["peak_t"]
     cand["total"] = prev.get("finder_score", c.get("score"))      # the clip finder's own score, kept for comparison
-    uid = (db.get_project(c["project_id"]) or {}).get("user_id") or 0
+    prow = db.get_project(c["project_id"]) or {}
+    uid = prow.get("user_id") or 0
     try:
         import intel
         weights, wver = intel.active_weights(uid)
     except Exception:
         weights, wver = None, None
     lo, hi = clip_length_limits({}, db.get_settings(uid))
+    ctx = rules.context_for_project(prow) if prow else {}
     return judge.evaluate(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
-                          int(lo), int(hi), weights, wver)
+                          int(lo), int(hi), weights, wver, profile=clip_profiles.for_project(prow) if prow else None,
+                          campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
 
 
 def _transcript_of(pid):

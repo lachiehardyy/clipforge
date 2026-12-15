@@ -7,6 +7,7 @@ import Shell from './layouts/Shell';
 import Analytics from './pages/Analytics';
 import Auth from './pages/Auth';
 import Campaigns from './pages/Campaigns';
+import ClipProfiles from './pages/ClipProfiles';
 import ClipEditor, { EditorPicker } from './pages/ClipEditor';
 import CreatorManagement from './pages/CreatorManagement';
 import DetectedVideos from './pages/DetectedVideos';
@@ -45,6 +46,7 @@ export default function App() {
                 <Route path="/clip/:id" element={<ClipEditor />} />
                 <Route path="/review" element={<Review />} />
                 <Route path="/campaigns" element={<Campaigns />} />
+                <Route path="/profiles" element={<ClipProfiles />} />
                 <Route path="/intelligence" element={<Intelligence />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/connections" element={<Publishing />} />

@@ -328,8 +328,13 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     setp("analyzing", 0.47, f"Looking closely at {len(rows)} moments…")
     host, model = localai.pick(run.st, "text")
     vhost, vmodel = localai.pick(run.st, "vision")
-    ctx = {"brief": brief, "target": float(opts.get("target") or 30), "trend_re": scoring.trend_regex(
-        scoring.get_trends(run.data, run.st.get("trends_geo") or "US")), "lo": lo, "hi": hi, "hard_min": bool(opts.get("min_len")), "host": host,
+    trends = scoring.get_trends(run.data, run.st.get("trends_geo") or "US")
+    try:              # the trends you added yourself in Social Intelligence count here too
+        import intel
+        trends = sorted(set(trends) | set(intel.active_terms(p["user_id"])))
+    except Exception:
+        pass
+    ctx = {"brief": brief, "target": float(opts.get("target") or 30), "trend_re": scoring.trend_regex(trends), "lo": lo, "hi": hi, "hard_min": bool(opts.get("min_len")), "host": host,
         "model": model, "vision_host": vhost, "vision_model": vmodel}
     groups = stage2.build_groups(rows, cfg, r1)
     for r in rows:

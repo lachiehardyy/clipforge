@@ -83,11 +83,17 @@ def _m5_live():
     db.x("UPDATE live_sessions SET state='stopped', message='Stopped when ClipForge closed.' WHERE state IN ('starting','live')")
 
 
+def _m6_clip_profiles():
+    """Clip profiles (Gaming Highlights, Podcast & Conversations, ...) picked per creator and per campaign. Empty = Viral Moments."""
+    _add_cols("creators", (("clip_profile", "TEXT"),))
+    _add_cols("campaigns", (("clip_profile", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
                _m4_intel_campaigns_publishing),
-              (5, "live clipping sessions", _m5_live)]
+              (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles)]
 
 
 def migrate():
