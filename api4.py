@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Request
 
 import alerts
 import campaigns
+import handpost
 import db
 import intel
 import publish
@@ -294,6 +295,22 @@ def register(app, current_user, data_dir):
                 "settings": {k: st.get(k, "") for k in ("auto_min_outcomes", "auto_min_score", "max_daily_posts",
                                                         "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
                                                         "post_from", "post_until")}}
+
+    # ------------------------------------------------------------------ post by hand (TikTok / Instagram)
+    @app.get("/api/handpost")
+    def handpost_list(done: int = 0, user=Depends(current_user)):
+        return {"items": handpost.items(user["id"], include_done=bool(done))}
+
+    @app.post("/api/handpost/{cid}")
+    async def handpost_mark(cid: int, request: Request, user=Depends(current_user)):
+        b = await request.json()
+        try:
+            handpost.mark(user["id"], cid, b.get("platform"), b.get("action") or "posted", b.get("url") or "")
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
 
     # ------------------------------------------------------------------ phone alerts (ntfy)
     @app.get("/api/alerts")

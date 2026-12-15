@@ -108,6 +108,8 @@ def auto_post_result(job_id):
         target = daily_target_text(st)
         title = f"Posted to {plat}"
         msg = f"“{name}”\n{j.get('message') or ''}\nAutomatic post {posted_today} of {target} today."
+        if j["platform"] == "youtube":
+            msg += "\nIt's waiting in Post by hand for TikTok and Instagram."
         tags, prio = ["tada"], 3
         text = f"Posted '{name}' to {plat} automatically (campaign automation)."
     else:

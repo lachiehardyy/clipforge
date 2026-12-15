@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 import db
 import engine
+import handpost
 import permissions
 
 OLLAMA = "http://localhost:11434"
@@ -142,6 +143,7 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
             "expiring_permissions": sum(1 for r in db.q("SELECT * FROM permissions WHERE user_id=?", (uid,))
                                         if permissions.to_json(r)["state"] == "expiring"),
             "unread": one("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND seen=0", uid),
+            "post_by_hand": handpost.waiting_count(uid),
         }
 
     @app.get("/api/streams")

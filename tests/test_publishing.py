@@ -160,3 +160,25 @@ def test_phone_alert_after_automatic_post(client, monkeypatch):
     assert len(sent) == n
     old = a["topic"]
     assert client.post("/api/alerts/new-topic").json()["topic"] != old
+
+
+def test_youtube_posts_wait_in_post_by_hand(client):
+    uid = me(client)
+    cid = clip(project(uid), cap={"main": "He did NOT see that coming", "title": "t", "tags": ["gaming", "#clutch"]})
+    assert client.get("/api/handpost").json()["items"] == []
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode, url) VALUES(?,?,?,?,?,?,?)",
+         (cid, uid, "youtube", "done", time.time(), "auto", "https://youtu.be/abc"))
+    items = client.get("/api/handpost").json()["items"]
+    assert [i["clip_id"] for i in items] == [cid]
+    it = items[0]
+    assert it["caption_full"] == "He did NOT see that coming\n\n#gaming #clutch" and it["download"].endswith("?dl=1")
+    assert {k: p["state"] for k, p in it["platforms"].items()} == {"tiktok": "todo", "instagram": "todo"}
+    assert client.get("/api/overview").json()["post_by_hand"] == 1
+    assert client.post(f"/api/handpost/{cid}", json={"platform": "tiktok", "action": "posted", "url": "https://tiktok.com/@me/1"}).status_code == 200
+    assert client.post(f"/api/handpost/{cid}", json={"platform": "instagram", "action": "posted", "url": "nope"}).status_code == 400
+    assert client.post(f"/api/handpost/{cid}", json={"platform": "instagram", "action": "skip"}).status_code == 200
+    assert client.get("/api/handpost").json()["items"] == []                    # both done: off the list
+    assert client.get("/api/handpost?done=1").json()["items"][0]["platforms"]["tiktok"]["url"] == "https://tiktok.com/@me/1"
+    assert client.post(f"/api/handpost/{cid}", json={"platform": "instagram", "action": "undo"}).status_code == 200
+    assert client.get("/api/handpost").json()["items"][0]["platforms"]["instagram"]["state"] == "todo"
+    assert publishing.duplicate(cid, "tiktok")          # posted by hand = never uploaded there again automatically
