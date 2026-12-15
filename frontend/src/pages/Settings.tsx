@@ -157,17 +157,16 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
 
 function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['link_import_adhoc', 'ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto'],
-    { ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '1', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2', link_import_adhoc: '0' });
+  const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto'],
+    { ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
   const [probe, setProbe] = useState(''), [out, setOut] = useState('');
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Where footage comes from</h2>
-        <Muted>Uploading a video file always works. Fetching footage from Kick, Twitch or YouTube links is off by default: it uses yt-dlp, which those platforms don’t officially support, so use it only for footage you have permission to use. Per-creator link import is switched in Creator Management.</Muted>
-        <Check checked={f.link_import_adhoc === '1'} onChange={v => set('link_import_adhoc')(v ? '1' : '0')}>Allow importing one-off videos from a link (Import a video)</Check>
+        <Muted>ClipForge fetches your creators’ streams from their links by itself, and you can paste any link under Import a video. It reads recordings part by part and only saves the parts that score well, so full streams aren’t downloaded.</Muted>
         <Field label="How to read linked recordings"><Select value={f.ingest_mode} onChange={set('ingest_mode')} options={[['auto', 'Part by part, full download only if impossible'], ['stream_first', 'Part by part only'], ['full_download', 'Always download the whole video first']]} /></Field>
-        <Check checked={f.allow_fallback !== '0'} onChange={v => set('allow_fallback')(v ? '1' : '0')}>Allow a full download when a recording can’t be read part by part</Check>
-        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { link_import_adhoc: f.link_import_adhoc, ingest_mode: f.ingest_mode, allow_fallback: f.allow_fallback } }); toast('Saved'); reload(); }}>Save</Button></div>
+        <Check checked={f.allow_fallback === '1'} onChange={v => set('allow_fallback')(v ? '1' : '0')}>Allow a full download when a recording can’t be read part by part</Check>
+        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { ingest_mode: f.ingest_mode, allow_fallback: f.allow_fallback } }); toast('Saved'); reload(); }}>Save</Button></div>
         <Collapse title="Test a link (what can ClipForge really read from it?)"><div className="flex flex-col gap-2">
           <Input value={probe} onChange={e => setProbe(e.target.value)} placeholder="Paste a recording link" />
           <div><Button size="sm" onClick={async () => { setOut('Trying it for real…'); try { const r = await api('/api/probe', { method: 'POST', body: { url: probe.trim() } }); setOut([r.verdict, ...(r.steps || []).map((x: any) => `${x.ok ? '✓' : '✗'} ${x.step}${x.ok ? '' : ': ' + (x.error || '').slice(-200)}`), r.advice ? 'What to do: ' + r.advice : ''].filter(Boolean).join('\n')); } catch (ex) { setOut((ex as Error).message); } }}>Test</Button></div>

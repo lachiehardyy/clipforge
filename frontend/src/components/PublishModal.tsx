@@ -13,7 +13,7 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
   const [desc, setDesc] = useState([cap?.main, tagText].filter(Boolean).join('\n\n') || '#shorts #fyp');
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [ytPriv, setYtPriv] = useState('private'), [ttMode, setTtMode] = useState('direct'), [ttPriv, setTtPriv] = useState('SELF_ONLY');
-  const [rights, setRights] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Publish[]>([]);
   const [mode, setMode] = useState('manual_review');
   const [approve, setApprove] = useState(false), [repost, setRepost] = useState(false), [dupe, setDupe] = useState(false);
@@ -29,10 +29,9 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
     setErr('');
     const platforms = Object.keys(picked).filter(k => picked[k]);
     if (!platforms.length) return setErr('Pick at least one connected platform, or post by hand below.');
-    if (!rights) return setErr('Confirm you have the right to post this content.');
     if (needsApproval && !approve) return setErr('Approve the clip first: you are in manual review mode.');
     setBusy(true);
-    const body = { platforms, rights: true, title, description: desc, yt_privacy: ytPriv, tt_mode: ttMode, tt_privacy: ttPriv, approve, repost };
+    const body = { platforms, title, description: desc, yt_privacy: ytPriv, tt_mode: ttMode, tt_privacy: ttPriv, approve, repost };
     try {
       try { await api(`/api/clips/${clip.id}/publish`, { method: 'POST', body }); }
       catch (ex) { const m = (ex as Error).message; if (/campaign/i.test(m) && confirm(m + '\n\nPublish anyway?')) await api(`/api/clips/${clip.id}/publish`, { method: 'POST', body: { ...body, override: true } }); else throw ex; }
@@ -81,7 +80,6 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
         {plat('tiktok', 'TikTok', <><Field label="How"><Select value={ttMode} onChange={e => setTtMode(e.target.value)} options={[['direct', 'Post now'], ['draft', 'Send to my TikTok drafts']]} /></Field>
           <Field label="Who can watch"><Select value={ttPriv} onChange={e => setTtPriv(e.target.value)} options={[['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']]} /></Field><Muted>Until TikTok approves your app, direct posts are limited to “Only me”.</Muted></>)}
         {needsApproval && <Check checked={approve} onChange={setApprove}>Approve this clip (manual review: only approved clips are uploaded)</Check>}
-        <Check checked={rights} onChange={setRights}>I own this content or have permission to post it on these platforms.</Check>
         {dupe && <Check checked={repost} onChange={setRepost}>Post it again anyway (a second copy)</Check>}
         <ErrorText>{err}</ErrorText>
         {results.length > 0 && <div className="flex flex-col gap-1.5">{results.map(p => <div key={p.id} className="flex items-center gap-2 text-[13px]"><Chip tone={p.status === 'done' ? 'ok' : p.status === 'error' ? 'bad' : 'warn'}>{p.platform === 'youtube' ? 'YouTube' : p.platform === 'instagram' ? 'Instagram' : 'TikTok'}</Chip><span className={p.status === 'error' ? 'text-red-300' : 'text-zinc-400'}>{p.message}</span>{p.url && <a className="text-brand-300" href={p.url} target="_blank" rel="noopener">Open post</a>}</div>)}</div>}

@@ -1,3 +1,10 @@
+2026-12-15 08 - No more permission prompts. Every stream is clipped by itself, once.
+- All the permission questions are gone: no "Only do this if you have permission" pop-up, no "Needs permission" or "Link import off" labels, no Footage permission sections and no permission tick boxes when importing or posting.
+- There are no Process buttons any more. Every finished stream ClipForge finds for your creators is clipped automatically, oldest first, and the best clips go to your Review Queue with an alert as before. Streams you deleted the clips of stay deleted.
+- Each stream is read once. Automatic checks, a pasted link and retries can't start the same stream twice, even at the same moment. Pasting a link that was already clipped opens the clips it already has.
+- Only the high-scoring parts of a stream are saved. Full downloads are now off unless you switch them on in Settings.
+- Your only steps: look over the clips, then post them. Automatic posting stays off until you turn it on.
+
 2026-12-15 06 - Kick replays now get clipped automatically.
 - Kick adds a hidden code to the end of every video link on a channel page. ClipForge looked up those links as they were, and Kick answered with an empty stub, so no Kick video was ever seen as a finished broadcast. That's why they sat on "Found" or "Link import off" and nothing was clipped.
 - ClipForge now removes that code, so it reads each video's real title, length and date. With link import on, the newest replay is clipped at the next check (every 15 minutes).

@@ -359,7 +359,6 @@ def register_live(app, current_user, data_dir):
     from pathlib import Path
 
     import live
-    import permissions
 
     db.x("UPDATE live_sessions SET state='stopped', message='Stopped when ClipForge closed.' WHERE state IN ('starting','live')")
     PLATFORM_PAGE = re.compile(r"(youtube\.com|youtu\.be|twitch\.tv|kick\.com|tiktok\.com|instagram\.com)/", re.I)
@@ -382,11 +381,6 @@ def register_live(app, current_user, data_dir):
             cr = db.q("SELECT * FROM creators WHERE id=? AND user_id=?", (int(cid), user["id"]), one=True)
             if not cr:
                 raise HTTPException(404, "Creator not found.")
-            ok, why, _ = permissions.check(cr["id"], campaign_id=cr["campaign_id"])
-            if not ok:
-                raise HTTPException(400, why)
-        elif not b.get("own"):
-            raise HTTPException(400, "Confirm this is your own stream, or pick a creator you have permission for.")
         if kind == "file":
             p = Path(source).expanduser()
             if not p.is_file():

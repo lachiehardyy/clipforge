@@ -36,7 +36,7 @@ def test_old_database_upgrades(tmp_path):
         db.init({str(dbp)!r}); db.init({str(dbp)!r})   # twice: must be idempotent
         assert db.get_connection(1, 'youtube')['access_token'] == 'PLAIN-ACCESS'
         assert db.get_settings(1)['yt_client_secret'] == 'PLAIN-SECRET'
-        assert permissions.check(1)[0] and not permissions.check(2)[0]
+        assert permissions.check(1)[0] and permissions.check(2)[0]
         recs = permissions.for_creator(1)
         assert len(recs) == 1 and recs[0]['evidence'] == 'CR campaign'
         print('ok')

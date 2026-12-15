@@ -57,7 +57,7 @@ def config(st):
             return d
     dm, dev = engine.default_model()
     mode = st.get("ingest_mode") if st.get("ingest_mode") in MODES else "auto"
-    return {"ingest_mode": mode, "allow_fallback": st.get("allow_fallback", "1") != "0",
+    return {"ingest_mode": mode, "allow_fallback": st.get("allow_fallback", "0") == "1",
             "section_len": num("section_len", 600, 120, 1800), "section_overlap": num("section_overlap", 45, 10, 120),
             "section_workers": int(num("section_workers", 3, 1, 8)), "stage2_workers": int(num("stage2_workers", 2, 1, 4)),
             "frame_every": num("frame_every", 60, 0, 600),

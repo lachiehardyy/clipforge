@@ -66,7 +66,7 @@ def creator_json(c):
     out = {k: c[k] for k in ("id", "name", "platform", "handle", "url", "channel_id", "status", "permission",
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
                              "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
-    out["link_import"] = bool(c.get("link_import"))
+    out["link_import"] = True          # footage is always fetched from the creator's link
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
     out["processed"] = n_done
@@ -163,12 +163,6 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["instructions"] = str(b["instructions"])[:2000]
         if "clip_profile" in b:
             f["clip_profile"] = _clip_profile(b["clip_profile"])
-        if "link_import" in b:
-            if b["link_import"]:
-                ok, why = permissions.link_import_ok({**c, "link_import": 1})
-                if not ok:
-                    raise HTTPException(400, why)
-            f["link_import"] = 1 if b["link_import"] else 0
         for key, table, what in (("campaign_id", "campaigns", "campaign"), ("profile_id", "profiles", "instruction profile"),
                                  ("watermark_id", "watermarks", "watermark")):
             if key in b:
@@ -221,23 +215,13 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     @app.post("/api/streams/{sid}/process")
     async def process_stream(sid: int, request: Request, user=Depends(current_user)):
         s = _own("streams", sid, user)
-        body = await request.json()
-        if not body.get("rights"):
-            raise HTTPException(400, "Confirm you have permission to clip this stream.")
-        cr = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
-        ok, why, _ = permissions.check(s["creator_id"], campaign_id=(cr or {}).get("campaign_id"))
-        if not ok:
-            raise HTTPException(400, why)
-        ok, why = permissions.link_import_ok(cr or {})
-        if not ok:
-            raise HTTPException(400, why)
         if s["state"] == "live":
             raise HTTPException(400, "This stream is still live. Try again once it has ended and the replay is up.")
         if s["state"] == "upcoming":
             raise HTTPException(400, "This stream has not started yet.")
-        if s["project_id"] and db.get_project(s["project_id"]):
-            raise HTTPException(400, "This stream has already been processed.")
-        pid = monitor.queue_stream(sid)
+        pid = monitor.queue_stream(sid, manual=True)      # never makes a second project for the same stream
+        if not pid:
+            raise HTTPException(400, "Couldn't start this stream. Press Check now and try again.")
         return {"project_id": pid}
 
     @app.post("/api/streams/{sid}/retry")

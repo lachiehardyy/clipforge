@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Clapperboard, Eye, Film, Flag, Loader2, Radio, Send, Trophy, Users, Wallet } from 'lucide-react';
+import { CheckCircle2, Clapperboard, Eye, Film, Flag, Loader2, Radio, Send, Trophy, Users, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Importer from '../components/Importer';
 import ProjectCard from '../components/ProjectCard';
@@ -30,7 +30,6 @@ export default function OverviewPage() {
           <Stat icon={<Send className="size-4" />} label="Published clips" value={o.published} />
           <Stat icon={<Eye className="size-4" />} label="Recorded views" value={o.views != null ? o.views.toLocaleString() : '–'} sub={o.views == null ? 'Record them on a clip → Results' : 'from your recorded results'} />
           <Stat icon={<Wallet className="size-4" />} label="Recorded earnings" value={o.earnings != null ? o.earnings.toFixed(2) : '–'} sub={o.earnings == null ? 'None recorded' : undefined} />
-          <Stat icon={<AlertTriangle className="size-4" />} label="Permissions expiring" value={o.expiring_permissions} tone={o.expiring_permissions ? 'var(--color-heat-1)' : undefined} sub="Within 7 days" />
         </div>
       )}
       {unseen.length > 0 && (

@@ -82,7 +82,6 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
       </div>
       {creators.length > 0 && <Field label="Eligible creator footage"><div className="flex flex-wrap gap-4">{creators.map(cr => <Check key={cr.id} checked={mine.includes(cr.id)} onChange={v => setMine(v ? [...mine, cr.id] : mine.filter(x => x !== cr.id))}>{cr.name || cr.handle}</Check>)}</div>
         <div className="mt-2"><Check checked={pauseOthers} onChange={setPauseOthers}>Pause every other creator (switch to this campaign)</Check></div></Field>}
-      <Muted>Listing a creator here is not permission to use their footage. Record a campaign authorisation for each creator in Creator Management.</Muted>
       <ErrorText>{err}</ErrorText>
       <div className="flex gap-2"><Button variant="primary" onClick={save}>{isNew ? 'Create campaign' : 'Save campaign'}</Button>
         {!isNew && <Button variant="quiet" onClick={async () => { await api('/api/campaigns/' + c!.id, { method: 'PATCH', body: { active: !c!.active } }); reload(); }}>{c!.active ? 'Mark inactive' : 'Mark active'}</Button>}

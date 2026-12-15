@@ -13,11 +13,11 @@ export default function DetectedVideos() {
   const streams = useData(() => api<Stream[]>('/api/streams'));
   return (
     <>
-      <PageHeader title="Detected Videos" sub="Uploads and broadcasts found on your creators’ channels, and every video you have imported or processed. A detected video is not downloaded until you have permission and choose to process it." />
+      <PageHeader title="Detected Videos" sub="Uploads and broadcasts found on your creators’ channels, and every video you have imported or processed. New streams are clipped automatically, once each, and the best clips go to your Review Queue." />
       <Tabs value={tab} onChange={setTab} items={[['processed', `Processed (${projects.data?.length ?? 0})`], ['detected', `Detected on platforms (${streams.data?.length ?? 0})`], ['import', 'Import a video']]} />
       {tab === 'processed' && (!projects.data ? <Loading /> : projects.data.length ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{projects.data.map(p => <ProjectCard key={p.id} p={p} />)}</div>
-      ) : <Empty>Nothing processed yet. Import a video, or process one detected on a creator’s channel.</Empty>)}
+      ) : <Empty>Nothing processed yet. New streams from your creators are clipped here automatically, or import a video.</Empty>)}
       {tab === 'detected' && (!streams.data ? <Loading /> : streams.data.length ? (
         <Card><div className="flex flex-col divide-y divide-ink-700">{streams.data.map(s => <StreamRow key={s.id} s={s} showCreator onAction={streams.reload} />)}</div></Card>
       ) : <Empty>No videos detected yet. Add creators in Creator Management and ClipForge checks their channels.</Empty>)}

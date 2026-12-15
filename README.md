@@ -65,12 +65,12 @@ After every render, ClipForge checks the actual file: 1080x1920, H.264 video wit
 Four styles: **Bold** (white, purple highlight), **Gaming** (big, yellow highlight), **Minimal** (smaller, normal case) and **Word pop** (one word at a time). Pick one for each video when importing, change it on any clip under **Caption style & watermark** (with size), or set a default in **Settings**. Clips are 20–60 seconds by default; change that in **Settings → Footage & production**. A campaign's own length rules always win.
 
 ## Creators, campaigns and the library
-- **Creator Management** monitors streamers on Kick, Twitch and YouTube. Nothing is processed until you record a **permission** for that creator (direct permission, or a campaign that covers them), with its source, dates and platforms. Fetching from links is off unless you switch it on for that creator. To find streams ClipForge uses the official APIs you set up in **Settings → Monitoring**: YouTube (your connected account or an API key), Twitch (app keys) and Kick (app keys, live status only: Kick's API doesn't list past broadcasts).
+- **Creator Management** monitors streamers on Kick, Twitch and YouTube. Every finished stream it finds is clipped automatically, once, by reading it part by part and saving only the high-scoring parts. To find streams ClipForge uses the official APIs you set up in **Settings → Monitoring**: YouTube (your connected account or an API key), Twitch (app keys) and Kick (app keys, live status only: Kick's API doesn't list past broadcasts).
 - **Campaign Manager**: paste a campaign's brief and press **Read the brief**. ClipForge pulls out the payout, length, platforms, hashtags and do/don't rules, showing the line each one came from, and can fill in the campaign for you. **Find the clips that best fit** gives each clip a match score out of 100 with reasons.
 - **Submissions & earnings**: track each clip you post for a campaign. Mark it posted and a 30-minute submit timer starts (or the campaign's own window); you get a reminder at 10 minutes left. Record views and what you were paid. Estimates (views × CPM) are always labelled as estimates.
 - ClipForge never joins a campaign, accepts terms or submits anything for you. "I joined this campaign" is a box you tick after doing it yourself.
 - **Social Intelligence**: trends with where they came from and when they stop counting (Google Trends searches last 2 days; add your own), the humour types in your clips and how often you keep each, and the learned ranker.
-- **Live clipping** (Live Creators page): clip your stream while it is live. In OBS → Settings → Stream pick Custom and paste the server ClipForge shows, or point ClipForge at the file OBS is recording. Strong moments are cut from 20 s before to 15 s after the peak and land in the Review Queue. Only your own stream, or a creator you have permission for.
+- **Live clipping** (Live Creators page): clip your stream while it is live. In OBS → Settings → Stream pick Custom and paste the server ClipForge shows, or point ClipForge at the file OBS is recording. Strong moments are cut from 20 s before to 15 s after the peak and land in the Review Queue.
 - **Clip → Results**: record views, likes, watch time and earnings after posting. These real numbers are compared with the Viral Judge score.
 
 ## Publish to YouTube and TikTok
@@ -79,7 +79,7 @@ Open **Publishing**. You bring your own developer keys from each platform (free)
 
 **Modes** (on the Publishing page):
 - **Manual review** (default): only clips you approved are uploaded, and only when you press Publish.
-- **Campaign automation** (off): ClipForge may post by itself, but only when every check passes: a learned ranker trained on at least 30 of your decisions, a campaign you joined and marked OK for automatic posting, creator permission for that platform, a passed quality check, and a Viral Judge "Publish" verdict above your minimum. It posts as private / only me unless you choose otherwise, and at most 3 a day by default.
+- **Campaign automation** (off): ClipForge may post by itself, but only when every check passes: a learned ranker trained on at least 30 of your decisions, a campaign you joined and marked OK for automatic posting, a passed quality check, and a Viral Judge "Publish" verdict above your minimum. It posts as private / only me unless you choose otherwise, and at most 3 a day by default.
 - **Full manual**: ClipForge never uploads; export and post yourself, then press **I posted it**.
 
 A clip can't be posted twice to the same platform by accident. If the connection drops before the upload starts, ClipForge tries again (up to 3 times). If it drops during the upload it does not retry by itself, because the video may already be there: check your account first.
@@ -98,7 +98,7 @@ A clip can't be posted twice to the same platform by accident. If the connection
 
 ## Rules you should know
 
-Posting another creator's footage can get your accounts struck or demonetized, and downloading from YouTube is against YouTube's terms. Use ClipForge on your own content, with the creator's permission, or for clipping programs that explicitly allow it. ClipForge asks you to confirm this before clipping and before publishing.
+Posting another creator's footage can get your accounts struck or demonetized, and downloading from YouTube is against YouTube's terms. Use ClipForge on your own content, with the creator's permission, or for clipping programs that explicitly allow it.
 
 ## Speed
 
