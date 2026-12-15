@@ -1,3 +1,8 @@
+2026-12-15 10 - The old dashboard is gone.
+- The previous dashboard and its link in Settings have been removed. Everything now lives in the new dashboard.
+- Its old files are deleted from your Mac automatically when ClipForge starts after this update. Nothing else is touched: your clips, creators and settings stay as they are.
+- An old bookmark to the previous dashboard now opens the new one.
+
 2026-12-15 09 - Your AI instructions now live inside the Clip Profiles.
 - In Campaign Manager, the "AI instructions" tab is now called "Clip Profiles" and shows all 13 profiles, the same as the Clip Profiles page.
 - Open any profile to add your own instructions: what to look for, what to avoid and which kinds of moment count more. They are used whenever a clip is scored with that profile, and the local AI reads them too.
