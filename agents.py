@@ -7,17 +7,16 @@ case's blackboard; the Viral Clip Selection agent reads all of it and decides.
    ViralSelector        weighs the three, scores the eight criteria out of 100, and picks the best start and end
 
 These are measured, rule-based analysts running on the better transcript and the surrounding footage. If a local AI
-(Ollama) is set up in Settings it is asked for a second opinion and blended in, and the clip card says so.
+(built in, or Ollama) is set up in Settings it is asked for a second opinion and blended in, and the clip card says so.
 """
-import json
 import re
 import subprocess
 import threading
-import urllib.request
 
 import numpy as np
 
 import engine
+import localai
 import scoring
 from scoring import BORING_RE, CONFLICT_RE, FILLER_RE, GENZ_RE, LAUGH_RE, MONEY_RE, PRONOUN_START, REACT_RE, WEAK_START
 
@@ -37,7 +36,8 @@ def _c(v):
 class Case:
     """Everything the specialists share about one moment. `board` is the blackboard they post to."""
 
-    def __init__(self, cand, words, energy, brief, target, trend_re, limits, visual=None, host=None, model=None, vision_model=None):
+    def __init__(self, cand, words, energy, brief, target, trend_re, limits, visual=None, host=None, model=None, vision_model=None,
+                 vision_host=None):
         self.cand = cand                          # the Stage 1 record
         self.words = words                        # the better transcript, covering the moment and its surroundings
         self.energy = energy
@@ -45,6 +45,7 @@ class Case:
         self.lo, self.hi = limits                 # allowed clip length (campaign limits or sensible defaults)
         self.visual = visual                      # {"path","offset"} of a small picture-bearing copy, or None
         self.host, self.model, self.vision_model = host, model, vision_model
+        self.vision_host = vision_host or host      # the vision model can live elsewhere (built in vs Ollama)
         self.board, self.lock = {}, threading.Lock()
         self.t0, self.t1 = cand["start"], cand["end"]
         self.sents = scoring.to_sentences(words) if words else []
@@ -228,14 +229,9 @@ def _frames(path, t0, t1, fps=2):
 
 
 def _vision_llm(host, model, jpgs):
-    import base64
     prompt = ("These frames are from a streamer's video. In one sentence say what is visibly happening, and score from 0-100 how "
               'visually interesting or funny it is for a short clip. Reply as JSON only: {"what":"...","score":0}')
-    body = json.dumps({"model": model, "prompt": prompt, "images": [base64.b64encode(j).decode() for j in jpgs], "stream": False,
-                       "format": "json", "options": {"temperature": 0.2}}).encode()
-    req = urllib.request.Request(host + "/api/generate", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=240) as r:
-        return json.loads(json.load(r)["response"])
+    return localai.ask(host, model, prompt, images=jpgs, temperature=0.2, max_tokens=150, timeout=240)
 
 
 def visual(case):
@@ -269,7 +265,7 @@ def visual(case):
         f["notes"].append("Sudden change on screen")
     if presence >= 0.5:
         f["notes"].append("Streamer's face is visible")
-    if case.host and case.vision_model:
+    if case.vision_host and case.vision_model:
         try:
             import tempfile
             from pathlib import Path
@@ -280,7 +276,7 @@ def visual(case):
                     p = Path(td) / f"{k}.jpg"
                     engine.thumbnail(v["path"], max(0.0, tt - off), p, width=512)
                     jp.append(p.read_bytes())
-            d2 = _vision_llm(case.host, case.vision_model, jp)
+            d2 = _vision_llm(case.vision_host, case.vision_model, jp)
             score = 0.6 * score + 0.4 * float(d2.get("score", score))
             f["vision"] = str(d2.get("what", ""))[:200]
             f["notes"].append("Vision model: " + f["vision"])

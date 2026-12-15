@@ -1,3 +1,13 @@
+2026-12-15 02 - Built-in AI: no Ollama needed.
+- Settings → Local AI has a new "Download AI model" button. It downloads a small AI (about 3.8 GB, one time) that runs inside ClipForge on your Mac. No other app to install, nothing to type.
+- It brings two small models picked for an 8 GB M1 MacBook Air: Llama 3.2 3B writes titles and captions and gives a second opinion on every clip, and Qwen2-VL 2B looks at the picture and says what is happening on screen.
+- The download runs in the background with a progress bar, so you can keep working. If it is interrupted, press the button again and it carries on where it stopped.
+- It runs separately from the rest of ClipForge, so if it ever has a problem ClipForge keeps going with its built-in rules. It hands the memory back to the Mac a few minutes after it is last used.
+- Buttons to test each model, turn the built-in AI off, or remove it to free the disk space.
+- Ollama still works if you already use it, but it is now tucked under "Advanced: use Ollama instead" and is only used when the built-in AI isn't downloaded or is turned off.
+- ClipForge still works fine with no AI downloaded at all.
+- Needs an M1 or newer Mac on macOS 14 (Sonoma) or later. Older Macs see a note saying so.
+
 2026-12-15 01 - Phone alerts when ClipForge posts by itself, 8 to 10 posts a day spread through the day, a Post by hand page for TikTok and Instagram, and creators checked all day long.
 - New "Post by hand" page (left menu, with a count of what's waiting): every clip that goes up on YouTube waits there for TikTok and Instagram. Each one has Download video, Copy caption + hashtags, a button that opens TikTok or Instagram, and "I posted it" (paste the post link if you like) or "Skip". No TikTok or Instagram connection needed. Ticked-off clips leave the list; "Show finished ones too" brings them back, with Undo.
 - The phone alert for a YouTube post says the clip is waiting in Post by hand.

@@ -12,6 +12,7 @@ import db
 import captions
 import engine
 import judge
+import localai
 import rules
 import scoring
 
@@ -430,11 +431,11 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
         raise RuntimeError("No usable moments were found. Try a longer clip length.")
     n = int(opts.get("count") or 0)          # 0 = Auto: only the clips that are clearly worth posting
     limit = n or scoring.auto_count(r1 - r0) * 2
-    llm_model = st.get("ollama_model")
-    if llm_model and scoring.ollama_available("http://localhost:11434"):
+    llm_host, llm_model = localai.pick(st, "text")
+    if llm_host:
         short = scoring.pick(cands, min(limit * 2, 24))
         setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
-        scoring.llm_refine(short, "http://localhost:11434", llm_model,
+        scoring.llm_refine(short, llm_host, llm_model,
                            lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"),
                            opts.get("brief") or "")
         picks = scoring.pick(short, limit)
@@ -717,9 +718,8 @@ def write_captions(cid, force=False):
         if not c or (c.get("cap") and not force):
             return
         st = db.get_settings(db.get_project(c["project_id"])["user_id"])
-        model = st.get("ollama_model")
-        host = "http://localhost:11434" if model and scoring.ollama_available("http://localhost:11434") else None
-        cap = captions.generate(c["transcript"] or "", c["title"] or "", host, model if host else None)
+        host, model = localai.pick(st, "text")
+        cap = captions.generate(c["transcript"] or "", c["title"] or "", host, model)
         cap = rules.apply_campaign_to_caps(cap, rules.context_for_project(db.get_project(c["project_id"])))
         db.update("clips", cid, cap=json.dumps(cap))
         run_checks(cid)

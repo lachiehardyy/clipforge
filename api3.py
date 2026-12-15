@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 import db
 import engine
+import localai
 import handpost
 import permissions
 
@@ -110,6 +111,7 @@ def change_stamp(user_id):
 def register(app, current_user, clip_json, project_json, user_for_token, data_dir=None):
     global DATA
     DATA = data_dir
+    localai.configure(data_dir)
     @app.get("/api/features")
     def features(user=Depends(current_user)):
         return {"dead_air": hasattr(engine, "dead_air_plan"), "permissions": True, "websocket": True}
@@ -223,7 +225,8 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         dm, dev = engine.default_model()
         jobs = db.q("SELECT j.kind, j.status, COUNT(*) AS n FROM jobs j JOIN projects p ON p.id=j.project_id "
                     "WHERE p.user_id=? GROUP BY j.kind, j.status", (user["id"],))
-        return {"ollama": ollama_status(), "recommended": RECOMMENDED, "system": system_info(),
+        return {"builtin": {**localai.status(), "enabled": st.get("builtin_ai") != "off"},
+                "ollama": ollama_status(), "recommended": RECOMMENDED, "system": system_info(),
                 "selected": {"text": st.get("ollama_model") or "", "vision": st.get("vision_model") or "",
                              "whisper": st.get("whisper_model") or ""},
                 "whisper": {"models": WHISPER_MODELS, "default": dm, "device": dev,
@@ -253,12 +256,43 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         threading.Thread(target=run, daemon=True).start()
         return {"state": "running"}
 
+    @app.post("/api/ai/builtin/install")
+    def builtin_install(user=Depends(current_user)):
+        """Set up the built-in AI and download its two small models in the background (about 3.8 GB)."""
+        try:
+            return localai.start_install()
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/ai/builtin/remove")
+    def builtin_remove(user=Depends(current_user)):
+        try:
+            localai.remove()
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
     @app.post("/api/ai/test")
     async def ai_test(request_body: dict, user=Depends(current_user)):
         model = str(request_body.get("model") or "").strip()
         if not model:
             raise HTTPException(400, "Pick a model to test.")
         t0 = time.time()
+        if model in ("builtin:text", "builtin:vision"):
+            kind = model.split(":")[1]
+            if not localai.model_ready(kind):
+                return {"ok": False, "error": "Download the AI model first."}
+            try:
+                if kind == "text":
+                    reply = await asyncio.to_thread(localai.ask, localai.BUILTIN, "text",
+                                                    "Reply with the single word: ready", json_reply=False, max_tokens=8, timeout=240)
+                else:
+                    reply = await asyncio.to_thread(localai.ask, localai.BUILTIN, "vision",
+                                                    "What colour fills this picture? Answer in one word.",
+                                                    images=[_test_picture()], json_reply=False, max_tokens=8, timeout=240)
+            except Exception as e:
+                return {"ok": False, "error": f"It didn't answer ({e}). If this keeps happening, Ollama is a dependable alternative."}
+            return {"ok": True, "reply": reply.strip()[:200], "seconds": round(time.time() - t0, 1)}
         try:
             req = urllib.request.Request(OLLAMA + "/api/generate", method="POST", headers={"Content-Type": "application/json"},
                                          data=json.dumps({"model": model, "prompt": "Reply with the single word: ready",
@@ -296,6 +330,14 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
                     pass
         except (WebSocketDisconnect, RuntimeError):
             return
+
+
+def _test_picture():
+    import io
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (224, 224), (220, 30, 30)).save(b, "JPEG")
+    return b.getvalue()
 
 
 def _has_module(name):

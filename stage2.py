@@ -115,7 +115,7 @@ def analyse_group(run, grp, ctx):
                 "text": s1.get("transcript")}
         case = agents.Case(cand, words, energy, ctx["brief"], ctx["target"], ctx["trend_re"], (ctx["lo"], ctx["hi"]),
                            visual=_vis_for(run, row), host=ctx.get("host"), model=ctx.get("model"),
-                           vision_model=ctx.get("vision_model"))
+                           vision_model=ctx.get("vision_model"), vision_host=ctx.get("vision_host"))
         case.hard_min = bool(ctx.get("hard_min", True))
         with ThreadPoolExecutor(3) as ex:
             futs = {}

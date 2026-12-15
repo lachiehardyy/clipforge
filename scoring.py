@@ -17,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import localai
+
 DEFAULT_TRENDS = """
 kai cenat
 ishowspeed
@@ -641,11 +643,7 @@ def auto_select(picks, seconds):
 # ---------------------------------------------------------------- optional LLM
 
 def ollama_available(host):
-    try:
-        with urllib.request.urlopen(host + "/api/tags", timeout=2):
-            return True
-    except Exception:
-        return False
+    return localai.ollama_available(host)
 
 
 def _judge(host, model, text, brief=""):
@@ -660,11 +658,7 @@ def _judge(host, model, text, brief=""):
         'Reply with JSON only: {"hook":0,"flow":0,"value":0,"trend":0,'
         '"title":"catchy title, max 8 words","reason":"one short sentence"}\n\nTRANSCRIPT:\n' + text[:3500]
     )
-    body = json.dumps({"model": model, "prompt": prompt, "stream": False, "format": "json",
-                       "options": {"temperature": 0.2}}).encode()
-    req = urllib.request.Request(host + "/api/generate", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return json.loads(json.load(r)["response"])
+    return localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
 
 
 def llm_refine(cands, host, model, progress=None, brief=""):
