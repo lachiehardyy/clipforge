@@ -891,24 +891,43 @@ def quit_app(request: Request):
 
 # ------------------------------------------------------------ static
 
+# The old vanilla-JS dashboard. Updates copy new files over the folder and never delete, so these would otherwise
+# stay on installed copies. Exactly these four files are removed, and nothing else in static/ is touched.
+OLD_DASHBOARD_FILES = ("index.html", "app.js", "app2.js", "style.css")
+
+
+def remove_old_dashboard(folder=None):
+    folder = Path(folder or HERE / "static")
+    removed = []
+    for name in OLD_DASHBOARD_FILES:
+        f = folder / name
+        try:
+            if f.is_file() and not f.is_symlink():
+                f.unlink()
+                removed.append(name)
+        except OSError:
+            pass
+    return removed
+
+
+remove_old_dashboard()
+
+
 @app.get("/")
 def index():
     """The React dashboard (built into static/dist). Vite gives its files content-hashed names, so every update is
-    fetched fresh. Falls back to the classic page if the built files are missing."""
+    fetched fresh."""
     dist = HERE / "static" / "dist" / "index.html"
     if dist.exists():
         return HTMLResponse(dist.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
-    return classic()
+    return HTMLResponse("<p>ClipForge's dashboard files are missing. Press Update in the ClipForge app, or reinstall it.</p>",
+                        status_code=500)
 
 
 @app.get("/classic")
 def classic():
-    """The previous dashboard, kept reachable while the new one settles in."""
-    # the version in the file addresses forces the browser to fetch fresh files after every update
-    v = updater.current_version()
-    html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
-    html = html.replace("/static/style.css", f"/static/style.css?v={v}").replace("/static/app.js", f"/static/app.js?v={v}").replace("/static/app2.js", f"/static/app2.js?v={v}")
-    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+    """The old dashboard was removed; old bookmarks land on the current one."""
+    return RedirectResponse("/", status_code=307)
 
 
 class FreshStatic(StaticFiles):
