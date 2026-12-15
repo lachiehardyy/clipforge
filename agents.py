@@ -50,7 +50,7 @@ class Case:
         self.t0, self.t1 = cand["start"], cand["end"]
         self.sents = scoring.to_sentences(words) if words else []
         end = max([self.t1 + 5] + [w["e"] for w in words[-1:]])
-        self.tl = scoring.build_timeline(words, energy, (brief or {}).get("style"), t_end=end)
+        self.tl = scoring.build_timeline(words, energy, (brief or {}).get("style"), t_end=end, signals=(brief or {}).get("_signals"))
 
     def post(self, who, finding):
         with self.lock:
@@ -388,6 +388,11 @@ def selector(case):
     hook = subs["hook"] + (min(float(first3.max()) if len(first3) else 0.0, 2.0) * 5 if first3 is not None else 0) \
         + (3 if vis.get("faces", 0) >= 0.5 else 0)
     ent = (0.45 * humour + 0.35 * energy + 0.20 * vscore) if vscore is not None else (0.55 * humour + 0.45 * energy)
+    prof = _profile(case)
+    if prof.calm:            # talking content (podcasts, lessons, stories): what is said matters more than how loud it is
+        ent = 0.4 * ent + 0.6 * subs["value"]
+    elif prof.signals:       # other specialised profiles: their own kind of moment counts towards entertainment too
+        ent = 0.7 * ent + 0.3 * subs["value"]
     dead = aud.get("dead_air", 0.2)
     pace = len(f.get("words") or []) / max(dur, 1.0)
     retention = 0.5 * subs["flow"] + 0.2 * (100 - min(100, dead * 160)) + 0.15 * (100 if 2.0 <= pace <= 4.5 else 55) \
@@ -431,7 +436,7 @@ def selector(case):
     llm = None
     if case.host and case.model and f.get("text"):
         try:
-            d = scoring._judge(case.host, case.model, f["text"], (case.brief or {}).get("text") or "")
+            d = scoring._judge(case.host, case.model, f["text"], (case.brief or {}).get("text") or "", prof.key)
             llm = _c((float(d.get("hook", 50)) + float(d.get("flow", 50)) + 2 * float(d.get("value", 50)) + float(d.get("trend", 50))) / 5)
             total = _c(0.5 * total + 0.5 * llm)
             if d.get("title"):
@@ -443,6 +448,11 @@ def selector(case):
     f.update(criteria=crit, total=total, eligible=camp > 0, ineligible_why=why, llm=llm, reasons=reasons[:5], flags=flags[:3],
              title=title or case.cand.get("title"), peak_t=peak_t, subs=subs)
     return f
+
+
+def _profile(case):
+    import clip_profiles
+    return clip_profiles.get((case.brief or {}).get("profile_key"))
 
 
 RUNNERS = {"conversation": conversation, "audio": audio, "visual": visual}

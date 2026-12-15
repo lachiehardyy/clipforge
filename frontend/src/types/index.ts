@@ -16,7 +16,7 @@ export interface Stream {
 export interface Creator {
   id: number; name: string; platform: 'kick' | 'twitch' | 'youtube'; handle: string; url: string; channel_id: string | null;
   status: 'active' | 'paused'; permission: number; permission_note: string; auto: number; campaign_id: number | null;
-  profile_id: number | null; watermark_id: number | null; instructions: string; last_check: number | null;
+  profile_id: number | null; watermark_id: number | null; instructions: string; clip_profile: string | null; last_check: number | null;
   last_ok: number | null; last_status: string | null; last_error: string | null; fails: number; next_retry: number | null;
   verified: number; automation: { label: string; level: string; how: string }; latest: Stream | null;
   processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
@@ -51,7 +51,7 @@ export interface Project {
 
 export interface Campaign {
   id: number; name: string; url: string; start_date: string; end_date: string; platforms: string; min_len: number;
-  max_len: number; watermark_id: number | null; profile_id: number | null; attribution: string; hashtags: string;
+  max_len: number; watermark_id: number | null; profile_id: number | null; clip_profile: string | null; attribution: string; hashtags: string;
   editing: string; restrictions: string; instructions: string; active: number;
   creators: { id: number; name: string; platform: string }[]; clips: number;
   payout_type?: string | null; cpm?: number | null; flat_fee?: number | null; budget?: number | null; currency?: string | null;
@@ -62,7 +62,7 @@ export interface Campaign {
 export interface Profile { id: number; name: string; instructions: string; avoid: string; priorities: Record<string, number>; used_by: number }
 export interface Watermark { id: number; name: string; kind: 'image' | 'text'; text: string; size: number; pos: string; opacity: number; start: number; duration: number; enabled: number; used_by: number }
 
-export interface Lookups { campaigns: Campaign[]; profiles: Profile[]; priorityKeys: Record<string, string>; watermarks: Watermark[] }
+export interface Lookups { campaigns: Campaign[]; profiles: Profile[]; priorityKeys: Record<string, string>; watermarks: Watermark[]; clipProfiles: ClipProfile[] }
 
 export interface Overview {
   creators: number; monitored: number; live: number; new_videos: number; processing_projects: number;
@@ -82,7 +82,19 @@ export interface Judge {
   version: string; weights: Record<string, number>; scores: { hook: number; engagement: number; viral: number; trend: number };
   total: number; explain: Record<string, string>; hook: JudgeHook | null; duration: number; layout: 'face' | 'screen' | 'split';
   caption_style: string; audience: string[]; weaknesses: string[]; recommendation: 'publish' | 'review' | 'reject'; note: string; finder_score?: number | null;
+  profile?: { key: string; name: string; color?: string; icon?: string; looks_for: string[] }; campaign_fit?: CampaignFit;
 }
+export interface CampaignFit { score: number; eligible: boolean; broke: boolean; items: { label: string; max: number; got: number; detail: string }[] }
+
+export interface ProfileSignal { key: string; label: string; sub: string; penalty: boolean; examples: string[] }
+export interface ClipProfile {
+  key: string; number: number; name: string; summary: string; looks_for: string[]; icon: string; color: string; audience: string;
+  signals: ProfileSignal[]; style: Record<string, number>; finder: Record<string, number>; judge: Record<string, number>;
+  length: [number, number]; caption: string | null; late_payoff: boolean; calm: boolean; uses: 'campaign' | 'trends' | null; standard: boolean;
+  creators: { id: number; name: string; platform: string }[]; campaigns: { id: number; name: string }[];
+}
+export interface ProfileTry { key: string; number: number; name: string; color: string; icon: string; score: number; finder: number;
+  recommendation: 'publish' | 'review' | 'reject'; looks_for: string[]; reasons: string[]; flags: string[] }
 export interface QCCheck { key: string; label: string; ok: boolean; detail: string; level: 'fail' | 'warn' }
 export interface QC { ok: boolean | null; checks: QCCheck[]; version?: string; at?: number; fixable?: boolean; rerendered?: boolean; error?: string }
 

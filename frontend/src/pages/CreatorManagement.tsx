@@ -1,6 +1,7 @@
 import { Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { creatorStatus, permissionChip, PermissionsPanel, StreamsList } from '../components/creators';
+import { ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Check, Chip, Collapse, Empty, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Textarea } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
@@ -14,6 +15,9 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
   const [auto, setAuto] = useState(!!c.auto);
   const [camp, setCamp] = useState(String(c.campaign_id ?? '')), [prof, setProf] = useState(String(c.profile_id ?? '')), [wm, setWm] = useState(String(c.watermark_id ?? ''));
   const [instr, setInstr] = useState(c.instructions || '');
+  const [cp, setCp] = useState(c.clip_profile || '');
+  const campCp = L.campaigns.find(x => x.id === c.campaign_id)?.clip_profile;
+  const usedCp = L.clipProfiles.find(x => x.key === (c.clip_profile || campCp || 'viral'));
   const [busy, setBusy] = useState(false);
   const patch = async (body: Record<string, unknown>, msg = 'Saved') => {
     try { await api('/api/creators/' + c.id, { method: 'PATCH', body }); toast(msg); reload(); } catch (ex) { toast((ex as Error).message, true); }
@@ -22,7 +26,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
     <Card>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-semibold text-white">{c.name || c.handle}</h3><Chip>{PLAT[c.platform]}</Chip>{creatorStatus(c)}{permissionChip(c)}</div>
+          <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-semibold text-white">{c.name || c.handle}</h3><Chip>{PLAT[c.platform]}</Chip>{creatorStatus(c)}{permissionChip(c)}{usedCp && <ProfileChip name={usedCp.name} color={usedCp.color} icon={usedCp.icon} />}</div>
           <a href={c.url} target="_blank" rel="noopener" className="text-[13px] text-zinc-500 hover:text-zinc-300">{c.url}</a>
           <Muted className="mt-1">Checked {ago(c.last_check)}{c.status === 'active' && c.next_scan ? ` · next ${when(c.next_scan)} Perth time` : ''}{c.processed ? ` · ${c.processed} processed` : ''}</Muted>
           {c.last_status === 'error' && <p className="mt-1 text-[13px] text-red-300">{c.last_error || 'The last check failed.'}{c.fails ? ` Retrying automatically (attempt ${c.fails}).` : ''}</p>}
@@ -46,8 +50,10 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
               <Field label="Instruction profile"><Select value={prof} onChange={e => setProf(e.target.value)} options={[['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>
               <Field label="Watermark"><Select value={wm} onChange={e => setWm(e.target.value)} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
             </div>
+            <ProfileSelect value={cp} onChange={setCp} profiles={L.clipProfiles} hint="(what kind of clips this creator makes)"
+              inherit={campCp ? `Same as the campaign (${L.clipProfiles.find(x => x.key === campCp)?.name})` : 'Viral Moments (the default)'} />
             <Field label="Extra instructions for this creator"><Textarea rows={3} maxLength={2000} value={instr} onChange={e => setInstr(e.target.value)} placeholder='What to look for, e.g. "chat arguments, rage moments. Skip long donation reading."' /></Field>
-            <div><Button size="sm" variant="primary" onClick={() => patch({ name, auto, campaign_id: camp, profile_id: prof, watermark_id: wm, instructions: instr })}>Save</Button></div>
+            <div><Button size="sm" variant="primary" onClick={() => patch({ name, auto, campaign_id: camp, profile_id: prof, watermark_id: wm, instructions: instr, clip_profile: cp })}>Save</Button></div>
           </div>
         </Collapse>
         <Collapse title={<>Footage from platform links <Chip tone={c.link_import ? 'info' : undefined}>{c.link_import ? 'On' : 'Off'}</Chip></>}>

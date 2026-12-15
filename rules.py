@@ -43,7 +43,8 @@ def context_for_creator(c):
     pid = c.get("profile_id") or (camp or {}).get("profile_id")
     prof = db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (pid, c["user_id"]), one=True) if pid else None
     return {"user_id": c["user_id"], "creator": c, "creator_id": c["id"], "campaign": camp, "campaign_id": (camp or {}).get("id"),
-            "profile": prof, "profile_id": (prof or {}).get("id"), "extra": c.get("instructions") or ""}
+            "profile": prof, "profile_id": (prof or {}).get("id"), "extra": c.get("instructions") or "",
+            "clip_profile": _clip_profile(None, c, camp)}
 
 
 def context_for_project(p, user_id=None):
@@ -57,7 +58,12 @@ def context_for_project(p, user_id=None):
     prof = db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (pid, uid), one=True) if pid else None
     return {"user_id": uid, "creator": c, "creator_id": (c or {}).get("id"), "campaign": camp,
             "campaign_id": (camp or {}).get("id"), "profile": prof, "profile_id": (prof or {}).get("id"),
-            "extra": (c or {}).get("instructions") or ""}
+            "extra": (c or {}).get("instructions") or "", "clip_profile": _clip_profile(_j(p.get("options"), {}), c, camp)}
+
+
+def _clip_profile(opts, creator, campaign):
+    import clip_profiles
+    return clip_profiles.resolve(opts, creator, campaign)
 
 
 def _avoid_lines(text):

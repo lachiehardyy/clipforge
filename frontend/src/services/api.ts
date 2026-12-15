@@ -32,6 +32,6 @@ export function upload<T = any>(path: string, fd: FormData, onProgress: (f: numb
 }
 
 export async function lookups() {
-  const [campaigns, prof, watermarks] = await Promise.all([api('/api/campaigns'), api('/api/profiles'), api('/api/watermarks')]);
-  return { campaigns, profiles: prof.profiles, priorityKeys: prof.priority_keys, watermarks };
+  const [campaigns, prof, watermarks, cp] = await Promise.all([api('/api/campaigns'), api('/api/profiles'), api('/api/watermarks'), api('/api/clip-profiles')]);
+  return { campaigns, profiles: prof.profiles, priorityKeys: prof.priority_keys, watermarks, clipProfiles: cp.profiles };
 }

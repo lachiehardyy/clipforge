@@ -86,8 +86,9 @@ def _hook_power(s):
     return p
 
 
-def detect_hook(cand):
-    """The strongest line in the moment and whether it comes early enough to hook, plus whether the payoff lands."""
+def detect_hook(cand, late_ok=False):
+    """The strongest line in the moment and whether it comes early enough to hook, plus whether the payoff lands.
+    late_ok: a payoff right at the end is the point (stories, final outcomes), not a weakness."""
     start, end = float(cand.get("start", 0)), float(cand.get("end", 0))
     dur = max(end - start, 1.0)
     timed = _sentence_times(cand.get("words"), start)
@@ -116,9 +117,11 @@ def detect_hook(cand):
         why.append("the clearest, punchiest line in the moment")
     peak = cand.get("peak_t")
     ppos = ((float(peak) - start) / dur) if peak is not None else None
-    delivers = ppos is not None and 0.2 <= ppos <= 0.92
+    delivers = ppos is not None and 0.2 <= ppos <= (1.01 if late_ok else 0.92)
     if ppos is None:
         payoff = "No clear peak in the audio, so the payoff is hard to judge."
+    elif delivers and late_ok and ppos > 0.92:
+        payoff = f"The payoff lands at the end ({round(float(peak) - start)} s), which suits this kind of clip."
     elif delivers:
         payoff = f"The payoff lands at {round(float(peak) - start)} s, with time to react after."
     elif ppos < 0.2:
@@ -178,7 +181,7 @@ def caption_style(cand):
     return "bold"
 
 
-def recommended_duration(cand, hook, lo=20, hi=60):
+def recommended_duration(cand, hook, lo=20, hi=60, best=None):
     dur = float(cand.get("end", 0)) - float(cand.get("start", 0))
     peak = cand.get("peak_t")
     if peak is not None:
@@ -187,15 +190,38 @@ def recommended_duration(cand, hook, lo=20, hi=60):
             ideal -= hook["t"] - 1
     else:
         ideal = dur
+    if best and best[0] <= hi and best[1] >= lo:          # the clip profile's best length, inside your limits
+        ideal = max(max(lo, best[0]), min(min(hi, best[1]), ideal))
     ideal = max(lo, min(hi, ideal))
     return int(round(ideal))
 
 
-def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
-    """The Viral Judge verdict for one moment. Adds cand['judge'] and returns it."""
+def _profile_weights(prof, trained):
+    """The clip profile's weights, nudged halfway towards the weights learned from your own results (if any)."""
+    if not prof.judge:
+        return trained
+    if not trained:
+        return dict(prof.judge)
+    w = {k: 0.5 * prof.judge[k] + 0.5 * float(trained.get(k, WEIGHTS[k])) for k in WEIGHTS}
+    s = sum(w.values()) or 1.0
+    return {k: round(v / s, 4) for k, v in w.items()}
+
+
+def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None, profile=None, campaign=None, creator_id=None):
+    """The Viral Judge verdict for one moment. Adds cand['judge'] and returns it.
+    profile: the clip profile key (Viral Moments if None). campaign / creator_id: used by Content Rewards Optimiser."""
+    import clip_profiles
+    prof = clip_profiles.get(profile)
+    std = prof.key == clip_profiles.DEFAULT
     hook_s, eng, viral_base, trend = _subs4(cand)
     viral = _viral_from_text(cand, viral_base)
-    hook = detect_hook(cand)
+    p_labels = []
+    if not std:
+        pv, p_labels = clip_profiles.profile_viral(cand.get("text"), prof.key)
+        viral += pv
+        if prof.uses == "trends":
+            trend += 4 * min(len(_humour(cand.get("text") or "")), 3)
+    hook = detect_hook(cand, late_ok=prof.late_payoff)
     if hook:
         if hook["early"]:
             hook_s += 6
@@ -204,9 +230,17 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
         if hook["delivers"]:
             viral += 6
     cats = {"hook": _c(hook_s), "engagement": _c(eng), "viral": _c(viral), "trend": _c(trend)}
-    w = weights or WEIGHTS
+    w = (weights or WEIGHTS) if std else (_profile_weights(prof, weights) or WEIGHTS)
     total = _c(sum(cats[k] * w[k] for k in WEIGHTS))
     flags = [f for f in (cand.get("flags") or [])]
+    fit = None
+    if prof.uses == "campaign" and campaign:
+        fit = clip_profiles.campaign_fit(cand, campaign, creator_id)
+        total = _c((1 - clip_profiles.CAMPAIGN_SHARE) * total + clip_profiles.CAMPAIGN_SHARE * fit["score"])
+        if fit["broke"]:
+            flags.insert(0, "May break a campaign restriction")
+        if not fit["eligible"]:
+            flags.insert(0, "Not eligible for the campaign: " + next(i["detail"] for i in fit["items"] if i["label"].startswith("Creator")))
     text = cand.get("text") or ""
     if _HOUSEKEEPING.search(text.lower()):
         flags.append("Mentions housekeeping (subscribe, sponsor, be right back)")
@@ -220,7 +254,8 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
     if hook and not hook["delivers"] and cand.get("peak_t") is not None:
         flags.append(hook["payoff"])
     weaknesses = list(dict.fromkeys(flags))[:5]
-    severe = any(re.search(r"avoid|housekeeping|mid-thought|nothing much", f, re.I) for f in weaknesses)
+    severe = any(re.search(r"avoid|housekeeping|mid-thought|nothing much|restriction|not eligible|mean or angry", f, re.I)
+                 for f in weaknesses)
     if total >= 75 and cats["hook"] >= 65 and not severe:
         rec = "publish"
     elif total < 50:
@@ -237,13 +272,24 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None):
                        "Some fit with what is popular now", "Little link to what is trending right now"),
     }
     aud = [label for rx, label in AUDIENCES if rx.search(text)][:3] or ["General short-form viewers"]
+    if not std:
+        aud = list(dict.fromkeys([prof.audience] + [a for a in aud if a != "General short-form viewers"]))[:3]
+        explain["profile"] = (f"Judged as {prof.name}: " + (("it has " + ", ".join(p_labels[:3]).lower() + ".") if p_labels else
+                              "none of what this profile looks for came up, so it scores on the basics."))
+        if prof.uses == "campaign":
+            explain["profile"] = (f"Judged as {prof.name}: {fit['score']}/100 fit with the campaign, which is "
+                                  f"{round(clip_profiles.CAMPAIGN_SHARE * 100)}% of the score.") if fit else \
+                f"Judged as {prof.name}, but no campaign is attached, so it was scored like Viral Moments."
     out = {
         "version": version or SCORING_VERSION, "weights": w, "humour": _humour(text), "scores": cats, "total": total, "explain": explain, "hook": hook,
-        "duration": recommended_duration(cand, hook, lo, hi), "layout": best_layout(cand, layout),
-        "caption_style": caption_style(cand), "audience": aud, "weaknesses": weaknesses,
+        "duration": recommended_duration(cand, hook, lo, hi, None if std else prof.length), "layout": best_layout(cand, layout),
+        "caption_style": (prof.caption if not std and prof.caption else caption_style(cand)), "audience": aud, "weaknesses": weaknesses,
         "recommendation": rec, "note": DISCLAIMER,
         "peak_t": cand.get("peak_t"), "finder_score": cand.get("total"), "span": [round(float(cand.get("start", 0)), 2), round(float(cand.get("end", 0)), 2)],
+        "profile": {"key": prof.key, "name": prof.name, "color": prof.color, "icon": prof.icon, "looks_for": p_labels[:4]},
     }
+    if fit:
+        out["campaign_fit"] = fit
     cand["judge"] = out
     return out
 

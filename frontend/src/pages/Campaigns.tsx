@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { PosPicker } from '../components/clipPanels';
+import { ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Check, Chip, Collapse, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Seg, Tabs, Textarea } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
@@ -14,7 +15,7 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   const isNew = !c;
   const [f, setF] = useState<Record<string, string>>(() => {
     const x = { ...blank, ...(c || {}) } as Record<string, unknown>;
-    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id',
+    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id', 'clip_profile',
       'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief']
       .map(k => [k, x[k] == null || x[k] === 0 ? '' : String(x[k])]));
   });
@@ -51,6 +52,8 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
       <div className="grid gap-3 md:grid-cols-2"><Field label="Mandatory hashtags and tags"><Input value={f.hashtags} onChange={set('hashtags')} placeholder="#creator #contentrewards" /></Field><Field label="Required caption / disclosure"><Input value={f.attribution} onChange={set('attribution')} placeholder="e.g. Credit @creator in the caption" /></Field></div>
       <div className="grid gap-3 md:grid-cols-2"><Field label="Watermark"><Select value={f.watermark_id} onChange={set('watermark_id')} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
         <Field label="Instruction profile"><Select value={f.profile_id} onChange={set('profile_id')} options={[['', 'No saved instructions'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field></div>
+      <ProfileSelect value={f.clip_profile} onChange={v => setF({ ...f, clip_profile: v })} profiles={L.clipProfiles} inherit="Viral Moments (the default)"
+        hint="(used for this campaign's creators unless a creator has their own)" />
       <Field label="Editing requirements" hint="(listed on each clip to confirm)"><Textarea rows={2} value={f.editing} onChange={set('editing')} placeholder='e.g. "captions required, 9:16 only, no music"' /></Field>
       <Field label="Content restrictions" hint="(also steers the AI away)"><Textarea rows={2} value={f.restrictions} onChange={set('restrictions')} placeholder='e.g. "no gambling, no profanity in the first 3 seconds"' /></Field>
       <Field label="Brief / what the AI should look for"><Textarea rows={3} value={f.instructions} onChange={set('instructions')} /></Field>
@@ -159,7 +162,7 @@ export default function Campaigns() {
       {tab === 'submissions' && <Submissions campaigns={L.data.campaigns} />}
       {tab === 'campaigns' && <div className="flex flex-col gap-3">
         <Card><Collapse open={!L.data.campaigns.length} title="New campaign"><CampaignEditor c={null} L={L.data} creators={creators.data} reload={reload} /></Collapse></Card>
-        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip>{c.money?.can_estimate && <Chip tone="ok">{c.money.text}</Chip>}{c.joined ? <Chip tone="brand">joined</Chip> : null}</span>}>
+        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip>{c.money?.can_estimate && <Chip tone="ok">{c.money.text}</Chip>}{c.joined ? <Chip tone="brand">joined</Chip> : null}{(() => { const p = L.data!.clipProfiles.find(x => x.key === c.clip_profile); return p ? <ProfileChip name={p.name} color={p.color} icon={p.icon} /> : null; })()}</span>}>
           <CampaignEditor c={c} L={L.data!} creators={creators.data!} reload={reload} />
           <div className="mt-5 border-t border-ink-700 pt-4"><Matches campaign={c} /></div></Collapse></Card>)}
       </div>}

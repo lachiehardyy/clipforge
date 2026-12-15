@@ -1,3 +1,15 @@
+2026-12-15 03 - Clip Profiles: 13 kinds of clip, each judged its own way.
+- New "Clip Profiles" page in the left menu with a card for each of the 13 profiles: Viral Moments, Gen Z Comedy & Memes, Gaming Highlights, Streamer Reactions, Podcast & Conversations, Debates & Hot Takes, Storytelling & Confessions, Education & Interesting Facts, Tutorials & How-To, Wholesome & Emotional, Challenges & Competition, Trend-Aware Content and Content Rewards Optimiser.
+- Each profile looks for different things. Gaming Highlights looks for clutch plays, wins and fails. Podcast looks for powerful statements and memorable quotes. Education looks for surprising facts and clear explanations. Wholesome marks clips down for mean or angry words. Stories and challenges are allowed to have their payoff right at the end.
+- Each profile also changes how the Viral Judge weighs hook, engagement, viral and trend, the best length it suggests, and the caption style it picks. Click a card to see exactly what it looks for and how it scores.
+- Pick a profile for a creator (Creator Management → Edit details), for a campaign (Campaign Manager), or for one video when you add it. The video's pick comes first, then the creator's, then the campaign's. Anything with no pick uses Viral Moments.
+- Viral Moments is the profile ClipForge already had, and it works exactly as before. Nothing changes until you pick another profile.
+- Content Rewards Optimiser reads the campaign's brief, instructions, length and restrictions. 40% of the score is how well the clip fits the campaign, and that includes whether the creator is eligible. A clip that may break a restriction is never marked "publish".
+- Trend-Aware Content uses the trends in Social Intelligence (Google Trends plus the ones you add), so a trending term counts for much more.
+- Every profile works with no AI. If the built-in AI (or Ollama) is set up, it gets that profile's own instructions for its second opinion.
+- "Test a moment" on the Clip Profiles page: paste a few lines of what is said and see how each profile scores them.
+- The Viral Judge panel on each clip shows which profile judged it. For Content Rewards clips it also shows the campaign fit.
+
 2026-12-15 02 - Built-in AI: no Ollama needed.
 - Settings → Local AI has a new "Download AI model" button. It downloads a small AI (about 3.8 GB, one time) that runs inside ClipForge on your Mac. No other app to install, nothing to type.
 - It brings two small models picked for an 8 GB M1 MacBook Air: Llama 3.2 3B writes titles and captions and gives a second opinion on every clip, and Qwen2-VL 2B looks at the picture and says what is happening on screen.

@@ -1,4 +1,4 @@
-import { BarChart3, Smartphone, Brain, Film, Flag, LayoutDashboard, ListChecks, LogOut, Radio, Scissors, Send, Settings, Sparkles, Users } from 'lucide-react';
+import { BarChart3, Smartphone, Brain, Film, Flag, Layers, LayoutDashboard, ListChecks, LogOut, Radio, Scissors, Send, Settings, Sparkles, Users } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import { cx } from '../components/ui';
@@ -15,6 +15,7 @@ const NAV: [string, string, typeof Film, keyof Overview | null][] = [
   ['/opportunities', 'Clip Opportunities', Sparkles, null],
   ['/editor', 'Clip Editor', Scissors, null],
   ['/review', 'Review Queue', ListChecks, 'awaiting_review'],
+  ['/profiles', 'Clip Profiles', Layers, null],
   ['/campaigns', 'Campaign Manager', Flag, null],
   ['/intelligence', 'Social Intelligence', Brain, null],
   ['/analytics', 'Performance Analytics', BarChart3, null],

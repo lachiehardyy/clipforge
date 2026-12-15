@@ -236,9 +236,10 @@ def _term_re(terms):
 
 # ---------------------------------------------------------------- timeline: how "hot" is each second
 
-def build_timeline(words, energy, style=None, t_end=None):
+def build_timeline(words, energy, style=None, t_end=None, signals=None):
     """Per-second excitement from what is said (reaction words, slang, laughs, money, conflict, exclamations) and how
-    loud it is (yelling / sudden spikes against the speaker's own baseline). Returns dict of numpy arrays."""
+    loud it is (yelling / sudden spikes against the speaker's own baseline). Returns dict of numpy arrays.
+    `signals` are a clip profile's extra kinds of moment (see clip_profiles.py); each gets its own array in out["signals"]."""
     import bisect
     import numpy as np
     style = style or {}
@@ -251,6 +252,7 @@ def build_timeline(words, energy, style=None, t_end=None):
     genz = np.zeros(n)
     boring = np.zeros(n)
     talk = np.zeros(n)
+    sig = {s.key: np.zeros(n) for s in (signals or [])}
     if words:
         parts, starts, pos = [], [], 0
         for w in words:
@@ -273,6 +275,8 @@ def build_timeline(words, energy, style=None, t_end=None):
         mark(MONEY_RE, money, 1.0)
         mark(CONFLICT_RE, conflict, 0.8)
         mark(BORING_RE, boring, 1.0)
+        for s in signals or []:
+            mark(s.rx, sig[s.key], 1.0)
         prev = ""
         for w in words:
             t = int(w["s"])
@@ -285,8 +289,11 @@ def build_timeline(words, energy, style=None, t_end=None):
                 if w["w"].lower().strip(".,!?") == prev and len(prev) > 1:
                     text_heat[t] += 0.7            # "no no no", "bro bro bro"
             prev = w["w"].lower().strip(".,!?")
-        text_heat += react * style.get("react", 1) + genz + laugh * style.get("laugh", 1) \
+        text_heat += react * style.get("react", 1) + genz * style.get("genz", 1) + laugh * style.get("laugh", 1) \
             + money * style.get("money", 1) + conflict * style.get("conflict", 1)
+        for s in signals or []:
+            if s.heat > 0:
+                text_heat += sig[s.key] * s.heat
     loud = np.zeros(n)
     if energy and energy.get("db"):
         db = np.array(energy["db"], dtype=float)
@@ -308,9 +315,9 @@ def build_timeline(words, energy, style=None, t_end=None):
             lv = np.clip((diff - 4) / 6, 0, 2.5)                  # +4 dB over normal starts to count; +19 dB maxes out
             a = int(t0)
             loud[a:a + m] = lv[:max(0, min(m, n - a))] if a < n else 0
-    heat = text_heat + 1.4 * loud
+    heat = text_heat + 1.4 * loud * style.get("loud", 1)
     return {"n": n, "heat": heat, "text": text_heat, "loud": loud, "laugh": laugh, "money": money, "conflict": conflict,
-            "react": react, "genz": genz, "boring": boring, "talk": talk}
+            "react": react, "genz": genz, "boring": boring, "talk": talk, "signals": sig}
 
 
 # ---------------------------------------------------------------- candidates: start at a sentence, end on a sentence
@@ -492,6 +499,9 @@ def score_candidate(c, target, trend_re, tl=None, brief=None):
             reasons.append("Payoff lands partway in, then a quick finish")
         elif ppos < 0.30:
             flow += 4
+        elif (brief or {}).get("_late_payoff"):
+            flow += 10                     # stories and contests: the payoff at the end is the point
+            reasons.append("Builds to a payoff at the end")
         else:
             flow -= 4
         after = c["end"] - peak_t
@@ -563,6 +573,10 @@ def score_candidate(c, target, trend_re, tl=None, brief=None):
         reasons.append("Gen Z slang and catchphrases")
     hits = set(m.group(0).lower() for m in trend_re.finditer(text)) if trend_re else set()
     trend += min(len(hits), 3) * 7
+    tb = (brief or {}).get("_trend_bonus") or 0
+    if tb and hits:                         # Trend-Aware: what is trending right now counts for much more
+        trend += min(len(hits), 3) * tb
+        value += min(len(hits), 3) * tb / 2
     if hits:
         reasons.append("Touches trending topics: " + ", ".join(sorted(hits)[:3]))
     names = set(re.findall(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]{2,}\b", text))
@@ -586,6 +600,16 @@ def score_candidate(c, target, trend_re, tl=None, brief=None):
             trend -= 15
             flags.append("Contains something you said to avoid: " + ", ".join(ah[:2]))
         c["brief_hits"] = wh
+    # ---- what the clip profile looks for (Gaming: clutch plays; Education: surprising facts; ...)
+    sigs = (brief or {}).get("_signals")
+    if sigs:
+        import clip_profiles
+        bonus, p_reasons, p_flags, p_hits = clip_profiles.signal_points(c, text, f, tl if have else None, sigs, a, b)
+        hook, flow, value, trend = hook + bonus["hook"], flow + bonus["flow"], value + bonus["value"], trend + bonus["trend"]
+        at = 1 if (brief.get("_wre") and c.get("brief_hits")) else 0
+        reasons[at:at] = p_reasons[:2]
+        flags = p_flags + flags
+        c["profile_hits"] = p_hits
     subs = {"hook": _clamp(hook), "flow": _clamp(flow), "value": _clamp(value), "trend": _clamp(trend)}
     c["subs"] = subs
     c["reasons"] = reasons[:5]
@@ -646,29 +670,22 @@ def ollama_available(host):
     return localai.ollama_available(host)
 
 
-def _judge(host, model, text, brief=""):
-    prompt = (
-        "You are an expert TikTok / Shorts clipper who edits streamer content (IShowSpeed, Kai Cenat, Adin Ross style) "
-        "for a Gen Z audience. Judge this transcript excerpt as a standalone clip. A great clip has an immediate hook, "
-        "an unexpected or over-the-top moment (shock, rage, laughter, a fail, a big win or loss, an argument, a funny "
-        "line), and ends right after the payoff. Boring talking, housekeeping and chat-reading score low. "
-        "Score each from 0-100: hook (first line grabs attention), flow (clean start and end), value (how entertaining "
-        "the payoff is), trend (Gen Z humour, shareable, sparks comments).\n"
-        + (("The creator said they are looking for: " + brief[:600] + "\n") if brief else "") +
-        'Reply with JSON only: {"hook":0,"flow":0,"value":0,"trend":0,'
-        '"title":"catchy title, max 8 words","reason":"one short sentence"}\n\nTRANSCRIPT:\n' + text[:3500]
-    )
+def _judge(host, model, text, brief="", profile=None):
+    """Ask the local AI for a second opinion, with the prompt of the clip profile in use (Viral Moments if none)."""
+    import clip_profiles
+    prompt = clip_profiles.ai_prompt(profile or clip_profiles.DEFAULT, text, brief)
     return localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
 
 
-def llm_refine(cands, host, model, progress=None, brief=""):
+def llm_refine(cands, host, model, progress=None, brief="", profile=None, weights=None):
     """Blend an LLM's opinion 50/50 into each sub-score. Candidates it can't judge keep their score."""
+    w = weights or WEIGHTS
     for i, c in enumerate(cands):
         try:
-            d = _judge(host, model, c["text"], brief)
+            d = _judge(host, model, c["text"], brief, profile)
             for k in WEIGHTS:
                 c["subs"][k] = _clamp(0.5 * c["subs"][k] + 0.5 * float(d.get(k, c["subs"][k])))
-            c["total"] = _clamp(sum(c["subs"][k] * w for k, w in WEIGHTS.items()))
+            c["total"] = _clamp(sum(c["subs"][k] * w[k] for k in WEIGHTS))
             c["llm"] = True
             if d.get("title"):
                 c["auto_title"] = str(d["title"])[:90]

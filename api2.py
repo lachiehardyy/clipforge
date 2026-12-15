@@ -9,6 +9,7 @@ from datetime import datetime
 from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+import clip_profiles
 import db
 import monitor
 import permissions
@@ -49,6 +50,13 @@ def stream_json(s):
                               "attempts", "next_try", "platform")}
 
 
+def _clip_profile(v):
+    v = str(v or "").strip()
+    if v and not clip_profiles.valid(v):
+        raise HTTPException(400, "Pick a clip profile from the list.")
+    return v or None
+
+
 def creator_json(c):
     latest = db.q("SELECT * FROM streams WHERE creator_id=? ORDER BY COALESCE(started, found) DESC LIMIT 1", (c["id"],), one=True)
     n_done = db.q("SELECT COUNT(*) AS n FROM streams WHERE creator_id=? AND status='done'", (c["id"],), one=True)["n"]
@@ -57,7 +65,7 @@ def creator_json(c):
     hour = int(hour) if str(hour or "").isdigit() and int(hour) < 24 else monitor.DEFAULT_SCAN_HOUR
     out = {k: c[k] for k in ("id", "name", "platform", "handle", "url", "channel_id", "status", "permission",
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
-                             "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
+                             "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
     out["link_import"] = bool(c.get("link_import"))
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
@@ -117,15 +125,15 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             raise HTTPException(400, problem[1])
         info = info or {}
         cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, "
-                   "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created, clip_profile) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (user["id"], info.get("name") or body.get("display") or handle.lstrip("@"), plat, handle, url,
                     str(info["channel_id"]) if info.get("channel_id") else None, "active",
                     0, "", 0 if body.get("auto") is False else 1,
                     _fk("campaigns", body.get("campaign_id"), user, "campaign"),
                     _fk("profiles", body.get("profile_id"), user, "instruction profile"),
                     _fk("watermarks", body.get("watermark_id"), user, "watermark"),
-                    str(body.get("instructions") or "")[:2000], verified, time.time()))
+                    str(body.get("instructions") or "")[:2000], verified, time.time(), _clip_profile(body.get("clip_profile"))))
         perm_warning = None
         if isinstance(body.get("permission_record"), dict):
             try:
@@ -153,6 +161,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["auto"] = 1 if b["auto"] else 0
         if "instructions" in b:
             f["instructions"] = str(b["instructions"])[:2000]
+        if "clip_profile" in b:
+            f["clip_profile"] = _clip_profile(b["clip_profile"])
         if "link_import" in b:
             if b["link_import"]:
                 ok, why = permissions.link_import_ok({**c, "link_import": 1})
@@ -281,7 +291,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         out = {k: c[k] for k in ("id", "name", "url", "start_date", "end_date", "platforms", "min_len", "max_len",
                                  "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
                                  "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
-                                 "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes")}
+                                 "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes",
+                                 "clip_profile")}
         out["analysis"] = rules._j(c["analysis"], None)
         import campaigns as _cm
         out["money"] = _cm.money(c)
@@ -330,6 +341,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["watermark_id"] = _fk("watermarks", b.get("watermark_id"), user, "watermark")
         if "profile_id" in b or not partial:
             f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
+        if "clip_profile" in b or not partial:
+            f["clip_profile"] = _clip_profile(b.get("clip_profile"))
         return f
 
     @app.get("/api/campaigns")
@@ -387,6 +400,32 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 if b.get("pause_others"):
                     db.update("creators", i, status="paused")
         return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+
+    # ------------------------------------------------------------------ clip profiles (the library of 13)
+    @app.get("/api/clip-profiles")
+    def list_clip_profiles(user=Depends(current_user)):
+        crs = db.q("SELECT id, name, platform, clip_profile FROM creators WHERE user_id=?", (user["id"],))
+        cps = db.q("SELECT id, name, clip_profile FROM campaigns WHERE user_id=?", (user["id"],))
+        out = []
+        for p in clip_profiles.library():
+            p["creators"] = [{"id": c["id"], "name": c["name"], "platform": c["platform"]} for c in crs if c["clip_profile"] == p["key"]]
+            p["campaigns"] = [{"id": c["id"], "name": c["name"]} for c in cps if c["clip_profile"] == p["key"]]
+            out.append(p)
+        return {"profiles": out, "default": clip_profiles.DEFAULT,
+                "note": "Every profile works without the local AI. With it, the AI gets the profile's own instructions as a second opinion."}
+
+    @app.post("/api/clip-profiles/try")
+    async def try_clip_profiles(request: Request, user=Depends(current_user)):
+        """Score a line or two of transcript under every profile, so you can see how differently each one judges it."""
+        text = re.sub(r"\s+", " ", str((await request.json()).get("text") or "")).strip()[:2000]
+        if len(text.split()) < 3:
+            raise HTTPException(400, "Type or paste at least a sentence of what is said.")
+        try:
+            import intel
+            terms = intel.active_terms(user["id"])
+        except Exception:
+            terms = []
+        return {"results": clip_profiles.try_text(text, terms)}
 
     # ------------------------------------------------------------------ instruction profiles
     def profile_json(p):

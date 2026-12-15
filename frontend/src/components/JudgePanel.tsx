@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleAlert, Gavel, Quote, ShieldCheck, XCircle } from 'lucide-react';
 import { fmt } from '../services/format';
 import type { Clip, Judge, QC } from '../types';
+import { ProfileChip } from './profiles';
 import { Bar, Chip, Muted } from './ui';
 
 const CAT: [keyof Judge['scores'], string, number][] = [['hook', 'Hook strength', 40], ['engagement', 'Engagement', 25], ['viral', 'Viral potential', 20], ['trend', 'Trend fit', 15]];
@@ -26,11 +27,13 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
       <div className="flex flex-wrap items-center gap-2">
         <Gavel className="size-4 text-brand-300" /><span className="text-[13px] font-semibold text-white">Viral Judge</span>
         <span className="num text-[13px] text-zinc-400">{j.total}/100</span><RecChip j={j} />
+        {j.profile && <ProfileChip name={j.profile.name} color={j.profile.color} icon={j.profile.icon} />}
       </div>
+      {!compact && j.explain.profile && <p className="-mt-2 text-[12.5px] text-zinc-400">{j.explain.profile}</p>}
       <div className="flex flex-col gap-2.5">
         {CAT.map(([k, label, w]) => (
           <div key={k}>
-            <Bar label={<>{label} <span className="text-zinc-600">· {w}%</span></>} value={j.scores[k]} />
+            <Bar label={<>{label} <span className="text-zinc-600">· {j.weights?.[k] != null ? Math.round(j.weights[k] * 100) : w}%</span></>} value={j.scores[k]} />
             {!compact && <p className="mt-0.5 pl-0 text-[12px] text-zinc-500 sm:pl-[152px]">{j.explain[k]}</p>}
           </div>
         ))}
@@ -48,6 +51,14 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
           <div><div className="text-zinc-500">Best length</div><div className="num text-zinc-100">{j.duration} s <span className="text-zinc-500">(now {Math.round(c.duration)} s)</span></div></div>
           <div><div className="text-zinc-500">Best layout</div><div className="text-zinc-100">{LAYOUT_LABEL[j.layout] || j.layout}</div></div>
           <div><div className="text-zinc-500">Best caption style</div><div className="text-zinc-100">{STYLE_LABEL[j.caption_style] || j.caption_style}</div></div>
+        </div>
+      )}
+      {!compact && j.campaign_fit && (
+        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+          <div className="mb-2 flex items-center gap-2 text-[12.5px] font-medium text-emerald-200">Campaign fit <span className="num">{j.campaign_fit.score}/100</span>
+            {!j.campaign_fit.eligible && <Chip tone="bad">not eligible</Chip>}</div>
+          <div className="flex flex-col gap-1.5">{j.campaign_fit.items.map(i => <Bar key={i.label} label={i.label} value={i.got} max={i.max} right={`${i.got}/${i.max}`} />)}</div>
+          <ul className="mt-2 flex flex-col gap-0.5 text-[11.5px] text-zinc-500">{j.campaign_fit.items.map(i => <li key={i.label}>{i.label}: {i.detail}</li>)}</ul>
         </div>
       )}
       <div className="flex flex-wrap gap-1.5">{j.audience.map(a => <Chip key={a} tone="info">{a}</Chip>)}</div>
