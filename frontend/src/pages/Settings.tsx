@@ -226,7 +226,6 @@ function AppCard() {
           try { await fetch('/api/quit', { method: 'POST', headers: { 'X-ClipForge': '1' } }); } catch { /* gone */ }
           document.body.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;background:#07070b;color:#e4e4e7;font:15px -apple-system,sans-serif"><div style="max-width:380px"><h2 style="font-size:20px;color:#fff;margin-bottom:8px">ClipForge has stopped</h2><p style="color:#a1a1aa">You can close this tab. To start it again, press Cmd + Space, type ClipForge, and press Enter.</p></div></div>';
         }}>Quit ClipForge</Button></div>
-        <Muted><a className="text-brand-300 hover:underline" href="/classic">Open the previous dashboard</a> (kept for now while the new one settles in).</Muted>
       </Card>
     </div>
   );

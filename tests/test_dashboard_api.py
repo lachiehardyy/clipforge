@@ -24,7 +24,18 @@ def test_features_and_index(client):
     f = client.get("/api/features").json()
     assert f["permissions"] is True and "dead_air" in f
     assert client.get("/").status_code == 200
-    assert client.get("/classic").status_code == 200
+    r = client.get("/classic", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/"
+
+
+def test_remove_old_dashboard_only_touches_old_files(app_module, tmp_path):
+    for n in ("index.html", "app.js", "app2.js", "style.css", "keep.txt"):
+        (tmp_path / n).write_text("x")
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "index.html").write_text("new")
+    assert sorted(app_module.remove_old_dashboard(tmp_path)) == ["app.js", "app2.js", "index.html", "style.css"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dist", "keep.txt"]
+    assert (tmp_path / "dist" / "index.html").read_text() == "new"
 
 
 def test_websocket_requires_login(app_module):
