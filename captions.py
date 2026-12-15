@@ -1,10 +1,10 @@
 """Post captions for each clip: a main caption, two alternatives, hashtags and a short on-screen title.
-Written from what is actually said in the clip. If you have a local AI (Ollama) set up in Settings it writes them;
+Written from what is actually said in the clip. If the local AI is set up in Settings (built in, or Ollama) it writes them;
 otherwise a built-in writer does a decent first draft that you can edit before posting."""
 import hashlib
-import json
 import re
-import urllib.request
+
+import localai
 
 STOP = set("""a about above after again all also am an and any are aren't as at be because been before being below between both
 but by can can't cannot could couldn't did didn't do does doesn't doing don't down during each few for from further get got
@@ -153,7 +153,7 @@ def heuristic(text, title="", peak_t=None, start=0.0):
     return {"main": main, "alts": [funny, curious], "tags": hashtags(text, ents), "title": on_screen}
 
 
-def ollama(text, title, host, model, brief=""):
+def llm(text, title, host, model, brief=""):
     prompt = (
         "You write captions for TikTok, YouTube Shorts and Reels. Read this short clip transcript and reply with JSON only: "
         '{"main": string, "funny": string, "curious": string, "title": string, "hashtags": [3 to 5 strings]}.\n'
@@ -162,10 +162,7 @@ def ollama(text, title, host, model, brief=""):
         '"title" is a punchy on-screen title of at most 6 words. Do not invent things that are not in the transcript.\n\n'
         + (f"The creator asked for clips like: {brief[:300]}\n" if brief else "")
         + f"Working title: {title}\nTranscript: {text[:1800]}")
-    body = json.dumps({"model": model, "prompt": prompt, "stream": False, "format": "json"}).encode()
-    req = urllib.request.Request(host + "/api/generate", body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=90) as r:
-        d = json.loads(json.loads(r.read())["response"])
+    d = localai.ask(host, model, prompt, temperature=0.7, timeout=90)
     tags = [("#" + re.sub(r"[^A-Za-z0-9]", "", str(t))) for t in d.get("hashtags", [])][:5]
     tags = [t for t in tags if len(t) > 2]
     return {"main": _trim(str(d["main"]), 150), "alts": [_trim(str(d["funny"]), 150), _trim(str(d["curious"]), 150)],
@@ -175,7 +172,7 @@ def ollama(text, title, host, model, brief=""):
 def generate(text, title="", host=None, model=None, brief=""):
     if host and model:
         try:
-            return ollama(text, title, host, model, brief)
+            return llm(text, title, host, model, brief)
         except Exception:
             pass
     return heuristic(text, title)

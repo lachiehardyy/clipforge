@@ -21,6 +21,7 @@ from pathlib import Path
 import db
 import engine
 import footage
+import localai
 import scoring
 import source as srcmod
 import stage1
@@ -325,10 +326,11 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     run.set_stage("stage2")
     # ---- Stage 2
     setp("analyzing", 0.47, f"Looking closely at {len(rows)} moments…")
-    host = "http://localhost:11434" if run.st.get("ollama_model") and scoring.ollama_available("http://localhost:11434") else None
+    host, model = localai.pick(run.st, "text")
+    vhost, vmodel = localai.pick(run.st, "vision")
     ctx = {"brief": brief, "target": float(opts.get("target") or 30), "trend_re": scoring.trend_regex(
         scoring.get_trends(run.data, run.st.get("trends_geo") or "US")), "lo": lo, "hi": hi, "hard_min": bool(opts.get("min_len")), "host": host,
-        "model": run.st.get("ollama_model") if host else None, "vision_model": cfg["vision_model"] if host else None}
+        "model": model, "vision_host": vhost, "vision_model": vmodel}
     groups = stage2.build_groups(rows, cfg, r1)
     for r in rows:
         db.update("candidates", r["id"], status="reviewing")

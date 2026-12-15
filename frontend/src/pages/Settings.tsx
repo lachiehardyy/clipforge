@@ -1,8 +1,8 @@
-import { Cpu, HardDrive, MemoryStick } from 'lucide-react';
-import { useState } from 'react';
+import { Cpu, Download, HardDrive, MemoryStick, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { applyUpdate, type UpdateInfo } from '../components/UpdateBanner';
 import { CAPTION_STYLES } from '../components/clipPanels';
-import { Button, Card, Check, Chip, Collapse, Field, Input, Loading, Muted, PageHeader, Select, Tabs } from '../components/ui';
+import { Button, Card, Check, Chip, Collapse, Field, Input, Loading, Muted, PageHeader, Progress, Select, Tabs } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
@@ -14,13 +14,65 @@ function useForm(s: Settings, keys: string[], defaults: Record<string, string> =
   return { f, set: (k: string) => (e: any) => setF({ ...f, [k]: typeof e === 'string' ? e : e.target.type === 'checkbox' ? (e.target.checked ? '1' : '0') : e.target.value }), setF };
 }
 
+function BuiltinAI({ b, s, reload, reloadSettings }: { b: any; s: Settings; reload: () => void; reloadSettings: () => void }) {
+  const toast = useToast();
+  const [test, setTest] = useState<Record<string, string>>({});
+  const job = b.job || {}, running = job.state === 'running';
+  const ready = b.models.text.ready && b.models.vision.ready, some = b.models.text.ready || b.models.vision.ready;
+  const on = s.builtin_ai !== 'off';
+  useEffect(() => { if (!running) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [running, reload]);
+  async function start() {
+    try { await api('/api/ai/builtin/install', { method: 'POST' }); toast('Downloading in the background. You can keep working.'); reload(); }
+    catch (ex) { toast((ex as Error).message, true); }
+  }
+  async function runTest(kind: 'text' | 'vision') {
+    setTest(t => ({ ...t, [kind]: 'Testing… the first answer takes a little longer while the model loads.' }));
+    const r = await api('/api/ai/test', { method: 'POST', body: { model: 'builtin:' + kind } });
+    setTest(t => ({ ...t, [kind]: r.ok ? `Works: replied “${r.reply}” in ${r.seconds}s` : r.error }));
+  }
+  const chip = !b.possible ? <Chip tone="bad">Not available on this Mac</Chip> : running ? <Chip tone="warn">Downloading · {Math.round((job.progress || 0) * 100)}%</Chip>
+    : ready ? <Chip tone={on ? 'ok' : undefined}>{on ? 'Ready' : 'Turned off'}</Chip> : <Chip>Not downloaded</Chip>;
+  return (
+    <Card className="flex flex-col gap-3 lg:col-span-2">
+      <div className="flex items-center gap-2"><Sparkles className="size-4 text-violet-300" /><h2 className="flex-1 font-semibold text-white">Built-in AI</h2>{chip}</div>
+      <Muted>Runs inside ClipForge on this Mac, with no other app to install. It writes titles and captions, gives a second opinion on every clip, and describes what is on screen. It is optional: without it ClipForge uses its built-in rules.</Muted>
+      {!b.possible && <p className="text-[13px] text-amber-300">{b.reason}</p>}
+      <div className="grid gap-2 md:grid-cols-2">{(['text', 'vision'] as const).map(k => {
+        const m = b.models[k];
+        return <div key={k} className="rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]">
+          <div className="flex items-center gap-2"><span className="flex-1 text-white">{m.label}</span><Chip tone={k === 'vision' ? 'info' : undefined}>{k}</Chip>{m.ready && <Chip tone="ok">downloaded</Chip>}</div>
+          <div className="mt-1 text-zinc-400">{m.does[0].toUpperCase() + m.does.slice(1)}.</div>
+          <div className="mt-1 text-zinc-500">{m.size_gb} GB download · about {m.ram_gb} GB memory while it works</div>
+          {test[k] && <p className="mt-2 text-zinc-300">{test[k]}</p>}
+        </div>;
+      })}</div>
+      {(running || job.state === 'error' || job.state === 'done') && <div className="flex flex-col gap-2 rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]">
+        {running && <Progress value={job.progress || 0} />}
+        <span className={job.state === 'error' ? 'text-red-300' : 'text-zinc-300'}>{job.message}</span>
+      </div>}
+      <div className="flex flex-wrap items-center gap-2">
+        {b.possible && !ready && !running && <Button variant="primary" onClick={start}><Download className="size-4" />{job.state === 'error' || some || b.engine ? 'Finish downloading' : `Download AI model (${b.download_gb} GB)`}</Button>}
+        {b.models.text.ready && <Button onClick={() => runTest('text')}>Test text model</Button>}
+        {b.models.vision.ready && <Button onClick={() => runTest('vision')}>Test vision model</Button>}
+        {ready && <Button variant="quiet" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { builtin_ai: on ? 'off' : '' } }); toast(on ? 'Built-in AI turned off' : 'Built-in AI turned on'); reloadSettings(); }}>{on ? 'Turn off' : 'Turn on'}</Button>}
+        <span className="flex-1" />
+        {(b.engine || some) && !running && <Button variant="quiet" onClick={async () => {
+          try { await api('/api/ai/builtin/remove', { method: 'POST' }); toast('Removed'); setTest({}); reload(); } catch (ex) { toast((ex as Error).message, true); }
+        }}>Remove{b.disk_gb ? ` (frees ${b.disk_gb} GB)` : ''}</Button>}
+      </div>
+      {b.possible && !ready && !running && <Muted>One-time download of about {b.download_gb} GB (the AI engine, then the two models). It runs in the background, and if it is interrupted pressing the button again carries on where it stopped. About {Math.ceil(b.download_gb + 1)} GB of free disk space is needed.</Muted>}
+    </Card>
+  );
+}
+
 function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => void }) {
   const toast = useToast();
   const ai = useData<any>(() => api('/api/ai/status'), [], false);
   const [text, setText] = useState(s.ollama_model || ''), [vision, setVision] = useState(s.vision_model || ''), [whisper, setWhisper] = useState(s.whisper_model || '');
   const [test, setTest] = useState<Record<string, string>>({});
-  if (!ai.data) return <Loading label="Checking for Ollama and local models…" />;
-  const o = ai.data.ollama, sys = ai.data.system;
+  if (!ai.data) return <Loading label="Checking the local AI…" />;
+  const o = ai.data.ollama, sys = ai.data.system, b = ai.data.builtin;
+  const builtinOn = b.models.text.ready && b.models.vision.ready && s.builtin_ai !== 'off';
   const names: [string, string][] = [['', 'None (rules only)'], ...o.models.map((m: any) => [m.name, `${m.name}${m.params ? ' · ' + m.params : ''} · ${m.size_gb} GB`])];
   async function runTest(model: string) {
     setTest({ ...test, [model]: 'Testing…' });
@@ -29,20 +81,7 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
   }
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-center gap-2"><h2 className="flex-1 font-semibold text-white">Ollama</h2>
-          <Chip tone={o.running ? 'ok' : o.installed ? 'warn' : 'bad'}>{o.running ? `Running${o.version ? ' · v' + o.version : ''}` : o.installed ? 'Installed, not running' : 'Not installed'}</Chip></div>
-        {!o.running && <Muted>{o.installed ? 'Open the Ollama app (it runs in the menu bar). ClipForge keeps working without it, using its built-in rules.' : 'Optional. Download Ollama for Mac from ollama.com, open it, then pull a model below in the Ollama app. Until then ClipForge uses its built-in rules.'}</Muted>}
-        <Field label="Text model" hint="(second opinion on clips, captions, briefs)"><Select value={text} onChange={e => setText(e.target.value)} options={o.models.length || !text ? names : [...names, [text, text + ' (not found)']]} /></Field>
-        <Field label="Vision model" hint="(describes what is on screen)"><Select value={vision} onChange={e => setVision(e.target.value)} options={o.models.length || !vision ? names : [...names, [vision, vision + ' (not found)']]} /></Field>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { ollama_model: text, vision_model: vision } }); toast('Saved'); reloadSettings(); }}>Save models</Button>
-          {text && <Button onClick={() => runTest(text)} disabled={!o.running}>Test text model</Button>}
-          {vision && <Button onClick={() => runTest(vision)} disabled={!o.running}>Test vision model</Button>}
-          <Button variant="quiet" onClick={ai.reload}>Check again</Button>
-        </div>
-        {Object.entries(test).map(([m, r]) => <p key={m} className="text-[13px] text-zinc-300"><strong>{m}:</strong> {r}</p>)}
-      </Card>
+      <BuiltinAI b={b} s={s} reload={ai.reload} reloadSettings={reloadSettings} />
       <Card className="flex flex-col gap-3">
         <h2 className="font-semibold text-white">This Mac</h2>
         <div className="grid grid-cols-3 gap-3 text-[13px]">
@@ -58,14 +97,29 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
         <div><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { whisper_model: whisper } }); toast('Saved'); }}>Save speech model</Button></div>
         {ai.data.jobs.length > 0 && <Collapse title="AI job status"><div className="flex flex-wrap gap-1.5">{ai.data.jobs.map((j: any, i: number) => <Chip key={i} tone={j.status === 'done' ? 'ok' : j.status === 'error' ? 'bad' : 'warn'}>{j.kind}: {j.status} × {j.n}</Chip>)}</div></Collapse>}
       </Card>
-      <Card className="lg:col-span-2">
-        <h2 className="mb-1 font-semibold text-white">Recommended small models for Apple Silicon</h2>
-        <Muted>Install Ollama, then pull one of these from the Ollama app. ClipForge never assumes a model is there and works without one.</Muted>
-        <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{ai.data.recommended.map((m: any) => {
-          const have = o.models.some((x: any) => x.name === m.name || x.name === m.name + ':latest');
-          return <div key={m.name} className="rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]"><div className="flex items-center gap-2"><code className="flex-1 text-white">{m.name}</code><Chip tone={m.kind === 'vision' ? 'info' : undefined}>{m.kind}</Chip>{have && <Chip tone="ok">installed</Chip>}</div>
-            <div className="mt-1 text-zinc-500">{m.size_gb} GB download · about {m.ram_gb} GB memory</div><div className="mt-1 text-zinc-400">{m.note}</div></div>;
-        })}</div>
+      <Card className="flex flex-col gap-2">
+        <Collapse title="Advanced: use Ollama instead" right={o.running ? <Chip tone="ok">Ollama running</Chip> : undefined}>
+          <div className="flex flex-col gap-3">
+            <Muted>{builtinOn ? 'The built-in AI is on, so Ollama is not used. Turn the built-in AI off to use Ollama models instead.' : 'Only needed if you already use the Ollama app, or the built-in AI does not suit you. ClipForge uses Ollama when the built-in AI is not downloaded or is turned off.'}</Muted>
+            <div className="flex items-center gap-2 text-[13px]"><span className="flex-1 text-zinc-300">Ollama</span>
+              <Chip tone={o.running ? 'ok' : o.installed ? 'warn' : undefined}>{o.running ? `Running${o.version ? ' · v' + o.version : ''}` : o.installed ? 'Installed, not running' : 'Not installed'}</Chip></div>
+            <Field label="Text model" hint="(second opinion on clips, captions, briefs)"><Select value={text} onChange={e => setText(e.target.value)} options={o.models.length || !text ? names : [...names, [text, text + ' (not found)']]} /></Field>
+            <Field label="Vision model" hint="(describes what is on screen)"><Select value={vision} onChange={e => setVision(e.target.value)} options={o.models.length || !vision ? names : [...names, [vision, vision + ' (not found)']]} /></Field>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { ollama_model: text, vision_model: vision } }); toast('Saved'); reloadSettings(); }}>Save Ollama models</Button>
+              {text && <Button onClick={() => runTest(text)} disabled={!o.running}>Test text model</Button>}
+              {vision && <Button onClick={() => runTest(vision)} disabled={!o.running}>Test vision model</Button>}
+              <Button variant="quiet" onClick={ai.reload}>Check again</Button>
+            </div>
+            {Object.entries(test).map(([m, r]) => <p key={m} className="text-[13px] text-zinc-300"><strong>{m}:</strong> {r}</p>)}
+            <div className="text-[13px] text-zinc-400">Models that suit an 8 GB Mac in Ollama:</div>
+            <div className="grid gap-2">{ai.data.recommended.map((m: any) => {
+              const have = o.models.some((x: any) => x.name === m.name || x.name === m.name + ':latest');
+              return <div key={m.name} className="rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px]"><div className="flex items-center gap-2"><code className="flex-1 text-white">{m.name}</code><Chip tone={m.kind === 'vision' ? 'info' : undefined}>{m.kind}</Chip>{have && <Chip tone="ok">installed</Chip>}</div>
+                <div className="mt-1 text-zinc-500">{m.size_gb} GB download · about {m.ram_gb} GB memory</div><div className="mt-1 text-zinc-400">{m.note}</div></div>;
+            })}</div>
+          </div>
+        </Collapse>
       </Card>
     </div>
   );

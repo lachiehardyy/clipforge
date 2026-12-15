@@ -1,3 +1,13 @@
+2026-12-15 02 - Built-in AI: no Ollama needed.
+- Settings → Local AI has a new "Download AI model" button. It downloads a small AI (about 3.8 GB, one time) that runs inside ClipForge on your Mac. No other app to install, nothing to type.
+- It brings two small models picked for an 8 GB M1 MacBook Air: Llama 3.2 3B writes titles and captions and gives a second opinion on every clip, and Qwen2-VL 2B looks at the picture and says what is happening on screen.
+- The download runs in the background with a progress bar, so you can keep working. If it is interrupted, press the button again and it carries on where it stopped.
+- It runs separately from the rest of ClipForge, so if it ever has a problem ClipForge keeps going with its built-in rules. It hands the memory back to the Mac a few minutes after it is last used.
+- Buttons to test each model, turn the built-in AI off, or remove it to free the disk space.
+- Ollama still works if you already use it, but it is now tucked under "Advanced: use Ollama instead" and is only used when the built-in AI isn't downloaded or is turned off.
+- ClipForge still works fine with no AI downloaded at all.
+- Needs an M1 or newer Mac on macOS 14 (Sonoma) or later. Older Macs see a note saying so.
+
 2026-12-14 04 - New dashboard, dead air removal, Viral Judge, quality check, campaigns, publishing modes, footage permission, and faster link reading.
 - A new dark dashboard with 12 pages: Overview, Live Creators, Creator Management, Detected Videos, Clip Opportunities, Clip Editor, Review Queue, Campaign Manager, Social Intelligence, Performance Analytics, Publishing and Settings. It updates live while it is open. The old screens are still at /classic.
 - Viral Judge: every clip gets hook (40%), engagement (25%), viral (20%) and trend (15%) scores with a reason for each, the strongest hook line and when it lands, the best length, layout and caption style, who it appeals to, its weaknesses, and Publish / Review first / Skip. It is an estimate, never a promise of views.

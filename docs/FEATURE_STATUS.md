@@ -31,6 +31,7 @@ Nothing listed as working depends on an API that ClipForge doesn't really call.
 | Publishing: Instagram | Not available | Official API needs a Business account, a Meta app and a public video URL. Post by hand and log it. |
 | Publishing jobs, retries, duplicate guard | Working | Retries only before any bytes are uploaded. |
 | Publishing modes (manual review / campaign automation / full manual) | Working | Automation off by default and gated on 30+ learned decisions, joined campaign, permission, QC, verdict. |
-| Local AI page (Ollama status, models, test) | Working | Detects Ollama; never assumes a model is installed. |
+| Built-in AI (Settings → Local AI → Download AI model) | Built, not yet run on a real Mac | MLX in its own helper (data/ai): Llama 3.2 3B 4-bit for text, Qwen2-VL 2B 4-bit for vision. Apple Silicon + macOS 14+. Plumbing tested on Linux with tiny stand-in models; real models not tested (no Mac in CI). |
+| Ollama (fallback) | Working | Used only when the built-in AI isn't downloaded or is turned off. Never assumes a model is installed. |
 | Start / stop without Terminal | Working | Spotlight app to open; Settings → Quit to stop. First install still uses the installer. |
 | Tests | Working | `python -m pytest tests` (52 tests, platforms mocked) and `devtools/test_e2e.py` on the local rig (20 checks). |
