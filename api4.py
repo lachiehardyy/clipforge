@@ -312,7 +312,7 @@ def register(app, current_user, data_dir):
             raise HTTPException(400, str(e))
         return {"ok": True}
 
-    # ------------------------------------------------------------------ phone alerts (ntfy)
+    # ------------------------------------------------------------------ phone alerts (Bark on iPhone, or ntfy)
     @app.get("/api/alerts")
     def alerts_state(user=Depends(current_user)):
         return alerts.state(user["id"])
@@ -320,11 +320,27 @@ def register(app, current_user, data_dir):
     @app.post("/api/alerts/test")
     async def alerts_test(user=Depends(current_user)):
         ok, err = await asyncio.to_thread(alerts.push, user["id"], "ClipForge test alert",
-                                          "Phone alerts work. You'll get one each time ClipForge posts a clip by itself.",
+                                          "Phone alerts work. You'll get one for new clips to review, posts and anything that goes wrong.",
                                           "", ["white_check_mark"], 3, None, True)
         if not ok:
             raise HTTPException(502, err)
         return {"ok": True}
+
+    @app.post("/api/alerts/bark")
+    async def alerts_bark(request: Request, user=Depends(current_user)):
+        b = await request.json()
+        try:
+            ok, err = await asyncio.to_thread(alerts.connect_bark, user["id"], b.get("url") or "")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not ok:
+            raise HTTPException(502, err)
+        return alerts.state(user["id"])
+
+    @app.delete("/api/alerts/bark")
+    def alerts_bark_off(user=Depends(current_user)):
+        alerts.disconnect_bark(user["id"])
+        return alerts.state(user["id"])
 
     @app.post("/api/alerts/new-topic")
     def alerts_new_topic(user=Depends(current_user)):

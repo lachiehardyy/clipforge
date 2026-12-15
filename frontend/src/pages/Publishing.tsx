@@ -10,7 +10,7 @@ import type { Connection, Settings } from '../types';
 
 type Job = { id: number; clip_id: number; platform: string; status: string; url: string | null; message: string; created: number; attempts: number | null; max_attempts: number | null; next_try: number | null; stage: string | null; mode: string | null; title: string | null };
 type Schedule = { target: number; window: [number, number]; slots: number[]; posted_today: number; ready_now: number; next_post: number | null; note: string };
-type Alerts = { enabled: boolean; all: boolean; topic: string; server: string; web_url: string; ios_app: string; android_app: string };
+type Alerts = { enabled: boolean; all: boolean; topic: string; server: string; web_url: string; ios_app: string; android_app: string; app: 'bark' | 'ntfy'; bark_connected: boolean; bark_app: string; bark_hint: string };
 type PubState = { schedule: Schedule; mode: string; gates: { label: string; ok: boolean; detail: string }[]; would_post: { clip_id: number; title: string; platform: string }[]; jobs: Job[]; settings: Record<string, string> };
 const MODES: [string, string, string][] = [
   ['manual_review', 'Manual review', 'ClipForge uploads only clips you approved, and only when you press Publish. Recommended.'],
@@ -41,28 +41,65 @@ function AlertsCard() {
   const toast = useToast();
   const a = useData(() => api<Alerts>('/api/alerts'), [], false);
   const [busy, setBusy] = useState(false);
+  const [paste, setPaste] = useState('');
+  const [useNtfy, setUseNtfy] = useState(false);
   if (!a.data) return <Card><Loading /></Card>;
   const d = a.data;
   const set = async (body: Record<string, string>) => { try { await api('/api/settings', { method: 'PUT', body }); a.reload(); } catch (ex) { toast((ex as Error).message, true); } };
+  const test = async () => { setBusy(true); try { await api('/api/alerts/test', { method: 'POST' }); toast('Test alert sent. Check your phone.'); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } };
+  const connect = async () => {
+    setBusy(true);
+    try { await api('/api/alerts/bark', { method: 'POST', body: { url: paste } }); setPaste(''); a.reload(); toast('Connected. A test notification is on its way to your iPhone.'); }
+    catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); }
+  };
+  const bark = d.app === 'bark';
+  const showNtfy = useNtfy || (!bark && d.enabled && !d.bark_connected);
+  const toggles = (
+    <div className="flex flex-col gap-2">
+      <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me phone alerts for automatic posts and failed posts</Check>
+      <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, streams that failed, campaign reminders)</Check>
+    </div>
+  );
   return (
     <Card className="flex flex-col gap-4">
-      <div className="flex items-center gap-2"><BellRing className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Phone alerts</h2>{d.enabled ? <Chip tone="ok">On</Chip> : <Chip>Off</Chip>}</div>
-      <Muted>Get a notification on your phone each time ClipForge posts a clip by itself, with a tap-through to the post, and a louder one if an automatic post fails. Free, no account, using the ntfy app.</Muted>
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-[13.5px] text-zinc-300">
-        <li>On your phone, install the free <strong className="text-white">ntfy</strong> app: <a className="text-brand-300" href={d.ios_app} target="_blank" rel="noopener">iPhone</a> or <a className="text-brand-300" href={d.android_app} target="_blank" rel="noopener">Android</a>. Allow notifications when it asks.</li>
-        <li>In the app tap <strong className="text-white">+</strong> (Subscribe to topic) and type this name exactly. Tap it to copy, then send it to yourself if that’s easier.
-          <button type="button" onClick={async () => toast((await copyText(d.topic)) ? 'Copied' : 'Could not copy')} className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-ink-850 px-3 py-2 text-left font-mono text-[13px] text-zinc-100 hover:bg-ink-800"><Copy className="size-3.5 shrink-0" />{d.topic}</button></li>
-        <li>Switch alerts on below and press <strong className="text-white">Send a test alert</strong>. Your phone should buzz within a few seconds.</li>
-      </ol>
-      <div className="flex flex-col gap-2">
-        <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me phone alerts for automatic posts</Check>
-        <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, campaign reminders)</Check>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await api('/api/alerts/test', { method: 'POST' }); toast('Test alert sent. Check your phone.'); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } }}><Smartphone className="size-4" />Send a test alert</Button>
-        <Button variant="quiet" onClick={async () => { if (!confirm('Make a new topic name? Your phone will stop getting alerts until you subscribe to the new name.')) return; await api('/api/alerts/new-topic', { method: 'POST' }); a.reload(); toast('New name made. Subscribe to it in the ntfy app.'); }}>Make a new name</Button>
-      </div>
-      <Collapse title="Is this private?"><Muted>The topic name works like a password: anyone who knows it could see your alerts, so it’s long and random. Keep it to yourself. Alerts only say which clip went to which platform, never your sign-ins. If you think someone has the name, press “Make a new name”.</Muted></Collapse>
+      <div className="flex items-center gap-2"><BellRing className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Phone alerts</h2>{d.enabled ? <Chip tone="ok">On{bark ? ' · iPhone' : ''}</Chip> : <Chip>Off</Chip>}</div>
+      {bark ? <>
+        <Muted>Alerts arrive as normal iPhone notifications on your lock screen, through the free Bark app. You don’t need to open it.</Muted>
+        {toggles}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" busy={busy} onClick={test}><Smartphone className="size-4" />Send a test alert</Button>
+          <Button variant="quiet" onClick={async () => { if (!confirm('Stop sending alerts to this iPhone?')) return; await api('/api/alerts/bark', { method: 'DELETE' }); a.reload(); }}>Disconnect iPhone</Button>
+        </div>
+        <Collapse title="Not getting them?"><Muted>On the iPhone open Settings, then Notifications, then Bark, and make sure Allow Notifications, Lock Screen and Banners are on. If Bark was reinstalled, its address changes: press Disconnect iPhone and paste the new one. Your Mac has to be on with ClipForge open for alerts to go out.</Muted></Collapse>
+      </> : <>
+        <Muted>Get a normal iPhone notification for new clips to review, every post and anything that fails. Free, no account, takes a minute.</Muted>
+        <ol className="flex list-decimal flex-col gap-2 pl-5 text-[13.5px] text-zinc-300">
+          <li>On your iPhone, install the free <a className="font-semibold text-brand-300" href={d.bark_app} target="_blank" rel="noopener">Bark</a> app and open it. Tap <strong className="text-white">Allow</strong> when it asks about notifications.</li>
+          <li>Bark shows a web address starting with <span className="font-mono text-zinc-100">https://api.day.app/</span>. Tap the copy button next to it. Your Mac can paste what your iPhone copied, or send it to yourself.</li>
+          <li>Paste it here and press <strong className="text-white">Connect</strong>. Your iPhone gets a test notification straight away.</li>
+        </ol>
+        <div className="flex gap-2">
+          <Input className="flex-1" placeholder="https://api.day.app/…" value={paste} onChange={e => setPaste(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && paste.trim()) connect(); }} />
+          <Button variant="primary" busy={busy} disabled={!paste.trim()} onClick={connect}><Smartphone className="size-4" />Connect</Button>
+        </div>
+        <Collapse title="On Android, or want to keep using ntfy?" open={showNtfy} onToggle={setUseNtfy}>
+          <div className="flex flex-col gap-3">
+            <Muted>On iPhone the ntfy app often only shows alerts once you open it, which is why Bark is recommended there. On Android ntfy works well.</Muted>
+            <ol className="flex list-decimal flex-col gap-2 pl-5 text-[13.5px] text-zinc-300">
+              <li>Install the free <strong className="text-white">ntfy</strong> app (<a className="text-brand-300" href={d.android_app} target="_blank" rel="noopener">Android</a>, <a className="text-brand-300" href={d.ios_app} target="_blank" rel="noopener">iPhone</a>) and allow notifications.</li>
+              <li>Tap <strong className="text-white">+</strong> and subscribe to this name. Tap it to copy.
+                <button type="button" onClick={async () => toast((await copyText(d.topic)) ? 'Copied' : 'Could not copy')} className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-ink-850 px-3 py-2 text-left font-mono text-[13px] text-zinc-100 hover:bg-ink-800"><Copy className="size-3.5 shrink-0" />{d.topic}</button></li>
+              <li>Switch alerts on below and press <strong className="text-white">Send a test alert</strong>.</li>
+            </ol>
+            {toggles}
+            <div className="flex flex-wrap gap-2">
+              <Button busy={busy} onClick={test}><Smartphone className="size-4" />Send a test alert</Button>
+              <Button variant="quiet" onClick={async () => { if (!confirm('Make a new topic name? Your phone will stop getting alerts until you subscribe to the new name.')) return; await api('/api/alerts/new-topic', { method: 'POST' }); a.reload(); toast('New name made. Subscribe to it in the ntfy app.'); }}>Make a new name</Button>
+            </div>
+          </div>
+        </Collapse>
+      </>}
+      <Collapse title="Is this private?"><Muted>Your Bark address and ntfy name work like passwords: anyone who has one could send you alerts or read ntfy ones, so keep them to yourself. Alerts only say which clip is ready or went where, never your sign-ins.</Muted></Collapse>
     </Card>
   );
 }
