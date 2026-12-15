@@ -507,26 +507,47 @@ def _create_clips(pid, picks, opts, base_idx):
     except (TypeError, ValueError):
         cap_size = None
     layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
+    ai_host, ai_model = localai.pick(st, "text")
     for i, c in enumerate(picks, base_idx + 1):
-        cards = []
-        if opts.get("cards", True):
-            cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
-            cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
         try:
             jd = judge.evaluate_all(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
                                     primary=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
         except Exception:
             traceback.print_exc()
             jd = None
+        # the on-screen hook and the post caption are written together, by the local AI when there is one
+        cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx)
+        cards = []
+        if opts.get("cards", True) and cap.get("title"):
+            cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
+        title = cap["title"] if cap.get("writer") == "ai" else c["auto_title"]
         style = want_style if want_style in engine.CAPTION_STYLES else ((jd or {}).get("caption_style") or "bold")
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
             "captions, status, created, cards, judge, cap_style, cap_size, dead_air) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (pid, i, c["start"], c["end"], c["auto_title"], jd["total"] if jd else c["total"], json.dumps(c["subs"]),
+            (pid, i, c["start"], c["end"], title, jd["total"] if jd else c["total"], json.dumps(c["subs"]),
              json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
              layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards),
              json.dumps(jd) if jd else None, style, cap_size, 1 if opts.get("dead_air", True) else 0)))
+        db.update("clips", ids[-1], cap=json.dumps(cap))
     return ids
+
+
+def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None):
+    """The hook burned onto the clip and the post caption, from one read of the clip's transcript."""
+    style = ""
+    try:
+        key = (jd or {}).get("picked") or (jd or {}).get("best_fit") or pkey
+        if key and key != clip_profiles.AUTO:
+            style = clip_profiles.name(key)
+    except Exception:
+        pass
+    try:
+        cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style)
+    except Exception:
+        traceback.print_exc()
+        cap = captions.heuristic(text or "", title or "")
+    return rules.apply_campaign_to_caps(cap, ctx or {})
 
 
 def _render_all(pid, ids, setp, t, p0, span):
