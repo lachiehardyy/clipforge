@@ -58,7 +58,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
         </Collapse>
         <Collapse title={<>Footage from platform links <Chip tone={c.link_import ? 'info' : undefined}>{c.link_import ? 'On' : 'Off'}</Chip></>}>
           <div className="flex flex-col gap-2">
-            <Muted>Off by default. When on, ClipForge fetches this creator’s past broadcasts from their platform link (with yt-dlp or part-by-part reading) so it can clip them. Only for creators who gave you direct permission. Platforms can block this at any time; uploading the file always works.</Muted>
+            <Muted>Off by default. When on, ClipForge fetches this creator’s past broadcasts from their platform link (with yt-dlp or part-by-part reading) so it can clip them. Only for creators whose footage you have permission to use (direct or through a campaign). Platforms can block this at any time; uploading the file always works.</Muted>
             <Check checked={c.link_import} onChange={v => patch({ link_import: v }, v ? 'Link import on' : 'Link import off')}>Fetch this creator’s footage from platform links</Check>
           </div>
         </Collapse>

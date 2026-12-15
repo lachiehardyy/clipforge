@@ -130,14 +130,16 @@ def test_expiry_sweep_notifies_once(client):
     assert db.q("SELECT permission FROM creators WHERE id=?", (c["id"],), one=True)["permission"] == 0
 
 
-def test_link_import_is_opt_in_and_needs_direct_permission(client):
+def test_link_import_is_opt_in_and_needs_a_permission(client):
     c = _creator(client, "linkguy")
     assert c["link_import"] is False
+    r = client.patch(f"/api/creators/{c['id']}", json={"link_import": True})
+    assert r.status_code == 400 and "needs a permission" in r.json()["detail"]
     a = _campaign(client, "LinkCamp")
     client.post(f"/api/creators/{c['id']}/permissions", json={"basis": "campaign", "source": "CR", "campaign_ids": [a]})
     r = client.patch(f"/api/creators/{c['id']}", json={"link_import": True})
-    assert r.status_code == 400 and "direct permission" in r.json()["detail"]
-    client.post(f"/api/creators/{c['id']}/permissions", json={"basis": "direct", "source": "DM"})
+    assert r.status_code == 200 and r.json()["link_import"] is True
+    client.patch(f"/api/creators/{c['id']}", json={"link_import": False})
     uid = db.q("SELECT user_id FROM creators WHERE id=?", (c["id"],), one=True)["user_id"]
     sid = db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, state, status) VALUES(?,?,?,?,?,?,?,?)",
                (uid, c["id"], "twitch", "v9", "https://www.twitch.tv/videos/9", "t", "replay", "found"))
