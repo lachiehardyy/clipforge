@@ -633,11 +633,10 @@ def _render_or_restore(cid):
 def run_length_fix_once():
     """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats)."""
     users = db.q("SELECT id FROM users")
-    if users and all(db.get_settings(u["id"]).get(LENGTH_FIX_KEY) for u in users):
-        return []
+    done = bool(users) and all(db.get_settings(u["id"]).get(LENGTH_FIX_KEY) for u in users)
     hooks = globals().get("refresh_review_hooks")
-    ids = fix_short_review_clips(render=hooks is None)
-    if hooks is not None:            # the hook refresh renders these with the rest, so each clip is rendered once
+    ids = [] if done else fix_short_review_clips(render=hooks is None)
+    if hooks is not None:            # the hook refresh (once per hook version) renders these with the rest: one render each
         try:
             hooks(render_ids=ids)
         except Exception:
