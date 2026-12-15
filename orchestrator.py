@@ -64,7 +64,8 @@ def config(st):
             "frame_every": num("frame_every", 60, 0, 600),
             "stage1_model": st.get("stage1_model") or ("small" if dev == "cuda" else "tiny"),
             "stage2_model": st.get("stage2_model") or st.get("whisper_model") or dm,
-            "quality_threshold": num("quality_threshold", 55, 0, 95), "ctx_before": num("ctx_before", 12, 0, 60),
+            "quality_threshold": num("quality_threshold", 72, 0, 95),
+            "max_per_stream": int(num("max_clips_per_stream", 3, 0, 40)), "ctx_before": num("ctx_before", 12, 0, 60),
             "ctx_after": num("ctx_after", 10, 0, 60), "visual": st.get("visual_check", "1") != "0",
             "vision_model": st.get("vision_model") or "", "max_height": int(num("max_height", 1080, 360, 2160)),
             "retries": 3, "retry_pause": 1.0, "pool": int(num("stage2_pool", 0, 0, 200)), "stage1_floor": 30,
@@ -360,7 +361,9 @@ def _decide(run, r0, r1, setp, T, exclude=()):
             continue
         items.append({"row": row, "sel": sel, "board": board})
     cap = n or scoring.auto_count(r1 - r0)
-    stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 30)
+    if not n and cfg["max_per_stream"]:
+        cap = min(cap, cfg["max_per_stream"])        # only the very best of each stream (Settings > Clip production)
+    stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 10)
     for it in items:
         row, sel, board = it["row"], it["sel"], it["board"]
         status, why = it["decision"]

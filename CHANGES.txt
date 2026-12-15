@@ -1,3 +1,9 @@
+2026-12-15 14 - Much stricter clips, and rejected clips are cleared in 15 minutes.
+- ClipForge now only makes clips from the very best moments of each stream: at most 3 per stream, and only moments scoring 72 or more. Your first Kick stream gave 13 clips at the old setting. It would now give 3.
+- Moments that don't make the cut are never downloaded, so less footage comes onto your Mac in the first place.
+- If you hadn't changed the quality bar yourself, it moves from 55 to 72 by itself. Both can be changed under Settings > Footage & production > Clip production.
+- A rejected clip's video is now deleted 15 minutes after you reject it (it was 2 days). The 15 minutes let you undo a mis-click. Its details stay so ClipForge keeps learning what you don't like.
+
 2026-12-15 13 - ClipForge now keeps its storage small and your Mac fast, by itself.
 - Clips and footage stay in ClipForge's own folder, which is now hidden in Finder. Nothing goes into Documents, Downloads or Desktop.
 - Every 10 minutes ClipForge tidies up: the short bits of stream fetched to make clips are deleted once they haven't been used for 6 hours, rejected clips' videos after 2 days, and posted clips' videos 2 weeks after posting.

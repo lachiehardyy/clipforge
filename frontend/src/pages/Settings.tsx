@@ -159,8 +159,8 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
 
 function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto'],
-    { ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '55', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
+  const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto', 'max_clips_per_stream'],
+    { ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '72', max_clips_per_stream: '3', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
   const [probe, setProbe] = useState(''), [out, setOut] = useState('');
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -190,14 +190,16 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
         }}>Save</Button></div>
       </Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Clip production</h2>
-        <Field label="Quality bar (0–95)" hint="Moments below this aren’t rendered. Higher = fewer, better clips."><Input type="number" min={0} max={95} value={f.quality_threshold} onChange={set('quality_threshold')} /></Field>
+        <div className="grid grid-cols-2 gap-3"><Field label="Quality bar (0–95)" hint="Moments below this aren’t fetched or made. 72 = strict."><Input type="number" min={0} max={95} value={f.quality_threshold} onChange={set('quality_threshold')} /></Field>
+          <Field label="Most clips from one stream"><Select value={f.max_clips_per_stream} onChange={set('max_clips_per_stream')} options={[['1', '1'], ['2', '2'], ['3', '3 (recommended)'], ['5', '5'], ['8', '8'], ['0', 'No limit (about 1 per 10 min)']]} /></Field></div>
+        <Muted>Only the very best moments of each stream are fetched and made into clips. Everything else is skipped without downloading.</Muted>
         <div className="grid grid-cols-2 gap-3"><Field label="Context before a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_before} onChange={set('ctx_before')} /></Field><Field label="Context after a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_after} onChange={set('ctx_after')} /></Field></div>
         <div className="grid grid-cols-2 gap-3"><Field label="Analysis section (min)"><Input type="number" min={2} max={30} value={String(Math.round(+f.section_len / 60))} onChange={e => set('section_len')(String(+e.target.value * 60))} /></Field>
           <Field label="Peek at the picture every"><Select value={f.frame_every} onChange={set('frame_every')} options={[['0', 'Off'], ['30', '30 s'], ['60', 'Minute'], ['120', '2 min']]} /></Field></div>
         <div className="grid grid-cols-2 gap-3"><Field label="Highest source quality"><Select value={f.max_height} onChange={set('max_height')} options={[['720', '720p'], ['1080', '1080p'], ['1440', '1440p'], ['2160', '4K']]} /></Field>
           <Field label="Videos processed at once"><Select value={f.project_workers} onChange={set('project_workers')} options={[['1', '1'], ['2', '2'], ['3', '3']]} /></Field></div>
         <Check checked={f.visual_check !== '0'} onChange={v => set('visual_check')(v ? '1' : '0')}>Let the visual analyst look at the strongest moments</Check>
-        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { quality_threshold: f.quality_threshold, ctx_before: f.ctx_before, ctx_after: f.ctx_after, section_len: f.section_len, frame_every: f.frame_every, max_height: f.max_height, project_workers: f.project_workers, visual_check: f.visual_check } }); toast('Saved. “Videos at once” applies after a restart.'); reload(); }}>Save</Button></div>
+        <div><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { quality_threshold: f.quality_threshold, max_clips_per_stream: f.max_clips_per_stream, ctx_before: f.ctx_before, ctx_after: f.ctx_after, section_len: f.section_len, frame_every: f.frame_every, max_height: f.max_height, project_workers: f.project_workers, visual_check: f.visual_check } }); toast('Saved. “Videos at once” applies after a restart.'); reload(); }}>Save</Button></div>
       </Card>
     </div>
   );
@@ -209,8 +211,8 @@ function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
   const u = useData<any>(() => api('/api/storage'), [], false);
   const [busy, setBusy] = useState(false);
-  const { f, set } = useForm(s, ['storage_cap_gb', 'footage_keep_hours', 'rejected_keep_days', 'posted_keep_days', 'gentle_mode'],
-    { storage_cap_gb: '10', footage_keep_hours: '6', rejected_keep_days: '2', posted_keep_days: '14', gentle_mode: '1' });
+  const { f, set } = useForm(s, ['storage_cap_gb', 'footage_keep_hours', 'rejected_keep_minutes', 'posted_keep_days', 'gentle_mode'],
+    { storage_cap_gb: '10', footage_keep_hours: '6', rejected_keep_minutes: '15', posted_keep_days: '14', gentle_mode: '1' });
   const d = u.data;
   const cap = d?.cap || 0, used = d?.managed || 0;
   const rows: [string, number, string][] = d ? [['Clips', d.clips, 'bg-brand-500'], ['Footage pieces', d.footage, 'bg-violet-400'], ['Working files', d.working, 'bg-zinc-500']] : [];
@@ -218,7 +220,7 @@ function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="flex flex-col gap-3"><div className="flex items-center gap-2"><HardDrive className="size-4 text-brand-300" /><h2 className="flex-1 font-semibold text-white">Storage</h2>{d && cap > 0 && <Chip tone={used > cap ? 'bad' : used > cap * 0.8 ? 'warn' : 'ok'}>{gb(used)} of {gb(cap)}</Chip>}</div>
-        <Muted>ClipForge keeps its clips in its own hidden folder and tidies up after itself every 10 minutes, so it never fills your Mac. Nothing you haven’t reviewed yet, and no approved clip waiting to be posted, is ever removed.</Muted>
+        <Muted>ClipForge keeps its clips in its own hidden folder and tidies up after itself every few minutes, so it never fills your Mac. Nothing you haven’t reviewed yet, and no approved clip waiting to be posted, is ever removed.</Muted>
         {!d ? <Loading /> : <>
           {cap > 0 && <div className="flex h-2.5 overflow-hidden rounded-full bg-ink-700">{rows.map(([l, b, c]) => <i key={l} className={'block h-full ' + c} style={{ width: Math.min(100, (b / cap) * 100) + '%' }} title={`${l}: ${gb(b)}`} />)}</div>}
           <div className="grid grid-cols-3 gap-2 text-[12.5px]">{rows.map(([l, b, c]) => <div key={l} className="flex items-center gap-1.5 text-zinc-300"><i className={'size-2 rounded-full ' + c} />{l} <span className="num text-zinc-500">{gb(b)}</span></div>)}</div>
@@ -228,7 +230,7 @@ function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
         <Field label="Footage pieces are deleted after"><Select value={f.footage_keep_hours} onChange={set('footage_keep_hours')} options={[['1', '1 hour unused'], ['6', '6 hours unused (recommended)'], ['24', '1 day unused'], ['168', '1 week unused']]} /></Field>
         <Muted>These are the short bits of a stream fetched to make clips. If you re-render a clip later, ClipForge fetches its bit again from the link.</Muted>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Rejected clips’ videos deleted after"><Select value={f.rejected_keep_days} onChange={set('rejected_keep_days')} options={[['1', '1 day'], ['2', '2 days'], ['7', '1 week'], ['30', '30 days'], ['0', 'Never']]} /></Field>
+          <Field label="Rejected clips’ videos deleted after"><Select value={f.rejected_keep_minutes} onChange={set('rejected_keep_minutes')} options={[['15', '15 minutes (recommended)'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '1 week'], ['0', 'Never']]} /></Field>
           <Field label="Posted clips’ videos deleted after"><Select value={f.posted_keep_days} onChange={set('posted_keep_days')} options={[['7', '1 week'], ['14', '2 weeks'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']]} /></Field>
         </div>
         <Muted>Only the video file goes. The title, score, thumbnail, post links and results stay, ClipForge keeps learning from your decisions, and any clip can be made again with one button. When the size limit is reached, the oldest footage goes first, then the oldest posted and rejected videos.</Muted>

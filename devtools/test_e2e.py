@@ -100,8 +100,9 @@ cap_n = st["stage2"]["accepted"]
 missed = [m for m in moments if m not in got]
 why_missed = [next((c["why"] for c in cands if c["t0"] <= m["end"] and c["t1"] >= m["start"]), "?") for m in missed]
 print("accepted real moments:", [m["kind"] for m in got], "| missed:", list(zip([m["kind"] for m in missed], why_missed)))
-check("accepted clips are real moments, and any real moment left out was left out only by the Auto count cap",
-      len(got) >= min(len(moments), cap_n) - 0 and all(w.startswith("More than") for w in why_missed), str(why_missed))
+check("accepted clips are real moments, and any real moment left out was left out only by the per-stream cap or the quality bar",
+      len(got) >= min(len(moments), cap_n) - 0 and all(w.startswith(("Not in the best", "Below the quality bar")) for w in why_missed),
+      str(why_missed))
 check("not mediocre filler: accepted clips overlap real moments", sum(1 for c in acc if any(c['t0'] <= m['end'] and c['t1'] >= m['start'] for m in moments)) >= len(acc) - 1,
       f"{len(acc)} accepted")
 # ---- clips rendered 1080x1920 from selective footage

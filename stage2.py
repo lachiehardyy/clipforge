@@ -189,7 +189,7 @@ def select(items, threshold, cap, relative=30):
         elif s["total"] < floor:
             it["decision"] = ("rejected", f"Much weaker than the best moments ({s['total']}, best is {top})")
         elif len(kept) >= cap:
-            it["decision"] = ("rejected", f"More than the {cap} clips this length of video should give")
+            it["decision"] = ("rejected", f"Not in the best {cap} of this video")
         else:
             it["decision"] = ("accepted", "Cleared the quality bar")
             kept.append(it)
