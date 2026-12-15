@@ -66,7 +66,7 @@ export interface Lookups { campaigns: Campaign[]; profiles: Profile[]; priorityK
 
 export interface Overview {
   creators: number; monitored: number; live: number; new_videos: number; processing_projects: number;
-  processing_clips: number; awaiting_review: number; finished: number; top_score_today: number | null;
+  processing_clips: number; awaiting_review: number; post_by_hand: number; finished: number; top_score_today: number | null;
   active_campaigns: number; published: number; views: number | null; earnings: number | null;
   expiring_permissions: number; unread: number;
 }
