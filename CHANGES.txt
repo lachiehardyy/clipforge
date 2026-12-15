@@ -1,3 +1,9 @@
+2026-12-15 07 - Creators are followed by themselves, overnight too.
+- ClipForge now keeps your Mac awake while it's plugged in, so it can keep checking creators like TJR and clip their streams while you sleep. On battery the Mac sleeps as normal, so the battery isn't drained. The screen still turns off. Leave the lid open: closing it always puts a MacBook to sleep. You can switch this off in Settings > Monitoring.
+- If the Mac did sleep, ClipForge now clips every stream it missed when it wakes, not only the newest one. It never goes back through a creator's old archive from before you added them.
+- When a creator goes live you get one alert, and ClipForge checks them every 10 minutes while they're live and for 3 hours after, so the replay is clipped soon after the stream ends. Clips land in the Review Queue with a phone alert as before.
+- Only the high-scoring parts of each replay are saved. Full streams are never downloaded.
+
 2026-12-15 06 - Kick replays now get clipped automatically.
 - Kick adds a hidden code to the end of every video link on a channel page. ClipForge looked up those links as they were, and Kick answered with an empty stub, so no Kick video was ever seen as a finished broadcast. That's why they sat on "Found" or "Link import off" and nothing was clipped.
 - ClipForge now removes that code, so it reads each video's real title, length and date. With link import on, the newest replay is clipped at the next check (every 15 minutes).

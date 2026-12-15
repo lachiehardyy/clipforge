@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 
 import clip_profiles
 import db
+import keepawake
 import monitor
 import permissions
 import rules
@@ -88,6 +89,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 "next_scan_text": monitor.perth_str(monitor.next_scan(time.time(), hour)),
                 "platforms": monitor.AUTOMATION, "twitch_api": bool(st.get("twitch_client_id") and st.get("twitch_client_secret")),
                 "min_minutes": float(st.get("min_stream_minutes") or monitor.DEFAULT_MIN_MIN),
+                "keep_awake": keepawake.status(user["id"]),
                 "unread": db.q("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND seen=0", (user["id"],), one=True)["n"]}
 
     @app.get("/api/notifications")
