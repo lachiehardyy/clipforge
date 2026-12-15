@@ -1,3 +1,9 @@
+2026-12-15 10 - The text on your clips and the captions now sum up the moment.
+- The words shown on screen at the start of each clip, and the post caption, are no longer just the first few words that were said. The AI in ClipForge reads what's said in the whole clip and writes a short hook for the screen and a caption made to keep people watching.
+- A bit of hype is fine, but it only uses names, numbers and things that actually happen in the clip. If it tries to add anything that isn't there (or anything serious like a ban or an arrest that nobody mentioned), that line is replaced, so nothing gets flagged as misleading.
+- With no AI downloaded, ClipForge still writes a summary-style hook ("This got heated fast", "Nobody saw this coming") from what happens in the clip.
+- You can still edit the hook and the caption before posting.
+
 2026-12-15 09 - Your AI instructions now live inside the Clip Profiles.
 - In Campaign Manager, the "AI instructions" tab is now called "Clip Profiles" and shows all 13 profiles, the same as the Clip Profiles page.
 - Open any profile to add your own instructions: what to look for, what to avoid and which kinds of moment count more. They are used whenever a clip is scored with that profile, and the local AI reads them too.
