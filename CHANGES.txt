@@ -1,3 +1,6 @@
+2026-12-15 04 - Campaign permission now allows link import.
+- "Footage from platform links" can now be switched on for a creator whose footage you have permission to use through a campaign (such as a Content Rewards campaign), not only with direct permission from the creator. Any permission that is in force counts.
+
 2026-12-15 03 - Clip Profiles: 13 kinds of clip, each judged its own way.
 - New "Clip Profiles" page in the left menu with a card for each of the 13 profiles: Viral Moments, Gen Z Comedy & Memes, Gaming Highlights, Streamer Reactions, Podcast & Conversations, Debates & Hot Takes, Storytelling & Confessions, Education & Interesting Facts, Tutorials & How-To, Wholesome & Emotional, Challenges & Competition, Trend-Aware Content and Content Rewards Optimiser.
 - Each profile looks for different things. Gaming Highlights looks for clutch plays, wins and fails. Podcast looks for powerful statements and memorable quotes. Education looks for surprising facts and clear explanations. Wholesome marks clips down for mean or angry words. Stories and challenges are allowed to have their payoff right at the end.

@@ -94,13 +94,13 @@ def check(creator_id, platform=None, campaign_id=None, today=None):
 
 def link_import_ok(creator, today=None):
     """Downloading a creator's footage from a platform link (yt-dlp / stream-first) is opt-in per creator and needs a
-    direct permission from the creator in force. -> (ok, reason)"""
+    permission for that creator in force (direct, or a campaign authorisation). -> (ok, reason)"""
     if not creator.get("link_import"):
         return False, ("Link import is off for this creator. Footage from platform links is only fetched for creators "
                        "you switch it on for (Creator Management). You can always upload the video file instead.")
-    if not any(r["basis"] == "direct" and in_force(r, today) for r in for_creator(creator["id"])):
-        return False, ("Link import needs a direct permission from the creator. Record one on the creator first, "
-                       "or upload the video file instead.")
+    if not any(in_force(r, today) for r in for_creator(creator["id"])):
+        return False, ("Link import needs a permission for this creator's footage (direct, or a campaign authorisation). "
+                       "Record one on the creator first, or upload the video file instead.")
     return True, ""
 
 

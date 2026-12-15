@@ -10,7 +10,7 @@ Nothing listed as working depends on an API that ClipForge doesn't really call.
 | Dark dashboard, 12 pages, live updates | Working | React + TypeScript + Tailwind, built files committed so updates need no Node. WebSocket with polling fallback. |
 | Footage permission records + expiry alerts | Working | Enforced on processing, link import, auto-scan and publishing. |
 | Encrypted secrets and sign-ins | Working | Fernet key in `data/secret.key`; tokens never sent to the browser. |
-| Link import (yt-dlp, stream-first) | Working, opt-in | Off by default; per creator and only with direct permission. |
+| Link import (yt-dlp, stream-first) | Working, opt-in | Off by default; per creator, with a permission in force (direct or campaign). |
 | Scout: monitoring via official APIs | Working, needs your keys | YouTube Data API (connected account or API key), Twitch Helix, Kick public API for live status. Kick has no API for past broadcasts, so Kick replays still come from the channel page (yt-dlp, opt-in). Falls back to yt-dlp listing without keys. Twitch EventSub not used: the daily scan plus live checks cover it. |
 | Live clipping from a rolling buffer | Working | OBS → ClipForge (RTMP), a recording file OBS is writing, or a stream address you control. 30 s pieces, last 10 min kept, clip = 20 s before to 15 s after the peak, buffer deleted on stop. Tested with a file feed (`devtools/test_live.py`); not yet tried with a real OBS. |
 | Transcription | Working | MLX Whisper on Apple Silicon Macs once you press Install MLX Whisper in Settings → Local AI (about 1 GB, it needs PyTorch; first use downloads the model), faster-whisper everywhere else and as the backup. MLX path not yet run on a real Mac. |
