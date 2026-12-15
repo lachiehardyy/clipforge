@@ -371,6 +371,40 @@ def to_sentences(words, gap=0.7, max_words=40):
     return out
 
 
+def widen_to_min(t0, t1, lo, words=(), t_min=0.0, t_max=None, hi=None):
+    """Make [t0, t1] at least `lo` seconds long (the clip length minimum is a hard rule).
+    Grows mostly after the moment (the reaction) and a little before it, then rounds out to whole sentences when that
+    adds only a few seconds. Never past t_min / t_max (the start and end of the recording), nor longer than `hi`.
+    -> (t0, t1), unchanged when already long enough."""
+    lo = float(lo or 0)
+    if lo <= 0 or t1 - t0 >= lo:
+        return t0, t1
+    want = lo + 0.25                                   # a little spare, so rounding never lands just under
+    t_min = max(0.0, float(t_min or 0.0))
+    need = want - (t1 - t0)
+    a, b = t0 - need * 0.4, t1 + need * 0.6
+    if a < t_min:
+        b += t_min - a
+        a = t_min
+    if t_max is not None and b > t_max:
+        a = max(t_min, a - (b - t_max))
+        b = t_max
+    cap = max(want, float(hi)) if hi else None
+    sents = to_sentences(list(words)) if words else []
+    for s in sents:                                    # don't start or end in the middle of a sentence
+        if s["s"] < a < s["e"] and a - s["s"] <= 4.0 and (cap is None or b - s["s"] <= cap):
+            a = max(t_min, s["s"])
+        if s["s"] < b < s["e"] and s["e"] - b <= 4.0 and (cap is None or s["e"] - a <= cap) \
+                and (t_max is None or s["e"] <= t_max):
+            b = s["e"]
+    for w in words or ():                              # never cut a word in half
+        if w["s"] < a < w["e"]:
+            a = max(t_min, w["s"])
+        if w["s"] < b < w["e"] and (t_max is None or w["e"] <= t_max):
+            b = w["e"]
+    return round(a, 3), round(b, 3)
+
+
 def build_candidates(words, min_len, max_len, tl=None):
     import numpy as np
     sents = to_sentences(words)

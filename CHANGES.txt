@@ -1,3 +1,9 @@
+2026-12-15 16 - No more clips shorter than your minimum length.
+- Your minimum clip length (20 s, under Settings and on your campaigns) is now a hard rule. Before, a moment could come out much shorter (some were about 6 s) when ClipForge couldn't find a natural place to extend it, and taking out the pauses could shorten a clip further.
+- A moment that is too short is now widened to your minimum, mostly by keeping more of what comes after it (the reaction), and it always starts and ends on a whole word.
+- Taking out the pauses never takes a clip under your minimum any more: the shortest pauses are left in until it is long enough.
+- Clips already waiting in your Review Queue that are too short are fixed by themselves the next time ClipForge starts: they are widened and made again. If one can't be made again (for example the stream is no longer online), it keeps the video it had.
+
 2026-12-15 14 - Much stricter clips, and rejected clips are cleared in 15 minutes.
 - ClipForge now only makes clips from the very best moments of each stream: at most 3 per stream, and only moments scoring 72 or more. Your first Kick stream gave 13 clips at the old setting. It would now give 3.
 - Moments that don't make the cut are never downloaded, so less footage comes onto your Mac in the first place.
