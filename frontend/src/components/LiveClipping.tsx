@@ -5,7 +5,7 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { ago, copyText } from '../services/format';
 import type { Creator } from '../types';
-import { Button, Card, Check, Chip, ErrorText, Field, Input, Muted, Select, Seg } from './ui';
+import { Button, Card, Chip, ErrorText, Field, Input, Muted, Select, Seg } from './ui';
 
 type Sess = { id: number; kind: string; source: string; creator_id: number | null; threshold: number; state: string; message: string; clips: number; created: number; running: boolean };
 const KINDS: [string, string][] = [['rtmp_listen', 'OBS → ClipForge'], ['file', 'Recording file'], ['url', 'Stream address']];
@@ -14,11 +14,11 @@ export default function LiveClipping({ creators }: { creators: Creator[] }) {
   const toast = useToast();
   const S = useData(() => api<Sess[]>('/api/live'));
   const [kind, setKind] = useState('rtmp_listen'), [source, setSource] = useState(''), [who, setWho] = useState('own');
-  const [own, setOwn] = useState(false), [thr, setThr] = useState(65), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [thr, setThr] = useState(65), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   async function go() {
     setErr(''); setBusy(true);
     try {
-      await api('/api/live', { method: 'POST', body: { kind, source, threshold: thr, own: who === 'own' && own, creator_id: who === 'own' ? null : +who } });
+      await api('/api/live', { method: 'POST', body: { kind, source, threshold: thr, own: who === 'own', creator_id: who === 'own' ? null : +who } });
       toast('Live clipping started'); S.reload();
     } catch (ex) { setErr((ex as Error).message); } finally { setBusy(false); }
   }
@@ -26,7 +26,7 @@ export default function LiveClipping({ creators }: { creators: Creator[] }) {
   return (
     <Card className="mb-6 flex flex-col gap-4">
       <div className="flex items-center gap-2"><Radio className="size-5 text-red-400" /><h2 className="flex-1 text-lg font-semibold text-white">Live clipping</h2>{active.length > 0 && <Chip tone="bad">{active.length} running</Chip>}</div>
-      <Muted>Clip a stream while it is live. ClipForge keeps the last 10 minutes in a rolling buffer, listens to every 30 seconds, and when it hears a strong moment it cuts from 20 s before to 15 s after the peak and sends the clip to your Review Queue. The buffer is deleted when you stop. Use your own stream, or a feed you have permission for. ClipForge never pulls video out of a YouTube, Twitch or Kick page.</Muted>
+      <Muted>Clip a stream while it is live. ClipForge keeps the last 10 minutes in a rolling buffer, listens to every 30 seconds, and when it hears a strong moment it cuts from 20 s before to 15 s after the peak and sends the clip to your Review Queue. The buffer is deleted when you stop. ClipForge never records a whole YouTube, Twitch or Kick page: use OBS or a direct feed.</Muted>
       <div className="flex flex-wrap items-end gap-4">
         <Field label="Feed"><Seg value={kind} onChange={setKind} options={KINDS} /></Field>
         <Field label="Whose stream"><Select className="w-56" value={who} onChange={e => setWho(e.target.value)} options={[['own', 'My own stream'], ...creators.map(c => [String(c.id), c.name || c.handle] as [string, string])]} /></Field>
@@ -35,7 +35,6 @@ export default function LiveClipping({ creators }: { creators: Creator[] }) {
       {kind === 'file' && <Field label="Recording file" hint="(the full path of the file OBS is recording to, e.g. /Users/you/Movies/stream.mkv)"><Input value={source} onChange={e => setSource(e.target.value)} placeholder="/Users/…/Movies/2026-12-14 20-00-00.mkv" /></Field>}
       {kind === 'url' && <Field label="Stream address" hint="(an HLS .m3u8, RTMP or SRT address you control)"><Input value={source} onChange={e => setSource(e.target.value)} placeholder="https://…/index.m3u8" /></Field>}
       {kind === 'rtmp_listen' && <Muted>Press Start, then in OBS → Settings → Stream choose “Custom…” and paste the server address shown below. OBS can stream to ClipForge and your platform at the same time with the free “Multiple RTMP outputs” plugin.</Muted>}
-      {who === 'own' && <Check checked={own} onChange={setOwn}>This is my own stream</Check>}
       <ErrorText>{err}</ErrorText>
       <div><Button variant="primary" busy={busy} onClick={go}><Radio className="size-4" />Start live clipping</Button></div>
       {(S.data || []).length > 0 && <div className="flex flex-col divide-y divide-ink-700">{S.data!.slice(0, 6).map(s => (

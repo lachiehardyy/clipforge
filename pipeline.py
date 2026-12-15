@@ -82,9 +82,20 @@ def _discard(pid):
     _cancelled.discard(pid)
 
 
+_active = set()                 # project ids queued or running, so a project is never analysed twice at once
+_active_lock = threading.Lock()
+
+
 def submit(fn, *args, prio=1):
-    """Queue a job. Lower prio runs first: 0 re-renders, 1 things you started, 5 things found by the automatic scan."""
+    """Queue a job. Lower prio runs first: 0 re-renders, 1 things you started, 5 things found by the automatic scan.
+    A project that is already queued or running is not queued again (a retry and an automatic retry can't both run)."""
+    if fn is run_project and args:
+        with _active_lock:
+            if args[0] in _active:
+                return False
+            _active.add(args[0])
     _q.put((prio, next(_seq), fn, args))
+    return True
 
 
 def _worker():
@@ -146,6 +157,9 @@ def run_project(pid):
     except Exception as e:
         traceback.print_exc()
         db.update("projects", pid, status="error", error=str(e)[:600], message="Failed")
+    finally:
+        with _active_lock:
+            _active.discard(pid)
     _tell_monitor()
 
 

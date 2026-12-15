@@ -1,17 +1,12 @@
-"""Live clipping sessions: only your own stream or a creator you have permission for; never a platform page."""
+"""Live clipping sessions: any stream feed or creator; never a platform page (that would record the whole stream)."""
 import time
 
 
 def test_live_rules(client):
-    r = client.post("/api/live", json={"kind": "url", "source": "https://x.example/live.m3u8"})
-    assert r.status_code == 400 and "own stream" in r.json()["detail"]
     r = client.post("/api/live", json={"kind": "url", "source": "https://www.twitch.tv/somebody/", "own": True})
     assert r.status_code == 400 and "platform page" in r.json()["detail"]
     r = client.post("/api/live", json={"kind": "file", "source": "/nope/missing.mkv", "own": True})
     assert r.status_code == 400
-    c = client.post("/api/creators", json={"name": "livecr", "platform": "twitch"}).json()
-    r = client.post("/api/live", json={"kind": "url", "source": "https://x.example/live.m3u8", "creator_id": c["id"]})
-    assert r.status_code == 400          # no permission record
     r = client.post("/api/live", json={"kind": "rtmp_listen", "own": True, "port": 19355})
     assert r.status_code == 200, r.text
     s = r.json()

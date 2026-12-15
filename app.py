@@ -29,7 +29,6 @@ import engine
 import footage
 import monitor
 import orchestrator
-import permissions
 import pipeline
 import publish
 import publishing
@@ -315,23 +314,32 @@ def list_projects(user=Depends(current_user)):
     return [_project_json(p) for p in rows]
 
 
+def _same_video(user_id, url):
+    """A project already made from this video link (by you, or by creator monitoring), so it is never analysed twice."""
+    import monitor
+    key = monitor.video_key(url)
+    if not key:
+        return None
+    return monitor._project_for(user_id, *key)
+
+
 @app.post("/api/projects/url")
 async def project_from_url(request: Request, user=Depends(current_user)):
     body = await request.json()
     url = (body.get("url") or "").strip()
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "Paste a full link that starts with http:// or https://")
-    if not body.get("rights"):
-        raise HTTPException(400, "Confirm you have the right to clip this video.")
-    if db.get_settings(user["id"]).get("link_import_adhoc") != "1":
-        raise HTTPException(400, "Importing from links is switched off. Upload the video file instead, or turn on "
-                                 "\"Import from links\" in Settings → Footage sources (only for footage you have permission to use).")
+    import monitor
     opts = _clean_opts(body.get("options") or {})
     opts, camp_id, prof_id = _with_context(user, body, opts)
-    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
-               "campaign_id, profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-               (user["id"], url, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time(),
-                camp_id, prof_id))
+    with monitor.queue_lock:     # the same lock creator monitoring uses, so a stream is never started twice
+        prior = _same_video(user["id"], url)
+        if prior:        # this video was already analysed (or is being): open that one instead of doing it twice
+            return {"id": prior["id"], "existing": True}
+        pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+                   "campaign_id, profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (user["id"], url, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time(),
+                    camp_id, prof_id))
     pipeline.submit(pipeline.run_project, pid)
     return {"id": pid}
 
@@ -339,8 +347,6 @@ async def project_from_url(request: Request, user=Depends(current_user)):
 @app.post("/api/projects/upload")
 async def project_from_upload(file: UploadFile = File(...), options: str = Form("{}"), rights: str = Form(""),
                               campaign_id: str = Form(""), profile_id: str = Form(""), user=Depends(current_user)):
-    if rights != "1":
-        raise HTTPException(400, "Confirm you have the right to clip this video.")
     try:
         opts = _clean_opts(json.loads(options))
     except ValueError:
@@ -731,8 +737,6 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
     if pmode == "full_manual":
         raise HTTPException(400, "Publishing is set to full manual: ClipForge doesn't upload. Export the clip, post it "
                                  "yourself, then mark it as posted. (Change this in Settings → Publishing.)")
-    if not body.get("rights"):
-        raise HTTPException(400, "Confirm you have the right to post this content.")
     if "instagram" in (body.get("platforms") or []):
         raise HTTPException(400, publishing.INSTAGRAM_NOTE)
     platforms = [p for p in body.get("platforms", []) if p in publish.PLATFORMS]
@@ -755,11 +759,6 @@ async def publish_clip(cid: int, request: Request, user=Depends(current_user)):
         ok, why = rules.platform_allowed(proj, p)
         if not ok and not body.get("override"):
             raise HTTPException(400, why)
-    if proj.get("creator_id"):
-        for p in platforms:
-            ok, why, _ = permissions.check(proj["creator_id"], platform=p, campaign_id=proj.get("campaign_id"))
-            if not ok:      # never publish footage outside the granted permission, even with override
-                raise HTTPException(400, why)
     for p in platforms:
         if not db.get_connection(user["id"], p):
             raise HTTPException(400, f"{publish.PLATFORMS[p]['label']} isn't connected.")

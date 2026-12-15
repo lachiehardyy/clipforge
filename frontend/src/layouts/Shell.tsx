@@ -10,7 +10,7 @@ import type { Overview } from '../types';
 const NAV: [string, string, typeof Film, keyof Overview | null][] = [
   ['/', 'Overview', LayoutDashboard, null],
   ['/live', 'Live Creators', Radio, 'live'],
-  ['/creators', 'Creator Management', Users, 'expiring_permissions'],
+  ['/creators', 'Creator Management', Users, null],
   ['/videos', 'Detected Videos', Film, null],
   ['/opportunities', 'Clip Opportunities', Sparkles, null],
   ['/editor', 'Clip Editor', Scissors, null],

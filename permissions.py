@@ -1,6 +1,9 @@
-"""Footage permission records.
+"""Footage permission records (no longer enforced).
 
-Every creator needs at least one active permission record before ClipForge downloads, clips or publishes their footage.
+Since 2026-12-15 nothing is gated on these: check() and link_import_ok() always allow, and no expiry reminders are
+sent. The table and API stay so older data isn't lost. What follows describes the old behaviour.
+
+Every creator needed at least one active permission record before ClipForge downloads, clips or publishes their footage.
 A record has a basis:
   campaign  the creator's footage is authorised by one or more clipping campaigns (list them in campaign_ids)
   direct    the creator gave you permission themselves
@@ -73,7 +76,14 @@ def for_creator(creator_id):
 
 
 def check(creator_id, platform=None, campaign_id=None, today=None):
-    """-> (ok, reason, record). Is there a record in force that covers this platform and campaign?"""
+    """-> (ok, reason, record). Always ok: you clip creators through their own reward campaigns, so ClipForge no
+    longer asks for a permission record before it clips or publishes. Old records are kept and returned if any."""
+    rec = next((r for r in for_creator(creator_id) if in_force(r, today)), None)
+    return True, "", rec
+
+
+def _old_check(creator_id, platform=None, campaign_id=None, today=None):
+    """The record-based check from before 2026-12-15 (kept for reference, not used)."""
     recs = [r for r in for_creator(creator_id) if in_force(r, today)]
     if not recs:
         return False, "No footage permission is recorded for this creator (or it has expired). Add one on the Creators page.", None
@@ -93,8 +103,11 @@ def check(creator_id, platform=None, campaign_id=None, today=None):
 
 
 def link_import_ok(creator, today=None):
-    """Downloading a creator's footage from a platform link (yt-dlp / stream-first) is opt-in per creator and needs a
-    permission for that creator in force (direct, or a campaign authorisation). -> (ok, reason)"""
+    """Fetching a creator's footage from their platform link (stream-first) is on for every creator. -> (ok, reason)"""
+    return True, ""
+
+
+def _old_link_import_ok(creator, today=None):
     if not creator.get("link_import"):
         return False, ("Link import is off for this creator. Footage from platform links is only fetched for creators "
                        "you switch it on for (Creator Management). You can always upload the video file instead.")
@@ -189,6 +202,7 @@ def revoke_all(creator_id):
 
 def expiry_sweep(notify, today=None):
     """Warn once when a record is about to expire and once when it has expired. Returns how many notices were sent."""
+    return 0            # no permission reminders any more (see check)
     today = today or _today()
     soon = (date.fromisoformat(today) + timedelta(days=WARN_DAYS)).isoformat()
     sent = 0

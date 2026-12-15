@@ -56,7 +56,7 @@ function AlertsCard() {
       </ol>
       <div className="flex flex-col gap-2">
         <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me phone alerts for automatic posts</Check>
-        <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, permissions expiring, campaign reminders)</Check>
+        <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, campaign reminders)</Check>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await api('/api/alerts/test', { method: 'POST' }); toast('Test alert sent. Check your phone.'); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } }}><Smartphone className="size-4" />Send a test alert</Button>
@@ -80,7 +80,7 @@ function ModeCard({ st, reload }: { st: PubState; reload: () => void }) {
           <div className="flex items-center gap-2 text-[14px] font-semibold text-white">{label}{k === 'manual_review' && <Chip>default</Chip>}</div><p className="mt-1 text-[12.5px] text-zinc-400">{about}</p></button>))}</div>
       {st.mode === 'campaign_auto' && <>
         <ul className="flex flex-col gap-1.5 text-[13px]">{st.gates.map(g => <li key={g.label} className="flex gap-2"><span className={g.ok ? 'text-emerald-400' : 'text-red-400'}>{g.ok ? '✓' : '✗'}</span><span><strong className="text-zinc-200">{g.label}</strong> <span className="text-zinc-400">{g.detail}</span></span></li>)}</ul>
-        <Muted>Each clip must also: belong to a campaign you joined and marked “OK to post automatically”, have creator permission for that platform, pass the quality check, get a Viral Judge “publish” verdict at or above the minimum, and not be posted there already.</Muted>
+        <Muted>Each clip must also: belong to a campaign you joined and marked “OK to post automatically”, pass the quality check, get a Viral Judge “publish” verdict at or above the minimum, and not be posted there already.</Muted>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Decisions needed first (30+)"><Input type="number" min={30} value={f.auto_min_outcomes} onChange={e => setF({ ...f, auto_min_outcomes: e.target.value })} /></Field>
           <Field label="Lowest Viral Judge score (70+)"><Input type="number" min={70} max={100} value={f.auto_min_score} onChange={e => setF({ ...f, auto_min_score: e.target.value })} /></Field>

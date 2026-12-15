@@ -24,7 +24,6 @@ export default function Importer({ compact }: { compact?: boolean }) {
   const [brief, setBrief] = useState('');
   const [from, setFrom] = useState(''), [to, setTo] = useState('');
   const [campaign, setCampaign] = useState(''), [profile, setProfile] = useState(''), [clipProfile, setClipProfile] = useState('');
-  const [rights, setRights] = useState(false);
   const [err, setErr] = useState('');
   const [prog, setProg] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,18 +42,17 @@ export default function Importer({ compact }: { compact?: boolean }) {
     if (captions && capStyle !== 'auto') o.cap_style = capStyle;
     if (clipProfile) o.clip_profile = clipProfile;
     if (Number.isNaN(o.range_start) || Number.isNaN(o.range_end)) return setErr('Enter times like 12:30 or 1:05:00.');
-    if (!rights) return setErr('Confirm you have the right to clip this video.');
     if (!file && !url.trim()) return setErr('Choose a video file or paste a link.');
     setBusy(true);
     try {
       let r: { id: number };
       if (file) {
-        const fd = new FormData(); fd.append('file', file); fd.append('options', JSON.stringify(o)); fd.append('rights', '1');
+        const fd = new FormData(); fd.append('file', file); fd.append('options', JSON.stringify(o));
         fd.append('campaign_id', campaign); fd.append('profile_id', profile);
         setProg(0);
         r = await upload('/api/projects/upload', fd, setProg, ctl.current);
       } else {
-        r = await api('/api/projects/url', { method: 'POST', body: { url: url.trim(), options: o, rights: true, campaign_id: campaign, profile_id: profile } });
+        r = await api('/api/projects/url', { method: 'POST', body: { url: url.trim(), options: o, campaign_id: campaign, profile_id: profile } });
       }
       nav('/p/' + r.id);
     } catch (ex) { setErr((ex as Error).message); setProg(null); } finally { setBusy(false); }
@@ -73,7 +71,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
           <input ref={fileRef} type="file" accept="video/*,.mkv,.ts" className="hidden" onChange={e => { const f = e.target.files?.[0] || null; setFile(f); if (f) setUrl(''); }} />
         </div>
         <div className="flex gap-3">
-          <Input type="url" value={url} disabled={!!file} onChange={e => setUrl(e.target.value)} placeholder="…or paste a link to a video you have permission to use" aria-label="Video link" />
+          <Input type="url" value={url} disabled={!!file} onChange={e => setUrl(e.target.value)} placeholder="…or paste a link to a video or stream replay" aria-label="Video link" />
           <Button type="submit" variant="primary" busy={busy} className="shrink-0">{prog != null ? `Uploading ${Math.round(prog * 100)}%` : 'Find clips'}</Button>
         </div>
         {prog != null && <div className="flex items-center gap-3"><div className="flex-1"><Progress value={prog} /></div><Button size="sm" variant="quiet" onClick={() => ctl.current.abort?.()}>Cancel upload</Button></div>}
@@ -103,7 +101,6 @@ export default function Importer({ compact }: { compact?: boolean }) {
           {deadAirFeature && <Check checked={deadAir} onChange={setDeadAir} title="Cuts out pauses where nobody is talking. Loud reactions with no words are kept.">Remove dead air (jump cuts)</Check>}
         </div>
         <Muted>Every clip is rendered 1080×1920 (9:16) H.264/AAC MP4, ready for TikTok, Shorts and Reels.</Muted>
-        <Check checked={rights} onChange={setRights}>I own this video or have permission to clip and post it.</Check>
         <ErrorText>{err}</ErrorText>
       </form>
     </Card>

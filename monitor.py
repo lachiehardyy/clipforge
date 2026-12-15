@@ -6,7 +6,8 @@ What can be automated (checked against each platform's public tools, see README)
   - Twitch : the official API (Helix) lists a channel's past broadcasts; there is no official download, so the
              download itself uses yt-dlp. Helix needs a free Client ID/Secret (Settings); without them yt-dlp lists them.
   - Kick   : no official video download. yt-dlp can read public Kick videos, so it is "best effort".
-Nothing downloads automatically until the person confirms they have permission for that creator."""
+Every creator's footage is fetched from their link automatically (stream-first: only the high-scoring parts are saved).
+Each stream is analysed once: monitoring, the Process button and pasted links all go through queue_lock."""
 import json
 import re
 import threading
@@ -38,6 +39,7 @@ CATCHUP_GRACE_SEC = 2 * 86400  # replays this long before you added the creator 
 EVERY_CHOICES = (0, 10, 15, 30, 60, 120, 240)
 DEFAULT_MIN_MIN = 20           # ignore streams shorter than this (minutes)
 _started = False
+queue_lock = threading.RLock()  # one stream -> one project, however many checks, clicks or retries happen at once
 _scan_busy = set()
 _busy_lock = threading.Lock()
 DATA = None
@@ -492,37 +494,71 @@ def scan_all(user_id=None, manual=False):
 
 # ------------------------------------------------------------------ handing streams to the clip pipeline
 
-def queue_stream(sid, force_rights=False):
-    """Create the project for a stream (once) and start it. Returns the project id, or None if it was already made."""
+def queue_stream(sid, force_rights=False, manual=False):
+    """Create the project for a stream (once) and start it. Returns the new project id, or None if it already has one
+    (for manual=True: the existing project id, so the Process button opens it instead of starting a second analysis).
+    Monitoring, the Process button and pasted links all hold queue_lock here, so two of them can never both start it."""
     import rules
     import pipeline
-    s = db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
-    if not s:
-        return None
-    if s["project_id"]:
-        p = db.get_project(s["project_id"])
-        if p:
+    with queue_lock:
+        s = db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
+        if not s:
             return None
-    c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
-    if not c or not permissions.check(c["id"], campaign_id=c["campaign_id"])[0]:
-        db.update("streams", sid, status="waiting_permission")     # never process footage without a recorded basis
-        return None
-    if not permissions.link_import_ok(c)[0]:
-        db.update("streams", sid, status="import_off")             # link import is opt-in per creator
-        return None
-    ctx = rules.context_for_creator(c)
-    opts = rules.project_options(c["user_id"], ctx)
-    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
-               "creator_id, stream_id, campaign_id, profile_id, creator_name, platform) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
-                c["id"], sid, ctx.get("campaign_id"), ctx.get("profile_id"), c["name"] or c["handle"], c["platform"]))
-    db.update("streams", sid, project_id=pid, status="processing", error=None)
-    pipeline.submit(pipeline.run_project, pid, prio=5)      # automatic finds wait behind things you started
+        if s["project_id"]:
+            p = db.get_project(s["project_id"])
+            if p:
+                return p["id"] if manual else None
+        prior = _project_for(s["user_id"], s["platform"], s["ext_id"])
+        if prior:        # the same video was already started another way (pasted link, another creator entry)
+            db.update("streams", sid, project_id=prior["id"],
+                      status="done" if prior["status"] == "done" else "processing")
+            return prior["id"] if manual else None
+        c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
+        if not c:
+            return None
+        ctx = rules.context_for_creator(c)
+        opts = rules.project_options(c["user_id"], ctx)
+        pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+                   "creator_id, stream_id, campaign_id, profile_id, creator_name, platform) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
+                    c["id"], sid, ctx.get("campaign_id"), ctx.get("profile_id"), c["name"] or c["handle"], c["platform"]))
+        db.update("streams", sid, project_id=pid, status="processing", error=None)
+    pipeline.submit(pipeline.run_project, pid, prio=1 if manual else 5)   # automatic finds wait behind things you started
     return pid
 
 
+def queue_found(user_id=None):
+    """Start every finished replay that was found but not clipped yet, for every creator you monitor, so nothing waits
+    for a button press. Streams you deleted the clips of ("skipped"), live/upcoming ones, short ones and ones already
+    started are left alone. Oldest first; the daily clip limit (Settings) still applies. Returns the new project ids."""
+    q = ("SELECT s.* FROM streams s JOIN creators c ON c.id=s.creator_id WHERE c.status='active' AND s.state='replay' "
+         "AND s.project_id IS NULL AND s.status IN ('found','waiting_permission','import_off')")
+    rows = db.q(q + (" AND s.user_id=?" if user_id else "") + " ORDER BY COALESCE(s.started, s.found)",
+                (user_id,) if user_id else ())
+    started, full = [], set()
+    for s in rows:
+        if s["user_id"] in full:
+            continue
+        st = _settings(s["user_id"])
+        if (s["duration"] or 0) < _min_seconds(st):
+            continue
+        if not daily_room(s["user_id"], st):
+            full.add(s["user_id"])
+            continue
+        pid = queue_stream(s["id"])
+        if pid:
+            started.append(pid)
+    return started
+
+
 def reconcile():
-    """Bring stream rows in line with their projects; retry failures with a delay; tell the person when clips are ready."""
+    """Bring stream rows in line with their projects; retry failures with a delay; tell the person when clips are ready.
+    Called from several threads (each finished job, the monitor loop), so one at a time: no double alerts or retries."""
+    with queue_lock:
+        _reconcile()
+
+
+def _reconcile():
     import pipeline
     for s in db.q("SELECT * FROM streams WHERE status IN ('processing','error') AND project_id IS NOT NULL"):
         p = db.get_project(s["project_id"])
@@ -664,6 +700,10 @@ def tick():
     threading.Thread(target=_scan_due, daemon=True).start()
     try:
         reconcile()
+    except Exception:
+        traceback.print_exc()
+    try:
+        queue_found()        # everything found is clipped automatically; no Process button
     except Exception:
         traceback.print_exc()
 

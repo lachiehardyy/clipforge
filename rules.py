@@ -310,10 +310,6 @@ def validate_clip(clip, project):
         dur = float(jc["length"])           # dead air was cut out: what counts is how long the finished clip is
     add("Vertical 9:16, 1080x1920", (clip.get("w"), clip.get("h")) == (1080, 1920),
         f"{clip.get('w')}x{clip.get('h')}")
-    if cr:
-        import permissions
-        ok, why, _ = permissions.check(cr["id"], campaign_id=(camp or {}).get("id"))
-        add("Footage permission recorded", ok, why)
     if camp:
         lo, hi = camp.get("min_len") or 0, camp.get("max_len") or 0
         if lo or hi:

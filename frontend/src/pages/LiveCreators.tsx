@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import LiveClipping from '../components/LiveClipping';
-import { creatorStatus, permissionChip, streamStatus } from '../components/creators';
+import { creatorStatus, streamStatus } from '../components/creators';
 import { Chip, Empty, Loading, PageHeader } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { api } from '../services/api';
@@ -15,7 +15,7 @@ export default function LiveCreators() {
   const cs = [...(data || [])].sort((a, b) => Number(b.last_status === 'live') - Number(a.last_status === 'live') || (b.last_check || 0) - (a.last_check || 0));
   return (
     <>
-      <PageHeader title="Live Creators" sub="Live and offline status for everyone you monitor, their latest detected content and permission status. Status comes from each platform’s checks; it can only update while ClipForge is open." />
+      <PageHeader title="Live Creators" sub="Live and offline status for everyone you monitor, and their latest detected content. Status comes from each platform’s checks; it can only update while ClipForge is open." />
       <LiveClipping creators={cs} />
       {!cs.length && <Empty>No creators yet. <Link className="text-brand-300" to="/creators">Add one in Creator Management</Link>.</Empty>}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -31,7 +31,7 @@ export default function LiveCreators() {
               </div>
               {creatorStatus(c)}
             </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">{permissionChip(c)}{c.status === 'paused' && <Chip>Monitoring paused</Chip>}{c.link_import && <Chip tone="info">Link import on</Chip>}</div>
+            <div className="mt-3 flex flex-wrap gap-1.5">{c.status === 'paused' && <Chip>Monitoring paused</Chip>}</div>
             <div className="mt-3 rounded-xl bg-ink-850 p-3 text-[13px]">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Latest detected</div>
               {c.latest ? (
