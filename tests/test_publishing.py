@@ -162,6 +162,37 @@ def test_phone_alert_after_automatic_post(client, monkeypatch):
     assert client.post("/api/alerts/new-topic").json()["topic"] != old
 
 
+def test_bark_iphone_alerts(client, monkeypatch):
+    import alerts
+    sent = []
+
+    class R:
+        status_code = 200
+        text = '{"code":200,"message":"success"}'
+
+        def json(self):
+            return {"code": 200}
+    monkeypatch.setattr(alerts.requests, "post", lambda url, json=None, timeout=None: sent.append((url, json)) or R())
+    monkeypatch.setattr(alerts, "_spawn", lambda fn: fn())
+    uid = me(client)
+    assert client.post("/api/alerts/bark", json={"url": "hello"}).status_code == 400
+    r = client.post("/api/alerts/bark", json={"url": "Copied: https://api.day.app/AbCdEf12345XyZ/This%20is%20a%20test"})
+    assert r.status_code == 200 and r.json()["app"] == "bark" and r.json()["enabled"] and r.json()["all"]
+    assert sent[-1][0] == "https://api.day.app/push" and sent[-1][1]["device_key"] == "AbCdEf12345XyZ"
+    import monitor
+    monitor.notify(uid, "3 clips ready to review from TJR: stream", "#/p/1")
+    assert sent[-1][1]["body"].startswith("3 clips ready") and sent[-1][1]["level"] == "active" and "url" not in sent[-1][1]
+    monitor.notify(uid, "Gave up on a stream from TJR after 3 tries: boom")
+    assert sent[-1][1]["level"] == "timeSensitive"
+    cid = clip(project(uid))
+    jid = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode, url, message) VALUES(?,?,?,?,?,?,?,?)",
+               (cid, uid, "youtube", "done", time.time(), "auto", "https://youtu.be/abc", "Uploaded"))
+    alerts.auto_post_result(jid)
+    assert sent[-1][1]["title"] == "Posted to YouTube" and sent[-1][1]["url"] == "https://youtu.be/abc"
+    assert client.delete("/api/alerts/bark").json()["app"] == "ntfy"
+    client.put("/api/settings", json={"phone_alerts": "0", "phone_alerts_all": "0"})
+
+
 def test_youtube_posts_wait_in_post_by_hand(client):
     uid = me(client)
     cid = clip(project(uid), cap={"main": "He did NOT see that coming", "title": "t", "tags": ["gaming", "#clutch"]})

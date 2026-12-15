@@ -1,4 +1,11 @@
-"""Phone alerts through ntfy (https://ntfy.sh): free, no account, no Terminal.
+"""Phone alerts: Bark on iPhone (recommended), or ntfy (https://ntfy.sh) on Android. Free, no account, no Terminal.
+
+Bark (iPhone): the free Bark app gives each iPhone its own private web address. You paste that address into ClipForge
+once and every alert arrives as a normal iPhone notification (lock screen, banner, sound), straight through Apple's
+push service, without opening any app. We use Bark on iPhone because the ntfy iPhone app often only shows alerts once
+you open it (it relies on Firebase + Apple push, which the ntfy author lists as a known issue).
+
+ntfy:
 
 How it works: ClipForge makes up a long random "topic" name for you. You install the free ntfy app on your phone and
 subscribe to that name. Each time ClipForge posts a clip by itself it sends a message to that topic and your phone
@@ -10,8 +17,13 @@ Settings (per user):
   ntfy_topic        the topic name (made up for you the first time you open Phone alerts)
   phone_alerts_all  "1" = also send every other ClipForge notification (clips ready, permission expiring, ...)
   ntfy_server       optional, for people who run their own ntfy server (default https://ntfy.sh)
+  bark_key          the iPhone's Bark key (taken from the address the Bark app shows). When set, alerts go to Bark
+  bark_server       the Bark server from that address (default https://api.day.app)
+  phone_app         "bark" or "ntfy" (where alerts go; default: Bark once it is connected, otherwise ntfy)
 """
+import re
 import secrets
+from urllib.parse import urlparse
 import threading
 
 import requests
@@ -21,6 +33,10 @@ import db
 DEFAULT_SERVER = "https://ntfy.sh"
 IOS_APP = "https://apps.apple.com/app/ntfy/id1625396347"
 ANDROID_APP = "https://play.google.com/store/apps/details?id=io.heckel.ntfy"
+BARK_SERVER = "https://api.day.app"
+BARK_APP = "https://apps.apple.com/app/bark-custom-notifications/id1403753865"
+ICON = "https://raw.githubusercontent.com/lachiehardyy/clipforge/main/icon.png"
+_KEY = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 def server(st):
@@ -43,20 +59,71 @@ def ensure_topic(user_id):
     return t
 
 
+def parse_bark(text):
+    """Turn what the person pasted from the Bark app into (server, key). Accepts the whole example address
+    (https://api.day.app/AbC123xyz/Some%20text), the address with nothing after the key, or the bare key.
+    Raises ValueError with a plain-English reason."""
+    t = (text or "").strip().strip("\"'<>")
+    m = re.search(r"https?://\S+", t)
+    if m:
+        u = urlparse(m.group(0).rstrip(".,)"))
+        parts = [p for p in u.path.split("/") if p]
+        if not u.netloc or not parts:
+            raise ValueError("That address has no Bark key in it. Copy the address from the top of the Bark app.")
+        key = parts[0]
+        srv = f"{u.scheme}://{u.netloc}"
+    else:
+        key, srv = t, BARK_SERVER
+    if not _KEY.match(key):
+        raise ValueError("That doesn't look like a Bark address. In the Bark app, copy the address that starts "
+                         "with https://api.day.app/ and paste it here.")
+    return srv, key
+
+
+def app_in_use(st):
+    a = st.get("phone_app")
+    if a in ("bark", "ntfy"):
+        return a if (a == "ntfy" or st.get("bark_key")) else "ntfy"
+    return "bark" if st.get("bark_key") else "ntfy"
+
+
 def state(user_id):
     st = db.get_settings(user_id)
     topic = ensure_topic(user_id)
     srv = server(st)
+    key = st.get("bark_key") or ""
     return {"enabled": st.get("phone_alerts") == "1", "all": st.get("phone_alerts_all") == "1", "topic": topic,
-            "server": srv, "web_url": f"{srv}/{topic}", "ios_app": IOS_APP, "android_app": ANDROID_APP}
+            "server": srv, "web_url": f"{srv}/{topic}", "ios_app": IOS_APP, "android_app": ANDROID_APP,
+            "app": app_in_use(st), "bark_connected": bool(key), "bark_app": BARK_APP,
+            "bark_hint": (key[:4] + "…" + key[-3:]) if key else ""}
+
+
+def connect_bark(user_id, text):
+    """Save the iPhone's Bark address, switch alerts on for everything, and send a test. Returns (ok, error)."""
+    srv, key = parse_bark(text)
+    for k, v in (("bark_server", srv), ("bark_key", key), ("phone_app", "bark"),
+                 ("phone_alerts", "1"), ("phone_alerts_all", "1")):
+        db.set_setting(user_id, k, v)
+    return push(user_id, "ClipForge is connected", "Your iPhone will now get a notification for new clips to "
+                "review, posts and anything that goes wrong.", tags=["white_check_mark"], wait=True)
+
+
+def disconnect_bark(user_id):
+    for k in ("bark_key", "bark_server"):
+        db.set_setting(user_id, k, "")
+    db.set_setting(user_id, "phone_app", "ntfy")
 
 
 def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait=False):
     """Send one alert. Returns (ok, error text). Never raises. Does nothing unless phone alerts are switched on,
     except when wait=True (the "Send a test alert" button), which also reports what went wrong."""
     st = st or db.get_settings(user_id)
+    if st.get("phone_alerts") != "1" and not wait:
+        return False, "Phone alerts are off."
+    if app_in_use(st) == "bark":
+        return _push_bark(st, title, message, click, priority, wait)
     topic = st.get("ntfy_topic")
-    if not topic or (st.get("phone_alerts") != "1" and not wait):
+    if not topic:
         return False, "Phone alerts are off."
     payload = {"topic": topic, "title": (title or "ClipForge")[:120], "message": (message or "")[:1000],
                "priority": int(priority), "tags": tags or []}
@@ -78,6 +145,39 @@ def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait
     return True, ""
 
 
+def _push_bark(st, title, message, click, priority, wait):
+    srv = (st.get("bark_server") or BARK_SERVER).rstrip("/")
+    if not srv.startswith(("https://", "http://")):
+        srv = BARK_SERVER
+    payload = {"device_key": st.get("bark_key"), "title": (title or "ClipForge")[:120],
+               "body": (message or " ")[:1000], "group": "ClipForge", "icon": ICON,
+               # time-sensitive alerts get through Focus and scheduled summaries: used for failures (priority 4+)
+               "level": "timeSensitive" if int(priority) >= 4 else "active"}
+    if click and click.startswith(("https://", "http://")):
+        payload["url"] = click
+
+    def send():
+        try:
+            r = requests.post(f"{srv}/push", json=payload, timeout=15)
+            try:
+                code = int((r.json() or {}).get("code", r.status_code))
+            except ValueError:
+                code = r.status_code
+            if r.status_code >= 400 or code >= 400:
+                if code in (400, 404) or "device" in r.text.lower():
+                    return False, ("Bark didn't recognise this iPhone. Open the Bark app, copy its address again "
+                                   "and paste it here.")
+                return False, f"Bark answered {r.status_code}: {r.text[:200]}"
+            return True, ""
+        except requests.RequestException as e:
+            return False, f"Couldn't reach Bark ({type(e).__name__}). Check the Mac's internet connection."
+
+    if wait:
+        return send()
+    _spawn(send)
+    return True, ""
+
+
 def _spawn(fn):
     threading.Thread(target=fn, daemon=True).start()
 
@@ -87,7 +187,8 @@ def forward(user_id, text, link=""):
     try:
         st = db.get_settings(user_id)
         if st.get("phone_alerts") == "1" and st.get("phone_alerts_all") == "1":
-            push(user_id, "ClipForge", text, tags=["bell"], st=st)
+            bad = any(w in text.lower() for w in ("gave up", "failed", "expired", "closed"))
+            push(user_id, "ClipForge", text, tags=["warning" if bad else "bell"], priority=4 if bad else 3, st=st)
     except Exception:
         pass
 

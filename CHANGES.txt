@@ -1,3 +1,9 @@
+2026-12-15 11 - Phone alerts now arrive as normal iPhone notifications.
+- The ntfy app on iPhone often only showed alerts once you opened it. ClipForge now sends iPhone alerts through the free Bark app instead, which uses Apple's own notifications: lock screen, banner and sound, without opening anything.
+- To set it up: on the Publishing page, under Phone alerts, install Bark, copy the address it shows, paste it in and press Connect. That's it. No account.
+- Connecting turns on alerts for everything: new clips to review, every post, and anything that fails. Failures come through as "time sensitive", so they still show when Focus or Do Not Disturb is on.
+- ntfy still works for Android phones, under "On Android, or want to keep using ntfy?".
+
 2026-12-15 10 - The old dashboard is gone.
 - The previous dashboard and its link in Settings have been removed. Everything now lives in the new dashboard.
 - Its old files are deleted from your Mac automatically when ClipForge starts after this update. Nothing else is touched: your clips, creators and settings stay as they are.
