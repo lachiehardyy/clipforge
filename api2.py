@@ -62,7 +62,7 @@ def creator_json(c):
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
     out["processed"] = n_done
-    out["next_scan"] = c["next_retry"] or (monitor.next_scan(time.time(), hour) if c["status"] == "active" else None)
+    out["next_scan"] = monitor.next_check(c, st) if c["status"] == "active" else c["next_retry"]
     out["busy"] = c["id"] in monitor._scan_busy
     out["permissions"] = [permissions.to_json(r) for r in permissions.for_creator(c["id"])]
     return out
@@ -75,7 +75,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         st = db.get_settings(user["id"])
         hour = st.get("scan_hour")
         hour = int(hour) if str(hour or "").isdigit() and int(hour) < 24 else monitor.DEFAULT_SCAN_HOUR
-        return {"tz": "Australia/Perth", "scan_hour": hour, "next_scan": monitor.next_scan(time.time(), hour),
+        return {"tz": "Australia/Perth", "scan_hour": hour, "scan_every": monitor.every_minutes(st),
+                "next_scan": monitor.next_scan(time.time(), hour),
                 "next_scan_text": monitor.perth_str(monitor.next_scan(time.time(), hour)),
                 "platforms": monitor.AUTOMATION, "twitch_api": bool(st.get("twitch_client_id") and st.get("twitch_client_secret")),
                 "min_minutes": float(st.get("min_stream_minutes") or monitor.DEFAULT_MIN_MIN),

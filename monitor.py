@@ -30,6 +30,9 @@ AUTOMATION = {      # what the app can really do per platform (shown in the UI, 
 }
 MAX_ATTEMPTS = 3
 DEFAULT_SCAN_HOUR = 6          # 6am Perth
+DEFAULT_EVERY_MIN = 30         # also check every creator this often (Settings → Monitoring); 0 = once a day only
+LIVE_EVERY_MIN = 10            # while a creator is live, check every 10 min so the replay is picked up soon after
+EVERY_CHOICES = (0, 10, 15, 30, 60, 120, 240)
 DEFAULT_MIN_MIN = 20           # ignore streams shorter than this (minutes)
 _started = False
 _scan_busy = set()
@@ -67,6 +70,11 @@ def next_scan(ts, hour):
 
 def notify(user_id, text, link=""):
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)", (user_id, text, link, now()))
+    try:
+        import alerts
+        alerts.forward(user_id, text, link)     # to the phone, only if "all notifications" is on
+    except Exception:
+        pass
     try:
         import subprocess
         import sys
@@ -522,20 +530,78 @@ def retry_now(sid):
 
 # ------------------------------------------------------------------ the daily schedule
 
+def every_minutes(st):
+    """How often each creator is checked through the day, in minutes (0 = only the daily check)."""
+    v = str(st.get("scan_every") if st.get("scan_every") is not None else "").strip()
+    if v == "":
+        return DEFAULT_EVERY_MIN
+    try:
+        v = int(float(v))
+    except ValueError:
+        return DEFAULT_EVERY_MIN
+    return v if v in EVERY_CHOICES else DEFAULT_EVERY_MIN
+
+
+def interval_for(creator, st):
+    """Seconds between checks for this creator, or None for once a day."""
+    every = every_minutes(st)
+    if not every:
+        return None
+    if creator.get("last_status") == "live":
+        every = min(every, LIVE_EVERY_MIN)
+    return every * 60
+
+
+def next_check(creator, st, ts=None):
+    ts = ts or now()
+    hour = _hour(st)
+    daily = next_scan(ts, hour)
+    iv = interval_for(creator, st)
+    if creator.get("next_retry"):
+        return creator["next_retry"]
+    if iv:
+        return min(daily, max(ts, (creator.get("last_check") or 0) + iv))
+    return daily
+
+
+def _hour(st):
+    hour = st.get("scan_hour")
+    return int(hour) if str(hour or "").isdigit() and 0 <= int(hour) <= 23 else DEFAULT_SCAN_HOUR
+
+
 def due_creators(ts=None):
-    """Active creators whose daily scan time has passed without a check, or whose retry time has arrived."""
+    """Active creators due a check: the daily check time has passed since their last check, their regular check
+    (every 30 minutes by default, every 10 while they're live) has come round, or their retry time has arrived."""
     ts = ts or now()
     out = []
     for c in db.q("SELECT * FROM creators WHERE status='active'"):
-        hour = _settings(c["user_id"]).get("scan_hour")
-        hour = int(hour) if str(hour or "").isdigit() and 0 <= int(hour) <= 23 else DEFAULT_SCAN_HOUR
-        sched = scheduled_before(ts, hour)
+        st = _settings(c["user_id"])
+        sched = scheduled_before(ts, _hour(st))
+        iv = interval_for(c, st)
         if c["next_retry"]:
             if c["next_retry"] <= ts:
                 out.append(c["id"])
-        elif (c["last_check"] or 0) < sched:
+        elif (c["last_check"] or 0) < sched or (iv and ts - (c["last_check"] or 0) >= iv):
             out.append(c["id"])
     return out
+
+
+_scanning = threading.Lock()
+
+
+def _scan_due():
+    """Check the creators that are due, one after another, in the background so a slow site never holds up
+    automatic posting or the other once-a-minute jobs."""
+    if not _scanning.acquire(blocking=False):
+        return
+    try:
+        for cid in due_creators():
+            try:
+                scan_creator(cid)
+            except Exception:
+                traceback.print_exc()
+    finally:
+        _scanning.release()
 
 
 def tick():
@@ -551,11 +617,7 @@ def tick():
         publishing.auto_sweep(notify)
     except Exception:
         traceback.print_exc()
-    for cid in due_creators():
-        try:
-            scan_creator(cid)
-        except Exception:
-            traceback.print_exc()
+    threading.Thread(target=_scan_due, daemon=True).start()
     try:
         reconcile()
     except Exception:

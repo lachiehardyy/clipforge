@@ -86,12 +86,13 @@ _oauth_states = {}
 SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
                 "whisper_model", "ollama_model", "public_url", "trends_geo", "update_repo", "update_token",
-                "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "min_stream_minutes", "link_import_adhoc",
+                "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "scan_every", "min_stream_minutes", "link_import_adhoc",
                 # clip production defaults
                 "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",
                 "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
                 # publishing modes (automatic posting stays off until switched on and every gate passes)
                 "publish_mode", "auto_min_outcomes", "auto_min_score", "max_daily_posts", "auto_yt_privacy", "auto_tt_privacy",
+                "daily_posts", "post_from", "post_until", "phone_alerts", "phone_alerts_all", "ntfy_server",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",

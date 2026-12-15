@@ -1,7 +1,7 @@
-import { Copy } from 'lucide-react';
+import { BellRing, CalendarClock, Copy, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Button, Card, Chip, Collapse, Field, Input, LinkButton, Loading, Muted, PageHeader, Select } from '../components/ui';
+import { Button, Card, Check, Chip, Collapse, Field, Input, LinkButton, Loading, Muted, PageHeader, Select } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
@@ -9,16 +9,67 @@ import { ago, copyText, PLAT } from '../services/format';
 import type { Connection, Settings } from '../types';
 
 type Job = { id: number; clip_id: number; platform: string; status: string; url: string | null; message: string; created: number; attempts: number | null; max_attempts: number | null; next_try: number | null; stage: string | null; mode: string | null; title: string | null };
-type PubState = { mode: string; gates: { label: string; ok: boolean; detail: string }[]; would_post: { clip_id: number; title: string; platform: string }[]; jobs: Job[]; settings: Record<string, string> };
+type Schedule = { target: number; window: [number, number]; slots: number[]; posted_today: number; ready_now: number; next_post: number | null; note: string };
+type Alerts = { enabled: boolean; all: boolean; topic: string; server: string; web_url: string; ios_app: string; android_app: string };
+type PubState = { schedule: Schedule; mode: string; gates: { label: string; ok: boolean; detail: string }[]; would_post: { clip_id: number; title: string; platform: string }[]; jobs: Job[]; settings: Record<string, string> };
 const MODES: [string, string, string][] = [
   ['manual_review', 'Manual review', 'ClipForge uploads only clips you approved, and only when you press Publish. Recommended.'],
   ['campaign_auto', 'Campaign automation', 'ClipForge may post clips by itself for campaigns you joined and marked OK for automatic posting, but only when every check below passes.'],
   ['full_manual', 'Full manual', 'ClipForge never uploads. Export each clip and post it yourself, then mark it as posted.'],
 ];
 
+const hourLabel = (h: number) => h === 0 || h === 24 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} am` : `${h - 12} pm`;
+const HOURS: [string, string][] = Array.from({ length: 25 }, (_, h) => [String(h), hourLabel(h)]);
+const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function ScheduleBox({ s }: { s: Schedule }) {
+  const now = Date.now() / 1000;
+  return (
+    <div className="rounded-xl border border-ink-600 bg-ink-850 p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2"><CalendarClock className="size-4 text-brand-300" /><h3 className="flex-1 text-[14px] font-semibold text-white">Today’s plan</h3>
+        <Chip tone={s.posted_today >= s.target ? 'ok' : undefined}>{s.posted_today} of {s.target} posted</Chip>
+        {s.next_post && <Chip tone="brand">next {s.next_post <= now + 60 ? 'within a minute' : 'at ' + clock(s.next_post)}</Chip>}</div>
+      <div className="mb-3 flex flex-wrap gap-1.5">{s.slots.map((t, i) => (
+        <span key={t} title={clock(t)} className={`rounded-md px-2 py-0.5 text-[11.5px] ${i < s.posted_today ? 'bg-emerald-500/15 text-emerald-300' : t <= now ? 'bg-amber-500/10 text-amber-300' : 'bg-ink-800 text-zinc-400'}`}>{clock(t)}</span>))}</div>
+      <Muted>{s.note}</Muted>
+      <Muted className="mt-1">One clip goes out per time, to every platform it’s allowed on. Your Mac has to be on and ClipForge open for a post to go out; a missed time is caught up later the same day, at least 15 minutes apart.</Muted>
+    </div>
+  );
+}
+
+function AlertsCard() {
+  const toast = useToast();
+  const a = useData(() => api<Alerts>('/api/alerts'), [], false);
+  const [busy, setBusy] = useState(false);
+  if (!a.data) return <Card><Loading /></Card>;
+  const d = a.data;
+  const set = async (body: Record<string, string>) => { try { await api('/api/settings', { method: 'PUT', body }); a.reload(); } catch (ex) { toast((ex as Error).message, true); } };
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="flex items-center gap-2"><BellRing className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Phone alerts</h2>{d.enabled ? <Chip tone="ok">On</Chip> : <Chip>Off</Chip>}</div>
+      <Muted>Get a notification on your phone each time ClipForge posts a clip by itself, with a tap-through to the post, and a louder one if an automatic post fails. Free, no account, using the ntfy app.</Muted>
+      <ol className="flex list-decimal flex-col gap-2 pl-5 text-[13.5px] text-zinc-300">
+        <li>On your phone, install the free <strong className="text-white">ntfy</strong> app: <a className="text-brand-300" href={d.ios_app} target="_blank" rel="noopener">iPhone</a> or <a className="text-brand-300" href={d.android_app} target="_blank" rel="noopener">Android</a>. Allow notifications when it asks.</li>
+        <li>In the app tap <strong className="text-white">+</strong> (Subscribe to topic) and type this name exactly. Tap it to copy, then send it to yourself if that’s easier.
+          <button type="button" onClick={async () => toast((await copyText(d.topic)) ? 'Copied' : 'Could not copy')} className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-ink-850 px-3 py-2 text-left font-mono text-[13px] text-zinc-100 hover:bg-ink-800"><Copy className="size-3.5 shrink-0" />{d.topic}</button></li>
+        <li>Switch alerts on below and press <strong className="text-white">Send a test alert</strong>. Your phone should buzz within a few seconds.</li>
+      </ol>
+      <div className="flex flex-col gap-2">
+        <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me phone alerts for automatic posts</Check>
+        <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, permissions expiring, campaign reminders)</Check>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await api('/api/alerts/test', { method: 'POST' }); toast('Test alert sent. Check your phone.'); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } }}><Smartphone className="size-4" />Send a test alert</Button>
+        <Button variant="quiet" onClick={async () => { if (!confirm('Make a new topic name? Your phone will stop getting alerts until you subscribe to the new name.')) return; await api('/api/alerts/new-topic', { method: 'POST' }); a.reload(); toast('New name made. Subscribe to it in the ntfy app.'); }}>Make a new name</Button>
+      </div>
+      <Collapse title="Is this private?"><Muted>The topic name works like a password: anyone who knows it could see your alerts, so it’s long and random. Keep it to yourself. Alerts only say which clip went to which platform, never your sign-ins. If you think someone has the name, press “Make a new name”.</Muted></Collapse>
+    </Card>
+  );
+}
+
 function ModeCard({ st, reload }: { st: PubState; reload: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ auto_min_outcomes: st.settings.auto_min_outcomes || '30', auto_min_score: st.settings.auto_min_score || '80', max_daily_posts: st.settings.max_daily_posts || '3', auto_yt_privacy: st.settings.auto_yt_privacy || 'private', auto_tt_privacy: st.settings.auto_tt_privacy || 'SELF_ONLY' });
+  const [f, setF] = useState({ auto_min_outcomes: st.settings.auto_min_outcomes || '30', auto_min_score: st.settings.auto_min_score || '80', daily_posts: st.settings.daily_posts || String(st.schedule.target), post_from: st.settings.post_from || String(st.schedule.window[0]), post_until: st.settings.post_until || String(st.schedule.window[1]), auto_yt_privacy: st.settings.auto_yt_privacy || 'private', auto_tt_privacy: st.settings.auto_tt_privacy || 'SELF_ONLY' });
   const save = async (body: Record<string, string>) => { try { await api('/api/settings', { method: 'PUT', body }); toast('Saved'); reload(); } catch (ex) { toast((ex as Error).message, true); } };
   return (
     <Card className="flex flex-col gap-4">
@@ -33,12 +84,15 @@ function ModeCard({ st, reload }: { st: PubState; reload: () => void }) {
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Decisions needed first (30+)"><Input type="number" min={30} value={f.auto_min_outcomes} onChange={e => setF({ ...f, auto_min_outcomes: e.target.value })} /></Field>
           <Field label="Lowest Viral Judge score (70+)"><Input type="number" min={70} max={100} value={f.auto_min_score} onChange={e => setF({ ...f, auto_min_score: e.target.value })} /></Field>
-          <Field label="Most automatic posts a day"><Input type="number" min={1} max={50} value={f.max_daily_posts} onChange={e => setF({ ...f, max_daily_posts: e.target.value })} /></Field>
+          <Field label="Clips to post a day"><Input type="number" min={1} max={24} value={f.daily_posts} onChange={e => setF({ ...f, daily_posts: e.target.value })} /></Field>
+          <Field label="Post from"><Select value={f.post_from} onChange={e => setF({ ...f, post_from: e.target.value })} options={HOURS.slice(0, 24)} /></Field>
+          <Field label="Post until"><Select value={f.post_until} onChange={e => setF({ ...f, post_until: e.target.value })} options={HOURS.slice(1)} /></Field>
           <Field label="YouTube visibility"><Select value={f.auto_yt_privacy} onChange={e => setF({ ...f, auto_yt_privacy: e.target.value })} options={[['private', 'Private'], ['unlisted', 'Unlisted'], ['public', 'Public']]} /></Field>
           <Field label="TikTok audience"><Select value={f.auto_tt_privacy} onChange={e => setF({ ...f, auto_tt_privacy: e.target.value })} options={[['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']]} /></Field>
         </div>
-        <div><Button variant="primary" onClick={() => { if (+f.auto_min_outcomes < 30 || +f.auto_min_score < 70) { toast('Use at least 30 decisions and a minimum score of 70.', true); return; } save(f); }}>Save automation settings</Button></div>
-        {st.would_post.length > 0 && <div><h3 className="mb-1 text-[13px] font-semibold text-white">Would post on the next check (within a minute)</h3>{st.would_post.map(w => <div key={w.clip_id + w.platform} className="text-[13px] text-zinc-300">• {w.title} → {PLAT[w.platform]}</div>)}</div>}
+        <div><Button variant="primary" onClick={() => { if (+f.auto_min_outcomes < 30 || +f.auto_min_score < 70) { toast('Use at least 30 decisions and a minimum score of 70.', true); return; } if (+f.post_until <= +f.post_from) { toast('“Post until” must be later than “Post from”.', true); return; } save(f); }}>Save automation settings</Button></div>
+        <ScheduleBox s={st.schedule} />
+        {st.would_post.length > 0 && <div><h3 className="mb-1 text-[13px] font-semibold text-white">Ready to post at the next time slot (best clips first)</h3>{st.would_post.map(w => <div key={w.clip_id + w.platform} className="text-[13px] text-zinc-300">• {w.title} → {PLAT[w.platform]}</div>)}</div>}
       </>}
     </Card>
   );
@@ -87,7 +141,7 @@ export default function Publishing() {
         <Card className="flex flex-col gap-2"><div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">Instagram Reels</h2><Chip>Post by hand</Chip></div>
           <Muted>Instagram’s official Content Publishing API needs a Business or Creator account linked to a Facebook Page, a Meta app, and the video at a public web address, which an app running on your Mac doesn’t have. So ClipForge doesn’t upload to Instagram: export the clip, post it in Instagram, then press “I posted it” in the Publish window to keep track.</Muted></Card>
       </div>
-      <div className="mb-8"><ModeCard st={pubs.data} reload={pubs.reload} /></div>
+      <div className="mb-8 grid gap-4 xl:grid-cols-[3fr_2fr]"><ModeCard st={pubs.data} reload={pubs.reload} /><div><AlertsCard /></div></div>
       <h2 className="mb-3 text-lg font-semibold text-white">Publishing jobs</h2>
       <Card>
         {!pubs.data.jobs.length ? <Muted>Nothing published yet.</Muted> : <div className="flex flex-col divide-y divide-ink-700">{pubs.data.jobs.map(p => (

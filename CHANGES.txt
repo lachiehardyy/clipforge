@@ -1,3 +1,14 @@
+2026-12-15 01 - Phone alerts when ClipForge posts by itself, 8 to 10 posts a day spread through the day, and creators checked all day long.
+- Phone alerts (Publishing page → Phone alerts): install the free ntfy app on your phone, type in the name ClipForge shows you, switch alerts on and press "Send a test alert". Then your phone buzzes each time ClipForge posts a clip by itself, and tapping the alert opens the post. If an automatic post fails you get a louder alert saying why. No account, no cost, nothing to type into Terminal.
+- Optional: tick "Also send everything else" to get every ClipForge notification on your phone too (clips ready to review, permissions expiring, campaign reminders).
+- Daily posting plan (Publishing → Campaign automation): choose how many clips to post a day (8 to start, set it to 10 if you like) and the hours to post in (9 am to 10 pm to start). ClipForge spreads them evenly, one clip per time, sent to every platform it's allowed on, best clips first. "Today's plan" shows each time, how many have gone out and what's next.
+- It never lowers the bar to hit the number: every check still has to pass (30+ decisions for the learned ranker, a joined campaign marked OK for automatic posting, permission, quality check, Viral Judge "publish"). If there aren't enough good clips, it posts fewer and tells you why on the page.
+- An automatic post that fails is not tried again by itself; you get an alert and can press "Try again now".
+- The old "Most automatic posts a day" setting is replaced by "Clips to post a day".
+- Creators are now checked for new streams every 30 minutes, and every 10 minutes while they're live, instead of only once a day. So a stream is picked up and clipped soon after it ends, whatever the time. Change it in Settings → Monitoring (every 10 minutes up to once a day). The daily check time still runs too.
+- Checking creators now happens in the background, so a slow site never holds up automatic posting.
+- ClipForge has to be open (and your Mac awake) for checks and posts to happen.
+
 2026-12-14 04 - New dashboard, dead air removal, Viral Judge, quality check, campaigns, publishing modes, footage permission, and faster link reading.
 - A new dark dashboard with 12 pages: Overview, Live Creators, Creator Management, Detected Videos, Clip Opportunities, Clip Editor, Review Queue, Campaign Manager, Social Intelligence, Performance Analytics, Publishing and Settings. It updates live while it is open. The old screens are still at /classic.
 - Viral Judge: every clip gets hook (40%), engagement (25%), viral (20%) and trend (15%) scores with a reason for each, the strongest hook line and when it lands, the best length, layout and caption style, who it appeals to, its weaknesses, and Publish / Review first / Skip. It is an estimate, never a promise of views.
