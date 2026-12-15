@@ -99,19 +99,49 @@ def _emotion(text):
     return "👀"
 
 
-def hashtags(text, ents=()):
-    tags = []
-    for e in list(ents)[:2]:
-        tags.append("#" + re.sub(r"[^a-z0-9]", "", e.lower()))
-    for k in keywords(text, 3):
-        t = "#" + re.sub(r"[^a-z0-9]", "", k)
-        if t not in tags:
-            tags.append(t)
-    tags = [t for t in tags if len(t) > 2][:3]
-    for e in ("#fyp", "#shorts"):
-        if len(tags) < 5 and e not in tags:
-            tags.append(e)
-    return tags[:5]
+# Every caption carries these (Lachie's pick: the most-used tags on TikTok and YouTube Shorts), plus one tag for the
+# clip's niche and any hashtags its campaign requires (those are added in rules.apply_campaign_to_caps).
+STANDARD_TAGS = ["#trending", "#trend", "#fyp", "#foryoupage", "#viral", "#shorts", "#ytshorts", "#youtubeshorts"]
+
+# niche tag -> words in the transcript that point to it (checked in this order)
+NICHES = [
+    ("trading", r"\b(trad(e|es|ing|er)|stocks?|forex|crypto|bitcoin|chart|candles?|long|short(ed)?|stop ?loss|take profit|"
+                r"pips?|futures|nasdaq|spy|options|calls|puts|market|entry|liquidat\w*)\b"),
+    ("gaming", r"\b(game|gaming|gameplay|level|boss|respawn|ranked|clutch|kills?|hp|loot|fortnite|minecraft|valorant|"
+               r"warzone|cod|fifa|gta|roblox|controller|lobby|squad|1v1|headshot)\b"),
+    ("podcast", r"\b(podcast|episode|guest|mic|listeners)\b"),
+    ("fitness", r"\b(gym|workout|reps?|lift(ing)?|bench|squat|protein|cardio)\b"),
+    ("sports", r"\b(football|soccer|basketball|nba|nfl|ufc|boxing|goal|match|referee|fight night)\b"),
+    ("music", r"\b(song|beat|rap|album|verse|studio|sing(ing)?|track)\b"),
+    ("cooking", r"\b(cook(ing)?|recipe|kitchen|oven|chef)\b"),
+]
+NICHE_WORDS = ["trading", "gaming", "vlog", "podcast", "comedy", "reaction", "irl", "sports", "music", "fitness",
+               "cooking", "tech", "finance", "crypto", "storytime", "education", "motivation", "debate", "challenge"]
+_PROFILE_NICHE = {"gaming": "gaming", "podcast": "podcast", "genz_comedy": "comedy", "reactions": "reaction",
+                  "debates": "debate", "storytelling": "storytime", "education": "education", "tutorial": "education",
+                  "challenges": "challenge", "wholesome": "vlog"}
+
+
+def niche_tag(text, profile_key=None, suggested=None):
+    """One hashtag for what kind of clip this is: what the AI suggested (from a fixed list), else what the transcript
+    is clearly about (trading, gaming…), else the clip's profile, else #vlog."""
+    sug = re.sub(r"[^a-z]", "", str(suggested or "").lower())
+    if sug in NICHE_WORDS:
+        return "#" + sug
+    low = (text or "").lower()
+    best, hits = None, 0
+    for tag, rx in NICHES:
+        n = len(re.findall(rx, low))
+        if n > hits:
+            best, hits = tag, n
+    if best and hits >= 2:
+        return "#" + best
+    return "#" + _PROFILE_NICHE.get(profile_key or "", "vlog")
+
+
+def hashtags(text, ents=(), profile_key=None, suggested=None):
+    niche = niche_tag(text, profile_key, suggested)
+    return [niche] + [t for t in STANDARD_TAGS if t != niche]
 
 
 # ---------------------------------------------------------------- the on-screen hook
@@ -124,25 +154,25 @@ def _hook_from_rules(text, sents, ents, money, seed):
     amount = next((m for m in money if re.search(r"\d", m)), None)
     kw = keywords(text, 1)
     if amount:
-        opts = [f"{amount} on the line", f"All this for {amount}?", f"{amount}… watch what happens"]
+        opts = [f"Bro had {amount} on the line", f"All this for {amount}?", f"{amount} on the line and chat was stressed"]
     elif scoring.LAUGH_RE.search(text):
-        opts = ["Nobody could keep it together", "I can't stop replaying this", "This had everyone crying laughing"]
+        opts = ["Nobody could keep it together", "Chat was crying at this", "Bro lost it and so did chat"]
     elif scoring.CONFLICT_RE.search(text):
-        opts = ["This got heated fast", "Things escalated quickly", "Nobody was backing down"]
+        opts = ["This got heated way too fast", "Nobody was backing down", "Chat did NOT expect it to get this heated"]
     elif ents:
-        opts = [f"Watch {ents[0]}'s reaction", f"Wait for what {ents[0]} says", f"{ents[0]} wasn't ready for this"]
+        opts = [f"Wait for {ents[0]}'s reaction", f"Nobody expected {ents[0]} to say this", f"{ents[0]} was not ready for this"]
     elif scoring.REACT_RE.search(text):
-        opts = ["Nobody saw this coming", "Wait for the reaction", "The reaction says it all"]
+        opts = ["Chat was NOT ready for this", "Nobody saw this coming", "Bro's reaction says it all"]
     elif any(x.endswith("?") and len(x.split()) >= 4 for x in sents):
         opts = ["Wait for the answer…", "Nobody expected this answer"]
     elif kw:
-        opts = [f"The {kw[0]} part is wild", f"Wait till the {kw[0]} part", f"This {kw[0]} story though…"]
+        opts = [f"The {kw[0]} part is actually wild", f"Wait till the {kw[0]} part", f"Bro's {kw[0]} story though…"]
     else:
-        opts = ["Wait for it…", "Watch till the end", "This took a turn"]
+        opts = ["Wait for it…", "Bro did not see this coming", "This took a turn"]
     return _pick(opts, seed)
 
 
-def heuristic(text, title="", peak_t=None, start=0.0):
+def heuristic(text, title="", peak_t=None, start=0.0, profile_key=None):
     """Captions with no AI: a summary-style hook and teaser built from what happens in the clip (laughing, arguing,
     names, money), plus its punchiest line as a quote. Always about this clip; a local AI in Settings writes better ones."""
     import scoring
@@ -176,7 +206,7 @@ def heuristic(text, title="", peak_t=None, start=0.0):
     else:
         kw = keywords(text, 1)
         curious = f"The way the {kw[0]} thing played out 👀" if kw else "You have to see how this ends 👀"
-    return {"main": main, "alts": [funny, curious], "tags": hashtags(text, ents), "title": _title_case(hook),
+    return {"main": main, "alts": [funny, curious], "tags": hashtags(text, ents, profile_key), "title": f"{_title_case(hook)} {emoji}",
             "writer": "rules"}
 
 
@@ -186,7 +216,8 @@ def heuristic(text, title="", peak_t=None, start=0.0):
 
 RISKY = re.compile(r"\b(died|dies|dead|death|killed|arrested|jail|prison|banned|fired|leaked|exposed|scam(med)?|sued|"
                    r"lawsuit|hacked|cheat(ed|ing)|divorce|pregnant|cancer|overdose|breaking news|confirmed|official(ly)?|"
-                   r"real footage|not clickbait)\b", re.I)
+                   r"real footage|not clickbait|robbed|robbery|stole|stolen|attacked|assaulted|shot|stabbed|crashed|hospital|"
+                   r"injured|police|cops|swatted)\b", re.I)
 _OK_CAPS = {"I", "I'm", "I've", "I'd", "I'll", "OMG", "POV", "LOL", "LMAO", "WTF", "NO", "YES", "W", "L", "GG", "TV", "AI", "OK"}
 # words a hook or caption often starts with; any other capitalised first word must be in the clip (it may be a name)
 _STARTERS = set("""nobody no one this that these those wait watch when why how what who he she they we you i it
@@ -243,60 +274,101 @@ def _clean_hook(s):
     s = re.sub(r"\s+", " ", s).strip(" .,;:-")
     if not s or _HOOK_BANNED.search(s):
         return ""
-    return _words_trim(s, 8)
+    return _words_trim(s, 10)
 
 
-def llm(text, title, host, model, brief="", style=""):
-    prompt = (
-        "You write the hook text and post captions for short vertical clips (TikTok, YouTube Shorts, Reels).\n"
-        "Read the transcript of ONE clip and work out what happens in it. Then write:\n"
-        '- "hook": the text shown on screen in the first seconds. 3 to 7 words. Sum up the moment so viewers HAVE to '
-        "keep watching. Do not copy the opening words of the transcript. Tease the payoff, never give it away. "
-        "Plain sentence case, no emoji, no hashtags.\n"
-        '- "main": the post caption, one or two short sentences that make people stay to the end. You may add 1 emoji.\n'
-        '- "funny": another caption option that quotes or riffs on the funniest or wildest line.\n'
-        '- "curious": another caption option that builds curiosity ("wait for…", a question).\n'
-        '- "hashtags": 3 to 5 hashtags about what is actually in the clip.\n'
-        "Be exciting: hype, curiosity and some exaggeration are good (\"this got out of hand\", \"nobody saw this coming\"). "
-        "But stay honest: only names, numbers and events that are in the transcript. Never invent deaths, arrests, "
-        "bans, injuries, crimes, scandals or quotes. Nothing a platform would flag as misleading. "
-        "Write like a real person online, not a robot.\n"
-        + (f"Clip type: {style}.\n" if style else "")
-        + (f"The creator asked for: {brief[:300]}\n" if brief else "")
-        + 'Reply with JSON only: {"hook": "...", "main": "...", "funny": "...", "curious": "...", "hashtags": ["#..."]}\n\n'
+EXAMPLES = """Example 1
+Transcript: are two sides of the same coin. Come on. Stay away, bro. Dude, I busted my lip. That shit hurt. Oh God, I almost got knocked out. My chat generally got scared when you showed up on screen. They thought I was getting robbed for real. They like, oh my God, there's a monster outside. The Grinch is outside.
+{"what_happens": "Someone in a Grinch costume turned up on stream, there was a scuffle, and chat thought the streamer was really being robbed.", "hook": "Chat thought bro was getting robbed 💀", "main": "Chat really thought bro was getting robbed 💀 wait till you see who it was", "funny": "The Grinch said not today 💀", "curious": "Why was chat this scared? 👀", "niche": "irl"}
+
+Example 2
+Transcript: okay so I'm long from here, stop loss is under the low. Chat is saying I'm cooked. Bro just wait. Wait. There it goes, there it goes! Up four grand, I told you, I told you chat.
+{"what_happens": "Chat said the streamer's trade was doomed, then it went up four grand.", "hook": "Chat said bro was cooked… 📈", "main": "Chat said he was cooked… then this happened 📈", "funny": "\\"I told you chat\\" 😭", "curious": "Was chat right? Watch till the end 👀", "niche": "trading"}
+
+Example 3
+Transcript: one HP, one HP, no no no. He's behind me. Don't push, don't push. Oh my god! Oh my god! I'm shaking bro.
+{"what_happens": "The streamer was on one HP with an enemy behind him and somehow survived.", "hook": "1 HP and chat already said GG 😭", "main": "1 HP and chat already said GG 💀 watch what bro does", "funny": "Bro's hands were shaking 😭", "curious": "How did he even survive this? 👀", "niche": "gaming"}
+"""
+
+
+def _prompt(text, brief, style, retry_note=""):
+    return (
+        "You write the on-screen hook and the post caption for short vertical clips (TikTok, YouTube Shorts, Reels) "
+        "cut from livestreams.\n"
+        "First read the WHOLE transcript and work out what happens, from a viewer's point of view. Then write:\n"
+        '- "what_happens": one sentence summing up the whole clip.\n'
+        '- "hook": the text on screen in the first seconds. 4 to 9 words. Gen Z, punchy, like a TikTok caption. '
+        "It sums up the situation and holds back the payoff so people wait for it. Talk ABOUT the streamer and chat "
+        '("bro", "chat"), never as the streamer ("I", "my"). Never copy a line from the transcript. End it with one '
+        "emoji that fits (💀 😭 😳 👀 🔥 📈). No hashtags.\n"
+        '- "main": the post caption, one short line that makes people stay to the end, with one emoji like 💀 😭 👀.\n'
+        '- "funny": another caption option, a joke about the moment.\n'
+        '- "curious": another caption option that builds curiosity.\n'
+        f'- "niche": one word for the kind of clip: {", ".join(NICHE_WORDS)}.\n'
+        "Hype and exaggeration are good. But only use names, numbers and events that are in THIS transcript. Never invent "
+        "deaths, arrests, injuries, crimes, police, scandals or quotes. Nothing a platform would flag as misleading. "
+        "Do not reuse the examples' words; they are only there to show the style.\n\n"
+        + EXAMPLES
+        + (f"\nClip type: {style}." if style else "")
+        + (f"\nThe creator asked for: {brief[:300]}" if brief else "")
+        + (f"\n{retry_note}" if retry_note else "")
+        + "\n\nNow this clip. Reply with JSON only, same keys as the examples.\n"
         + f"Transcript: {text[:1800]}")
-    d = localai.ask(host, model, prompt, temperature=0.8, max_tokens=300, timeout=90)
-    base = heuristic(text, title)
-    first = " ".join(re.findall(r"[a-z0-9']+", text.lower())[:5])
+
+
+def _hook_problem(hook, text):
+    """Why a hook can't be used, or '' if it's fine."""
+    if not hook:
+        return "it was empty"
+    words = re.findall(r"[a-z0-9']+", hook.lower())
+    if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "we're", "our"):
+        return "it was written as the streamer (I/my); write it about them (bro/chat)"
+    if not grounded(hook, text):
+        return "it mentioned names, numbers or events that are not in the transcript"
+    tw = re.findall(r"[a-z0-9']+", text.lower())
+    joined = " " + " ".join(tw) + " "
+    if len(words) >= 4 and " " + " ".join(words) + " " in joined:
+        return "it copied a line from the transcript instead of summing up the clip"
+    return ""
+
+
+def llm(text, title, host, model, brief="", style="", profile_key=None):
+    base = heuristic(text, title, profile_key=profile_key)
+    hook, d, note = "", {}, ""
+    for attempt in range(2):            # one retry when the hook copies a line, talks as "I" or makes something up
+        d = localai.ask(host, model, _prompt(text, brief, style, note), temperature=0.8 if attempt == 0 else 0.9,
+                        max_tokens=350, timeout=90)
+        hook = _clean_hook(d.get("hook") or d.get("title"))
+        why = _hook_problem(hook, text)
+        if not why:
+            break
+        note = f"Your last hook \"{hook}\" could not be used because {why}. Write a new one."
+        hook = ""
 
     def ok(line):
         return bool(line) and grounded(line, text)
 
-    hook = _clean_hook(d.get("hook") or d.get("title"))
-    if not ok(hook) or (first and " ".join(re.findall(r"[a-z0-9']+", hook.lower())[:5]) == first):
-        hook = ""
     main = _clean_line(d.get("main"), 150)
     funny = _clean_line(d.get("funny"), 150)
     curious = _clean_line(d.get("curious"), 150)
-    tags = [("#" + re.sub(r"[^A-Za-z0-9]", "", str(t))) for t in (d.get("hashtags") or [])]
-    tags = [t for t in tags if len(t) > 2 and grounded(t[1:], text + " fyp shorts viral")][:5]
     if not hook and not ok(main):
         raise ValueError("The AI's hook and caption didn't match the clip.")
     return {"main": main if ok(main) else base["main"],
             "alts": [funny if ok(funny) else base["alts"][0], curious if ok(curious) else base["alts"][1]],
-            "tags": tags or base["tags"], "title": _title_case(hook) if hook else base["title"],
+            "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche")),
+            "title": _title_case(hook) if hook else base["title"], "summary": _clean_line(d.get("what_happens"), 200),
             "writer": "ai" if hook else "mixed"}
 
 
-def generate(text, title="", host=None, model=None, brief="", style=""):
+def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None):
     """Hook text + captions for one clip. The local AI writes them when one is set up; otherwise (or if its reply
     is unusable) the built-in writer does."""
     if host and model and (text or "").strip():
         try:
-            return llm(text, title, host, model, brief, style)
+            return llm(text, title, host, model, brief, style, profile_key)
         except Exception:
             pass
-    return heuristic(text, title)
+    return heuristic(text, title, profile_key=profile_key)
 
 
 def clean(c):
@@ -308,7 +380,7 @@ def clean(c):
     tags = c.get("tags") or []
     if isinstance(tags, str):
         tags = tags.split()
-    out["tags"] = [("#" + t.lstrip("#"))[:40] for t in (str(x).strip() for x in tags) if t.lstrip("#")][:10]
+    out["tags"] = [("#" + t.lstrip("#"))[:40] for t in (str(x).strip() for x in tags) if t.lstrip("#")][:15]
     if c.get("attribution"):
         out["attribution"] = str(c["attribution"])[:300]
     return out
