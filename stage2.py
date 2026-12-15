@@ -113,7 +113,11 @@ def analyse_group(run, grp, ctx):
         s1 = row["s1"]
         cand = {"start": row["t0"], "end": row["t1"], "peak_t": s1.get("peak_t"), "subs": s1["subs"], "title": s1.get("title"),
                 "text": s1.get("transcript")}
-        case = agents.Case(cand, words, energy, ctx["brief"], ctx["target"], ctx["trend_re"], (ctx["lo"], ctx["hi"]),
+        brief = ctx["brief"]
+        by = (brief or {}).get("_by_profile") or {}
+        if s1.get("profile_key") in by:          # look at it as the clip profile it was scored under
+            brief = by[s1["profile_key"]]
+        case = agents.Case(cand, words, energy, brief, ctx["target"], ctx["trend_re"], (ctx["lo"], ctx["hi"]),
                            visual=_vis_for(run, row), host=ctx.get("host"), model=ctx.get("model"),
                            vision_model=ctx.get("vision_model"), vision_host=ctx.get("vision_host"))
         case.hard_min = bool(ctx.get("hard_min", True))

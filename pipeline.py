@@ -396,9 +396,19 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
             brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
     brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
     ctx = rules.context_for_project(prow) if prow else {}
-    pkey = clip_profiles.resolve(opts, ctx.get("creator"), ctx.get("campaign"))
-    brief = clip_profiles.apply(brief, pkey, ctx.get("campaign"))       # the clip profile: what this kind of content needs
-    tl = scoring.build_timeline(words, energy, brief["style"], t_end=r1, signals=brief.get("_signals"))
+    # every clip profile looks at every moment; the one picked (video -> creator -> campaign) decides the score,
+    # otherwise each moment's best fit does
+    camp = ctx.get("campaign")
+    pkey = clip_profiles.resolve(opts, ctx.get("creator"), camp)
+    briefs = clip_profiles.briefs_for(brief, camp)
+    primary = pkey if pkey in briefs else None
+    base_tl = scoring.build_timeline(words, energy, {}, t_end=r1, signals=clip_profiles.ALL_SIGNALS)
+    if primary:
+        brief = dict(briefs[primary], _by_profile=briefs)
+        tl = scoring.derive_timeline(base_tl, brief["style"], brief.get("_signals"))
+    else:
+        brief = dict(briefs[clip_profiles.DEFAULT], profile_key=clip_profiles.AUTO, _by_profile=briefs)
+        tl = clip_profiles.union_timeline(base_tl, briefs)
     lo, hi = clip_length_limits(opts, st)          # default 20–60 s, from Settings or the campaign
     lo_len, hi_len = lo, hi - 0.6                    # (the render adds a half-second tail)
     if opts.get("target") and not opts.get("min_len") and not opts.get("max_len"):   # a length picked for this video
@@ -421,9 +431,7 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
             trends = sorted(set(trends) | set(intel.active_terms(prow.get("user_id") or 0)))
         except Exception:
             traceback.print_exc()
-        scoring.score_all(cands, target, scoring.trend_regex(trends), tl, brief)
-    else:
-        scoring.score_all([], target, None, tl, brief)
+        clip_profiles.score_everywhere(cands, target, scoring.trend_regex(trends), base_tl, briefs, primary)
     return cands, tl, brief, lo_len, hi_len
 
 
@@ -441,7 +449,8 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
         setp("analyzing", 0.68, "Getting a second opinion from your local AI…")
         scoring.llm_refine(short, llm_host, llm_model,
                            lambda f: setp("analyzing", 0.68 + 0.03 * f, "Getting a second opinion from your local AI…"),
-                           brief.get("text") or opts.get("brief") or "", brief.get("profile_key"), brief.get("weights"))
+                           brief.get("text") or opts.get("brief") or "", brief.get("profile_key"), brief.get("weights"),
+                           briefs=brief.get("_by_profile"))
         picks = scoring.pick(short, limit)
     else:
         picks = scoring.pick(cands, limit)
@@ -490,8 +499,8 @@ def _create_clips(pid, picks, opts, base_idx):
             cap = captions.heuristic(c["text"], c["auto_title"], c.get("peak_t"), c["start"])
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
         try:
-            jd = judge.evaluate(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
-                                profile=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
+            jd = judge.evaluate_all(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
+                                    primary=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
         except Exception:
             traceback.print_exc()
             jd = None
@@ -766,7 +775,7 @@ def backfill_captions():
         write_captions(c["id"])
 
 
-def judge_row(c):
+def judge_row(c, transcripts=None):
     """Viral Judge verdict for a clip saved before the judge existed (no word timings: uses the saved transcript)."""
     try:
         subs = json.loads(c.get("subs") or "{}")
@@ -775,7 +784,14 @@ def judge_row(c):
         subs, notes = {}, []
     cand = {"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or "", "subs": subs,
             "flags": [n[2:] for n in notes if str(n).startswith("⚠ ")]}
-    words = [w for w in _transcript_of(c["project_id"]) if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
+    if transcripts is not None:
+        if c["project_id"] not in transcripts:
+            transcripts.clear()                      # keep only one project's words in memory at a time
+            transcripts[c["project_id"]] = _transcript_of(c["project_id"])
+        allw = transcripts[c["project_id"]]
+    else:
+        allw = _transcript_of(c["project_id"])
+    words = [w for w in allw if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
     if words:
         cand["words"] = words
     try:
@@ -794,9 +810,9 @@ def judge_row(c):
         weights, wver = None, None
     lo, hi = clip_length_limits({}, db.get_settings(uid))
     ctx = rules.context_for_project(prow) if prow else {}
-    return judge.evaluate(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
-                          int(lo), int(hi), weights, wver, profile=clip_profiles.for_project(prow) if prow else None,
-                          campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
+    return judge.evaluate_all(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
+                              int(lo), int(hi), weights, wver, primary=clip_profiles.for_project(prow) if prow else None,
+                              campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
 
 
 def _transcript_of(pid):
@@ -807,9 +823,12 @@ def _transcript_of(pid):
 
 
 def backfill_judge():
-    for c in db.q("SELECT * FROM clips WHERE judge IS NULL AND status IN ('ready','queued','rendering')"):
+    """Judge clips that have no verdict yet, and clips judged before every clip profile looked at each clip."""
+    memo = {}
+    for c in db.q("SELECT * FROM clips WHERE (judge IS NULL OR judge NOT LIKE '%\"fits\"%') "
+                  "AND status IN ('ready','queued','rendering') ORDER BY project_id"):
         try:
-            jd = judge_row(c)
+            jd = judge_row(c, memo)
             db.update("clips", c["id"], judge=json.dumps(jd), score=jd["total"])
         except Exception:
             traceback.print_exc()

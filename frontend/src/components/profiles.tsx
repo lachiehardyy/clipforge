@@ -39,12 +39,15 @@ export function ProfileSelect({ value, onChange, profiles, inherit, label = 'Cli
   return (
     <Field label={label} hint={hint}>
       <Select value={value} onChange={e => onChange(e.target.value)}
-        options={[['', inherit], ...profiles.map(x => [x.key, `${pad2(x.number)} · ${x.name}`] as [string, string])]} />
+        options={[['', inherit], ['auto', 'All profiles: each clip’s best fit'], ...profiles.map(x => [x.key, `${pad2(x.number)} · ${x.name}`] as [string, string])]} />
+      {(value === 'auto' || (!value && inherit.startsWith('All'))) && <span className="text-[12px] font-normal text-zinc-500">Every clip is scored by all 13 profiles and uses the one it fits best.</span>}
       {p && <span className="flex items-start gap-2 text-[12px] font-normal text-zinc-500"><ProfileIcon icon={p.icon} color={p.color} size="sm" />{p.summary}</span>}
     </Field>
   );
 }
 
+export const AUTO_LABEL = 'All profiles: each clip’s best fit (default)';
+
 export function ProfileHowPicked() {
-  return <Muted>Which profile applies, first match wins: the one picked for a video, then the creator’s, then the campaign’s, then Viral Moments.</Muted>;
+  return <Muted>Every clip is scored by all 13 profiles. The score that counts is from the profile picked for the video, then the creator’s, then the campaign’s; with no pick, each clip’s best fit.</Muted>;
 }

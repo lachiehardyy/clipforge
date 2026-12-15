@@ -1,3 +1,12 @@
+2026-12-15 05 - Every clip is now scored by all 13 clip profiles.
+- You no longer need to pick a profile. Every moment ClipForge finds is scored by all 13 profiles, and each clip uses the profile it fits best. A gaming clutch is judged as Gaming Highlights, a surprising fact as Education, a story as Storytelling, all in the same video.
+- Picking a profile still works and still wins: the profile picked for a video, then the creator's, then the campaign's. Everything is still scored by all 13 either way. There is also an "All profiles: each clip's best fit" choice if you want to turn a creator's or campaign's pick off again.
+- Each clip shows the profile it was scored with. The Viral Judge panel lists its score under every profile, best first.
+- Clips you already have are re-scored by all the profiles the next time ClipForge starts.
+- The Clip Profiles page shows how many of your clips each profile fits best.
+- It stays quick: scoring all 13 adds about 10 seconds to an 8-hour stream. The local AI is only asked about the strongest moments, each with the instructions for its own profile.
+- Clips that clearly fit one profile will often score higher than before, because they are judged by what that kind of clip needs. The bar for "publish" and for automatic posting is unchanged.
+
 2026-12-15 04 - Campaign permission now allows link import.
 - "Footage from platform links" can now be switched on for a creator whose footage you have permission to use through a campaign (such as a Content Rewards campaign), not only with direct permission from the creator. Any permission that is in force counts.
 

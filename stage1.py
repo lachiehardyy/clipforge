@@ -324,5 +324,5 @@ def to_records(cands, tl, activity, src_info, creator, buf_default):
                       "laughs": int(tl["laugh"][a:b].sum()), "reactions": int(tl["react"][a:b].sum())},
             "visual": vis, "reasons": c.get("reasons", []), "flags": c.get("flags", []),
             "initial": c["total"], "subs": c["subs"], "buffer": buf, "peak_t": c.get("peak_t"),
-            "title": c.get("auto_title"), "words": None})
+            "title": c.get("auto_title"), "words": None, "profile_key": c.get("profile_key"), "fits": c.get("fits")})
     return out

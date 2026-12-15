@@ -410,6 +410,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         for p in clip_profiles.library():
             p["creators"] = [{"id": c["id"], "name": c["name"], "platform": c["platform"]} for c in crs if c["clip_profile"] == p["key"]]
             p["campaigns"] = [{"id": c["id"], "name": c["name"]} for c in cps if c["clip_profile"] == p["key"]]
+            p["best_fit_clips"] = db.q("SELECT COUNT(*) AS n FROM clips k JOIN projects j ON j.id=k.project_id "
+                                       "WHERE j.user_id=? AND k.judge LIKE ?", (user["id"], f'%"best_fit": "{p["key"]}"%'), one=True)["n"]
             out.append(p)
         return {"profiles": out, "default": clip_profiles.DEFAULT,
                 "note": "Every profile works without the local AI. With it, the AI gets the profile's own instructions as a second opinion."}

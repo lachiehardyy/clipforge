@@ -155,7 +155,7 @@ def test_resolve_order():
     assert clip_profiles.resolve({"clip_profile": "gaming"}, {"clip_profile": "podcast"}, {"clip_profile": "rewards"}) == "gaming"
     assert clip_profiles.resolve({}, {"clip_profile": "podcast"}, {"clip_profile": "rewards"}) == "podcast"
     assert clip_profiles.resolve({}, {"clip_profile": None}, {"clip_profile": "rewards"}) == "rewards"
-    assert clip_profiles.resolve({"clip_profile": "nope"}, None, None) == "viral"
+    assert clip_profiles.resolve({"clip_profile": "nope"}, None, None) == "auto"
 
 
 # ---------------------------------------------------------------- picked per creator, per campaign and per video
@@ -211,3 +211,76 @@ def test_project_uses_creator_profile_then_video_pick(client, monkeypatch):
 def test_clean_opts_keeps_a_valid_pick(app_module):
     assert app_module._clean_opts({"clip_profile": "tutorial"})["clip_profile"] == "tutorial"
     assert app_module._clean_opts({"clip_profile": "nope"})["clip_profile"] == ""
+
+
+# ---------------------------------------------------------------- every profile runs on every clip
+
+def test_every_moment_is_scored_by_every_profile():
+    words, c = _cand(SAMPLES["gaming"])
+    briefs = clip_profiles.briefs_for(scoring.parse_brief(""))
+    assert "rewards" not in briefs and len(briefs) == 12            # no campaign: the Rewards Optimiser sits out
+    base = scoring.build_timeline(words, None, {}, t_end=c["end"], signals=clip_profiles.ALL_SIGNALS)
+    a = clip_profiles.score_everywhere([dict(c)], 30, None, base, briefs)[0]
+    assert a["best_fit"] == "gaming" and a["profile_key"] == "gaming" and set(a["fits"]) == set(briefs)
+    assert a["total"] == a["fits"]["gaming"]
+    picked = clip_profiles.score_everywhere([dict(c)], 30, None, base, briefs, primary="education")[0]
+    assert picked["profile_key"] == "education" and picked["best_fit"] == "gaming"
+    assert picked["total"] == picked["fits"]["education"] < picked["fits"]["gaming"]
+    with_camp = clip_profiles.briefs_for(scoring.parse_brief(""), {"name": "C", "brief": "drink"})
+    assert "rewards" in with_camp
+
+
+def test_derived_timeline_matches_a_full_build():
+    import numpy as np
+    words = clip_profiles._fake_words(" ".join(SAMPLES.values()))
+    base = scoring.build_timeline(words, None, {}, t_end=words[-1]["e"] + 2, signals=clip_profiles.ALL_SIGNALS)
+    for p in clip_profiles.PROFILES:
+        b = clip_profiles.apply(scoring.parse_brief("funny moments"), p.key)
+        full = scoring.build_timeline(words, None, b["style"], t_end=words[-1]["e"] + 2, signals=b["_signals"])
+        assert np.allclose(full["heat"], scoring.derive_timeline(base, b["style"], b["_signals"])["heat"]), p.key
+
+
+def test_judge_all_profiles_best_fit_or_pick():
+    _, c = _cand(SAMPLES["education"])
+    c["subs"] = {"hook": 60, "flow": 60, "value": 60, "trend": 40}
+    j = judge.evaluate_all(dict(c))
+    assert j["best_fit"] == "education" and j["profile"]["key"] == "education" and j["picked"] is None
+    assert [f["score"] for f in j["fits"]] == sorted((f["score"] for f in j["fits"]), reverse=True)
+    assert len(j["fits"]) == 12 and j["total"] == j["fits"][0]["score"]
+    p = judge.evaluate_all(dict(c), primary="gaming")
+    assert p["picked"] == "gaming" and p["profile"]["key"] == "gaming" and p["best_fit"] == "education"
+    assert p["total"] == next(f["score"] for f in p["fits"] if f["key"] == "gaming")
+
+
+def test_no_pick_means_best_fit_for_each_clip(client, monkeypatch):
+    import intel
+    import pipeline
+    monkeypatch.setattr(scoring, "get_trends", lambda *a, **k: [])
+    monkeypatch.setattr(intel, "sync_google", lambda *a, **k: None)
+    uid = me(client)
+    pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, created, options) VALUES(?,?,?,?,?,?,?)",
+               (uid, "v", "x", "file", "done", time.time(), "{}"))
+    text = " ".join([SAMPLES["gaming"]] * 6 + [SAMPLES["education"]] * 6 + [SAMPLES["storytelling"]] * 4)
+    words = clip_profiles._fake_words(text)
+    cands, _tl, brief, _lo, _hi = pipeline.score_pool(pid, words, None, {"target": 30}, {}, 0, words[-1]["e"])
+    assert brief["profile_key"] == "auto" and cands
+    assert all(len(c["fits"]) == 12 and c["profile_key"] == c["best_fit"] for c in cands)
+    assert {"gaming", "education"} <= {c["best_fit"] for c in cands}
+
+
+def test_old_clips_are_judged_by_every_profile(client):
+    import pipeline
+    from helpers import clip, project
+    uid = me(client)
+    pid = project(uid)
+    cid = clip(pid, judge={"version": "judge-1", "total": 40, "scores": {}}, text=SAMPLES["gaming"])
+    pipeline.backfill_judge()
+    j = json.loads(db.q("SELECT judge FROM clips WHERE id=?", (cid,), one=True)["judge"])
+    assert j["best_fit"] == "gaming" and len(j["fits"]) == 12
+    lib = {p["key"]: p for p in client.get("/api/clip-profiles").json()["profiles"]}
+    assert lib["gaming"]["best_fit_clips"] >= 1
+
+
+def test_auto_can_be_picked_explicitly(client):
+    cr = client.post("/api/creators", json={"name": "autoc", "platform": "twitch"}).json()
+    assert client.patch(f"/api/creators/{cr['id']}", json={"clip_profile": "auto"}).json()["clip_profile"] == "auto"

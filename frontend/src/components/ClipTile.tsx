@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ago, fmt, heat, LAYOUT_NAME, PLAT } from '../services/format';
 import type { Clip } from '../types';
 import DecisionBar from './DecisionBar';
+import { ProfileChip } from './profiles';
 import { Chip } from './ui';
 
 /** A clip in a grid: thumbnail/inline player, score, key facts, approve/reject, link to the editor. */
@@ -29,7 +30,8 @@ export default function ClipTile({ c, onChange, showSource }: { c: Clip; onChang
           {c.used && <Chip>{LAYOUT_NAME[c.used] || c.used}</Chip>}
           {c.qa === 'fail' && <Chip tone="bad">Needs fixes</Chip>}
           {c.qc?.ok === false && <Chip tone="bad">Failed quality check</Chip>}
-          {c.judge && <Chip tone={c.judge.recommendation === 'publish' ? 'ok' : c.judge.recommendation === 'reject' ? 'bad' : undefined} title="Viral Judge score (hook 40%, engagement 25%, viral 20%, trend 15%)">Judge {c.judge.total}</Chip>}
+          {c.judge && <Chip tone={c.judge.recommendation === 'publish' ? 'ok' : c.judge.recommendation === 'reject' ? 'bad' : undefined} title="Viral Judge score">Judge {c.judge.total}</Chip>}
+          {c.judge?.profile && c.judge.fits && <span title={c.judge.picked ? 'Scored with the profile you picked' : 'The clip profile this clip fits best'}><ProfileChip name={c.judge.profile.name} color={c.judge.profile.color} icon={c.judge.profile.icon} /></span>}
         </div>
         <div className="text-[11.5px] text-zinc-500">{fmt(c.start)}–{fmt(c.end)} in source{c.created ? ' · ' + ago(c.created) : ''}</div>
         <div className="mt-auto pt-1">{ready && <DecisionBar c={c} onChange={onChange} compact />}</div>

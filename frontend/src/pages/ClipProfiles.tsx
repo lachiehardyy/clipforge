@@ -62,7 +62,8 @@ function ProfileCard({ p, onOpen }: { p: ClipProfile; onOpen: () => void }) {
       <div className="relative mt-auto pt-4"><WeightStrip w={p.judge} keys={JUDGE} color={p.color} /></div>
       <div className="relative mt-3 flex items-center gap-3 border-t border-ink-700 pt-3 text-[12px] text-zinc-500">
         <span className="inline-flex items-center gap-1"><Clock className="size-3.5" />{p.length[0]}–{p.length[1]} s</span>
-        <span className="inline-flex items-center gap-1"><Users className="size-3.5" />{used ? `${used} using it` : 'Not in use'}</span>
+        <span className="inline-flex items-center gap-1" title="Clips this profile fits best"><Sparkles className="size-3.5" />{p.best_fit_clips || 0} best fit</span>
+        {used > 0 && <span className="inline-flex items-center gap-1" title="Creators and campaigns that picked it"><Users className="size-3.5" />{used} picked</span>}
         <span className="ml-auto inline-flex items-center gap-1 text-zinc-400 group-hover:text-white">Details<ArrowRight className="size-3.5" /></span>
       </div>
     </button>
@@ -89,7 +90,7 @@ function Detail({ p, creators, campaigns, onClose, reload }: { p: ClipProfile; c
       <span><span className="num block text-[11px] font-semibold tracking-widest" style={{ color: p.color }}>PROFILE {pad2(p.number)}</span>{p.name}</span></span>}>
       <div className="flex flex-col gap-5">
         <p className="text-[14px] leading-relaxed text-zinc-300">{p.summary}</p>
-        {p.standard && <Note>ClipForge’s original clip finder, exactly as it was. It is used whenever nothing else is picked.</Note>}
+        {p.standard && <Note>ClipForge’s original clip finder, exactly as it was. Pick it for a creator, campaign or video to score everything the old way.</Note>}
         {p.uses === 'campaign' && <Note>Reads the campaign attached to the video (its brief, instructions, length limits and restrictions). The brief’s topics are added to what the finder looks for, restricted topics are avoided, and 40% of the final score is how well the clip fits the campaign, including whether the creator is eligible. With no campaign attached it works like Viral Moments.</Note>}
         {p.uses === 'trends' && <Note>Uses the trends in Social Intelligence (today’s Google Trends plus the ones you add). Each trending term in a clip counts for much more than usual, and current formats and meme patterns are picked up too.</Note>}
 
@@ -128,7 +129,7 @@ function Detail({ p, creators, campaigns, onClose, reload }: { p: ClipProfile; c
 
         <section className="flex flex-col gap-2 border-t border-ink-700 pt-4">
           <H>Who uses it</H>
-          {!p.creators.length && !p.campaigns.length && <Muted>No creator or campaign uses this profile yet.{p.standard ? ' Anything without a profile uses this one.' : ''}</Muted>}
+          {!p.creators.length && !p.campaigns.length && <Muted>No creator or campaign has picked this profile. It still scores every clip, and is used for any clip it fits best.</Muted>}
           <div className="flex flex-wrap gap-1.5">
             {p.creators.map(c => <Chip key={'c' + c.id}>{c.name} · {PLAT[c.platform] || c.platform}<button type="button" aria-label={`Stop using for ${c.name}`} className="ml-1 text-zinc-500 hover:text-red-300" onClick={() => unassign('creators', c.id)}>×</button></Chip>)}
             {p.campaigns.map(c => <Chip key={'k' + c.id} tone="ok"><Megaphone className="size-3" />{c.name}<button type="button" aria-label={`Stop using for ${c.name}`} className="ml-1 text-emerald-500 hover:text-red-300" onClick={() => unassign('campaigns', c.id)}>×</button></Chip>)}
@@ -193,9 +194,9 @@ export default function ClipProfiles() {
       <PageHeader title="Clip Profiles" sub="A library of specialised clipping profiles. Each one judges moments by what makes that kind of content work: a gaming clutch, a streamer’s reaction and a podcast quote are good for different reasons."
         right={<div className="flex gap-2"><Chip tone="brand">{L.data.profiles.length} profiles</Chip><Chip>{inUse} in use</Chip></div>} />
       <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-ink-700 bg-ink-900/60 px-4 py-3 text-[13px] text-zinc-400">
-        <span className="font-medium text-zinc-200">Which profile is used:</span>
-        {['Picked for the video', 'The creator’s', 'The campaign’s', 'Viral Moments'].map((s, i) => <span key={s} className="inline-flex items-center gap-2">{i > 0 && <ArrowRight className="size-3.5 text-zinc-600" />}<span className="rounded-md bg-ink-800 px-2 py-0.5 text-zinc-200">{s}</span></span>)}
-        <span className="text-zinc-500">First match wins. Pick one in Creator Management, Campaign Manager or when you add a video.</span>
+        <span className="font-medium text-zinc-200">Every clip is scored by all {L.data.profiles.length} profiles. The score that counts:</span>
+        {['Picked for the video', 'The creator’s', 'The campaign’s', 'The clip’s best fit'].map((s, i) => <span key={s} className="inline-flex items-center gap-2">{i > 0 && <ArrowRight className="size-3.5 text-zinc-600" />}<span className="rounded-md bg-ink-800 px-2 py-0.5 text-zinc-200">{s}</span></span>)}
+        <span className="text-zinc-500">First match wins. You only need to pick one to override the best fit: in Creator Management, Campaign Manager or when you add a video.</span>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {L.data.profiles.map(x => <ProfileCard key={x.key} p={x} onOpen={() => setOpen(x.key)} />)}
