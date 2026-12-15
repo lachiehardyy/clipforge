@@ -1,3 +1,8 @@
+2026-12-15 06 - Kick replays now get clipped automatically.
+- Kick adds a hidden code to the end of every video link on a channel page. ClipForge looked up those links as they were, and Kick answered with an empty stub, so no Kick video was ever seen as a finished broadcast. That's why they sat on "Found" or "Link import off" and nothing was clipped.
+- ClipForge now removes that code, so it reads each video's real title, length and date. With link import on, the newest replay is clipped at the next check (every 15 minutes).
+- Only the high-scoring parts are saved, as before when "stream first" is on. The full stream is not downloaded.
+
 2026-12-15 05 - Every clip is now scored by all 13 clip profiles.
 - You no longer need to pick a profile. Every moment ClipForge finds is scored by all 13 profiles, and each clip uses the profile it fits best. A gaming clutch is judged as Gaming Highlights, a surprising fact as Education, a story as Storytelling, all in the same video.
 - Picking a profile still works and still wins: the profile picked for a video, then the creator's, then the campaign's. Everything is still scored by all 13 either way. There is also an "All profiles: each clip's best fit" choice if you want to turn a creator's or campaign's pick off again.

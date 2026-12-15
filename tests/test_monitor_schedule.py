@@ -25,3 +25,32 @@ def test_creators_checked_through_the_day(client):
     assert monitor.next_check(c, db.get_settings(uid), ts) <= c["last_check"] + 3600 or c["last_check"] + 3600 < ts
     assert client.get("/api/monitor").json()["scan_every"] == 60
     db.update("creators", cid, status="paused")
+
+
+def test_kick_videos_count_as_replays_despite_smuggled_links(client, monkeypatch):
+    """Kick's listing adds '#__youtubedl_smuggle=...' to video links; looking those up gave stubs, so no Kick video ever
+    became a replay and nothing was clipped."""
+    uid = me(client)
+    cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, created) VALUES(?,?,?,?,?,?,?)",
+               (uid, "kv", "kick", "kv", "https://kick.com/kv", "active", time.time()))
+    c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
+    link = "https://kick.com/kv/videos/abc#__youtubedl_smuggle=%7B%22availability%22%3A+%22public%22%7D"
+    seen = []
+
+    def info(url, opts, limit=150):
+        seen.append(url)
+        return {"id": "abc", "title": "Big stream", "duration": 7000, "timestamp": 1797257529}
+    import engine
+    monkeypatch.setattr(engine, "extract_limited", info)
+    it = monitor._norm(monitor.ytdlp_info(link), link)
+    assert seen == ["https://kick.com/kv/videos/abc"] and it["url"] == "https://kick.com/kv/videos/abc"
+    assert it["state"] == "replay" and it["title"] == "Big stream"
+    db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, state, status, duration) "
+         "VALUES(?,?,?,?,?,?,?,?,?)", (uid, cid, "kick", "abc", link, "kick-vod video #abc", "unknown", "found", 7000))
+    row = monitor._upsert(c, {"ext_id": "abc", "url": link, "title": "kick-vod video #abc", "started": None,
+                              "duration": None, "state": "unknown"})          # a look-up that failed
+    assert row["state"] == "replay" and row["url"] == "https://kick.com/kv/videos/abc"
+    row = monitor._upsert(c, it)
+    assert row["title"] == "Big stream" and row["state"] == "replay"
+    db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
+    db.x("DELETE FROM creators WHERE id=?", (cid,))
