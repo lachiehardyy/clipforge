@@ -1,7 +1,8 @@
-import { CheckCircle2, CircleAlert, Gavel, Quote, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Gavel, Layers, Quote, ShieldCheck, XCircle } from 'lucide-react';
 import { fmt } from '../services/format';
-import type { Clip, Judge, QC } from '../types';
-import { ProfileChip } from './profiles';
+import type { Clip, Judge, ProfileFit, QC } from '../types';
+import { useState } from 'react';
+import { ProfileChip, ProfileIcon } from './profiles';
 import { Bar, Chip, Muted } from './ui';
 
 const CAT: [keyof Judge['scores'], string, number][] = [['hook', 'Hook strength', 40], ['engagement', 'Engagement', 25], ['viral', 'Viral potential', 20], ['trend', 'Trend fit', 15]];
@@ -28,6 +29,7 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
         <Gavel className="size-4 text-brand-300" /><span className="text-[13px] font-semibold text-white">Viral Judge</span>
         <span className="num text-[13px] text-zinc-400">{j.total}/100</span><RecChip j={j} />
         {j.profile && <ProfileChip name={j.profile.name} color={j.profile.color} icon={j.profile.icon} />}
+        {j.fits && <span className="text-[12px] text-zinc-500">{j.picked ? 'your pick' : 'best fit of all profiles'}</span>}
       </div>
       {!compact && j.explain.profile && <p className="-mt-2 text-[12.5px] text-zinc-400">{j.explain.profile}</p>}
       <div className="flex flex-col gap-2.5">
@@ -61,9 +63,29 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
           <ul className="mt-2 flex flex-col gap-0.5 text-[11.5px] text-zinc-500">{j.campaign_fit.items.map(i => <li key={i.label}>{i.label}: {i.detail}</li>)}</ul>
         </div>
       )}
+      {j.fits && j.fits.length > 1 && <ProfileFits fits={j.fits} used={j.profile?.key} best={j.best_fit} compact={compact} />}
       <div className="flex flex-wrap gap-1.5">{j.audience.map(a => <Chip key={a} tone="info">{a}</Chip>)}</div>
       {j.weaknesses.length > 0 && <ul className="flex flex-col gap-1 text-[12.5px] text-amber-200/90">{j.weaknesses.map(w => <li key={w} className="flex gap-1.5"><CircleAlert className="mt-0.5 size-3.5 shrink-0" />{w}</li>)}</ul>}
       <Muted>{j.note}</Muted>
+    </div>
+  );
+}
+
+/** How the clip scores under every clip profile, best first. */
+export function ProfileFits({ fits, used, best, compact }: { fits: ProfileFit[]; used?: string; best?: string; compact?: boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? fits : fits.slice(0, compact ? 3 : 5);
+  return (
+    <div className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+      <div className="mb-2 flex items-center gap-2 text-[12px] text-zinc-400"><Layers className="size-3.5" />Scored by all {fits.length} clip profiles</div>
+      <ol className="flex flex-col gap-1">{shown.map(f => (
+        <li key={f.key} className="grid grid-cols-[20px_minmax(120px,190px)_1fr_auto] items-center gap-2 text-[12.5px]">
+          <ProfileIcon icon={f.icon} color={f.color} size="sm" />
+          <span className={f.key === used ? 'truncate font-medium text-white' : 'truncate text-zinc-300'}>{f.name}{f.key === best && <span className="ml-1 text-[11px] text-zinc-500">best fit</span>}</span>
+          <span className="h-1.5 overflow-hidden rounded-full bg-ink-700"><i className="block h-full rounded-full" style={{ width: f.score + '%', background: f.color, opacity: f.key === used ? 1 : 0.55 }} /></span>
+          <span className="num w-7 text-right text-zinc-200">{f.score}</span>
+        </li>))}</ol>
+      {fits.length > shown.length && <button type="button" className="mt-1.5 text-[12px] text-zinc-400 hover:text-white" onClick={() => setAll(true)}>Show all {fits.length}</button>}
     </div>
   );
 }

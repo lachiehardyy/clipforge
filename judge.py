@@ -314,3 +314,26 @@ def _explain_hook(v, hook):
     if hook["early"]:
         return "Opens reasonably, but the first line could hit harder."
     return f"The best line comes at {hook['t']:.0f} s. Trimming the start would make it hit sooner."
+
+
+def evaluate_all(cand, layout=None, lo=20, hi=60, weights=None, version=None, primary=None, campaign=None, creator_id=None):
+    """The Viral Judge under every clip profile. The verdict shown is the picked profile's (`primary`), or the profile
+    the clip fits best when none was picked. Every profile's score is kept in the verdict's 'fits'."""
+    import clip_profiles
+    subs_by = cand.get("_subs_by") or {}
+    res = {}
+    for p in clip_profiles.in_play(campaign):
+        c = dict(cand, subs=subs_by.get(p.key, cand.get("subs")))
+        c.pop("judge", None)
+        res[p.key] = evaluate(c, layout, lo, hi, weights, version, profile=p.key, campaign=campaign, creator_id=creator_id)
+    best = max(res, key=lambda k: (res[k]["total"], -clip_profiles.get(k).number))
+    use = primary if primary in res else best
+    out = dict(res[use])
+    out["fits"] = sorted(({"key": k, "name": clip_profiles.get(k).name, "number": clip_profiles.get(k).number,
+                           "color": clip_profiles.get(k).color, "icon": clip_profiles.get(k).icon, "score": j["total"],
+                           "recommendation": j["recommendation"]} for k, j in res.items()),
+                         key=lambda f: (-f["score"], f["number"]))
+    out["best_fit"] = best
+    out["picked"] = use if primary in res else None
+    cand["judge"] = out
+    return out

@@ -81,7 +81,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
           const campCp = L.campaigns.find(x => String(x.id) === campaign)?.clip_profile;
           const inh = L.clipProfiles.find(x => x.key === campCp);
           return <ProfileSelect value={clipProfile} onChange={setClipProfile} profiles={L.clipProfiles} hint="(what kind of video this is)"
-            inherit={inh ? `Same as the campaign (${inh.name})` : 'Viral Moments (the default)'} />;
+            inherit={inh ? `Same as the campaign (${inh.name})` : 'All profiles: each clip’s best fit (default)'} />;
         })()}
         {!compact && L && (L.campaigns.length > 0 || L.profiles.length > 0) && (
           <div className="grid gap-4 sm:grid-cols-2">

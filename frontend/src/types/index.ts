@@ -83,7 +83,9 @@ export interface Judge {
   total: number; explain: Record<string, string>; hook: JudgeHook | null; duration: number; layout: 'face' | 'screen' | 'split';
   caption_style: string; audience: string[]; weaknesses: string[]; recommendation: 'publish' | 'review' | 'reject'; note: string; finder_score?: number | null;
   profile?: { key: string; name: string; color?: string; icon?: string; looks_for: string[] }; campaign_fit?: CampaignFit;
+  fits?: ProfileFit[]; best_fit?: string; picked?: string | null;
 }
+export interface ProfileFit { key: string; name: string; number: number; color: string; icon: string; score: number; recommendation: 'publish' | 'review' | 'reject' }
 export interface CampaignFit { score: number; eligible: boolean; broke: boolean; items: { label: string; max: number; got: number; detail: string }[] }
 
 export interface ProfileSignal { key: string; label: string; sub: string; penalty: boolean; examples: string[] }
@@ -91,7 +93,7 @@ export interface ClipProfile {
   key: string; number: number; name: string; summary: string; looks_for: string[]; icon: string; color: string; audience: string;
   signals: ProfileSignal[]; style: Record<string, number>; finder: Record<string, number>; judge: Record<string, number>;
   length: [number, number]; caption: string | null; late_payoff: boolean; calm: boolean; uses: 'campaign' | 'trends' | null; standard: boolean;
-  creators: { id: number; name: string; platform: string }[]; campaigns: { id: number; name: string }[];
+  creators: { id: number; name: string; platform: string }[]; campaigns: { id: number; name: string }[]; best_fit_clips?: number;
 }
 export interface ProfileTry { key: string; number: number; name: string; color: string; icon: string; score: number; finder: number;
   recommendation: 'publish' | 'review' | 'reject'; looks_for: string[]; reasons: string[]; flags: string[] }

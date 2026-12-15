@@ -19,11 +19,14 @@ blended in, exactly as before.
 Viral Moments is ClipForge's original behaviour and stays exactly as it was: no extra signals, the standard weights
 and the standard AI prompt. Picking it changes nothing.
 
-Which profile applies, first match wins: the one picked for this video -> the creator's -> the campaign's -> Viral Moments.
+Every moment is scored under all 13 profiles (rules only, so it stays fast). Which score counts, first match wins:
+the profile picked for this video -> the creator's -> the campaign's -> otherwise each clip's best fit (AUTO).
+The local AI, when set up, is only asked about the shortlisted moments, with the prompt of each one's profile.
 """
 import re
 
 DEFAULT = "viral"
+AUTO = "auto"                 # no profile picked: every clip uses the profile it fits best
 
 
 def _rx(words):
@@ -35,6 +38,7 @@ class Signal:
 
     def __init__(self, key, label, words, sub="value", pts=6, heat=1.0, hook=False, flag=None):
         self.key, self.label, self.sub, self.pts, self.heat, self.hook, self.flag = key, label, sub, pts, heat, hook, flag
+        self.uid = key
         self.words = words
         self.rx = _rx(words)
 
@@ -63,6 +67,8 @@ class Profile:
         self.looks_for, self.icon, self.color, self.audience, self.prompt = looks_for, icon, color, audience, prompt
         self.style = style or {}
         self.signals = list(signals)
+        for s in self.signals:
+            s.uid = f"{key}.{s.key}"                  # signal keys repeat between profiles ("emotion"), uids don't
         self.finder, self.judge = finder, judge          # None = ClipForge's standard weights
         self.length, self.caption = length, caption
         self.late_payoff = late_payoff                  # a payoff right at the end is the point (stories, final outcomes)
@@ -385,14 +391,21 @@ def get(key):
     return BY_KEY.get(key or "") or BY_KEY[DEFAULT]
 
 
+ALL_SIGNALS = [s for p in PROFILES for s in p.signals]
+
+
 def valid(key):
-    return key in BY_KEY
+    return key in BY_KEY or key == AUTO
 
 
 def clean(key):
-    """A stored value: a known key, or '' (none picked here)."""
+    """A stored value: a known key, 'auto', or '' (none picked here)."""
     key = str(key or "").strip()
-    return key if key in BY_KEY else ""
+    return key if valid(key) else ""
+
+
+def name(key):
+    return "All profiles (best fit)" if key == AUTO else get(key).name
 
 
 def library():
@@ -402,11 +415,11 @@ def library():
 
 
 def resolve(opts=None, creator=None, campaign=None):
-    """Which profile applies: this video's pick -> the creator's -> the campaign's -> Viral Moments."""
+    """Which profile's score counts: this video's pick -> the creator's -> the campaign's -> AUTO (each clip's best fit)."""
     for v in ((opts or {}).get("clip_profile"), (creator or {}).get("clip_profile"), (campaign or {}).get("clip_profile")):
-        if v and v in BY_KEY:
+        if v and valid(v):
             return v
-    return DEFAULT
+    return AUTO
 
 
 def for_project(project, opts=None):
@@ -414,10 +427,10 @@ def for_project(project, opts=None):
     import rules
     if opts is None:
         opts = rules._j((project or {}).get("options"), {})
-    if (opts or {}).get("clip_profile") in BY_KEY:
+    if valid((opts or {}).get("clip_profile")):
         return opts["clip_profile"]
     if not project:
-        return DEFAULT
+        return AUTO
     ctx = rules.context_for_project(project)
     return resolve(opts, ctx.get("creator"), ctx.get("campaign"))
 
@@ -497,7 +510,7 @@ def signal_points(c, text, first, tl, signals, a, b):
     reasons, flags, hits = [], [], []
     sig_tl = (tl or {}).get("signals") or {}
     for s in signals:
-        arr = sig_tl.get(s.key)
+        arr = sig_tl.get(s.uid)
         n = float(arr[a:b].sum()) if arr is not None and len(arr) else float(len(s.rx.findall(text)))
         if not n:
             continue
@@ -619,3 +632,69 @@ def try_text(text, trend_terms=()):
                     "finder": c["total"], "recommendation": jd["recommendation"], "looks_for": jd["profile"]["looks_for"],
                     "reasons": [r for r in c["reasons"] if r][:3], "flags": c.get("flags", [])[:2]})
     return sorted(out, key=lambda r: (-r["score"], r["number"]))
+
+
+# ---------------------------------------------------------------- every profile on every moment
+
+def in_play(campaign=None):
+    """The profiles a moment is scored under. Content Rewards Optimiser only counts when there is a campaign
+    (without one it would just repeat Viral Moments)."""
+    return [p for p in PROFILES if p.uses != "campaign" or campaign]
+
+
+def briefs_for(base_brief, campaign=None):
+    """{profile key: brief} for every profile in play, each a copy of what you asked for plus that profile."""
+    out = {}
+    for p in in_play(campaign):
+        b = dict(base_brief)
+        b["style"] = dict(base_brief.get("style") or {})
+        b["want"], b["avoid"] = list(base_brief.get("want") or []), list(base_brief.get("avoid") or [])
+        out[p.key] = apply(b, p.key, campaign)
+    return out
+
+
+def score_everywhere(cands, target, trend_re, base_tl, briefs, primary=None):
+    """Score each moment under every profile (rules only). The profile whose score counts is `primary` when one was
+    picked, otherwise the one the moment fits best. Each moment keeps every profile's total in c['fits']."""
+    import scoring
+    tls = {k: scoring.derive_timeline(base_tl, b["style"], b.get("_signals")) for k, b in briefs.items()}
+    for k, b in briefs.items():
+        scoring.compile_brief(b)
+    keys = ("subs", "reasons", "flags", "total", "auto_title", "peak_t", "brief_hits", "profile_hits")
+    for c in cands:
+        res = {}
+        for k, b in briefs.items():
+            x = dict(c)
+            scoring.score_candidate(x, target, trend_re, tls[k], b)
+            res[k] = x
+        fits = {k: x["total"] for k, x in res.items()}
+        best = max(fits, key=lambda k: (fits[k], -get(k).number))
+        use = primary if primary in res else best
+        for f in keys:
+            if f in res[use]:
+                c[f] = res[use][f]
+        c["fits"], c["best_fit"], c["profile_key"] = fits, best, use
+        c["_subs_by"] = {k: x["subs"] for k, x in res.items()}
+    return cands
+
+
+def union_timeline(base_tl, briefs):
+    """One timeline for finding moments that any profile would want. Each profile's heat is put on the same scale first
+    (its own busy-second level), so a quiet kind of content (facts, tutorials) still gets its peaks found next to a loud
+    one (gaming, reactions)."""
+    import numpy as np
+    import scoring
+    out = dict(base_tl)
+    heats = [scoring.derive_timeline(base_tl, b["style"], b.get("_signals"))["heat"] for b in briefs.values()]
+    if not heats:
+        return out
+    ref = briefs.get(DEFAULT)
+    ref_heat = scoring.derive_timeline(base_tl, ref["style"], ref.get("_signals"))["heat"] if ref else heats[0]
+
+    def level(h):
+        nz = h[h > 0]
+        return float(np.percentile(nz, 90)) if len(nz) > 20 else (float(nz.max()) if len(nz) else 0.0)
+    ref_level = level(ref_heat) or 1.0
+    scaled = [h * (ref_level / lv) if (lv := level(h)) > 0 else h for h in heats]
+    out["heat"] = np.maximum.reduce(scaled + [ref_heat])
+    return out

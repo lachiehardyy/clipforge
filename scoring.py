@@ -252,7 +252,7 @@ def build_timeline(words, energy, style=None, t_end=None, signals=None):
     genz = np.zeros(n)
     boring = np.zeros(n)
     talk = np.zeros(n)
-    sig = {s.key: np.zeros(n) for s in (signals or [])}
+    sig = {s.uid: np.zeros(n) for s in (signals or [])}
     if words:
         parts, starts, pos = [], [], 0
         for w in words:
@@ -276,7 +276,7 @@ def build_timeline(words, energy, style=None, t_end=None, signals=None):
         mark(CONFLICT_RE, conflict, 0.8)
         mark(BORING_RE, boring, 1.0)
         for s in signals or []:
-            mark(s.rx, sig[s.key], 1.0)
+            mark(s.rx, sig[s.uid], 1.0)
         prev = ""
         for w in words:
             t = int(w["s"])
@@ -289,11 +289,9 @@ def build_timeline(words, energy, style=None, t_end=None, signals=None):
                 if w["w"].lower().strip(".,!?") == prev and len(prev) > 1:
                     text_heat[t] += 0.7            # "no no no", "bro bro bro"
             prev = w["w"].lower().strip(".,!?")
-        text_heat += react * style.get("react", 1) + genz * style.get("genz", 1) + laugh * style.get("laugh", 1) \
-            + money * style.get("money", 1) + conflict * style.get("conflict", 1)
-        for s in signals or []:
-            if s.heat > 0:
-                text_heat += sig[s.key] * s.heat
+    punct = text_heat.copy()                       # exclamations and repeats, before the kinds of moment are added
+    if words:
+        text_heat = _combine(punct, react, genz, laugh, money, conflict, sig, style, signals)
     loud = np.zeros(n)
     if energy and energy.get("db"):
         db = np.array(energy["db"], dtype=float)
@@ -317,7 +315,33 @@ def build_timeline(words, energy, style=None, t_end=None, signals=None):
             loud[a:a + m] = lv[:max(0, min(m, n - a))] if a < n else 0
     heat = text_heat + 1.4 * loud * style.get("loud", 1)
     return {"n": n, "heat": heat, "text": text_heat, "loud": loud, "laugh": laugh, "money": money, "conflict": conflict,
-            "react": react, "genz": genz, "boring": boring, "talk": talk, "signals": sig}
+            "react": react, "genz": genz, "boring": boring, "talk": talk, "signals": sig, "punct": punct, "has_words": bool(words)}
+
+
+def _combine(punct, react, genz, laugh, money, conflict, sig, style, signals):
+    text = punct + (react * style.get("react", 1) + genz * style.get("genz", 1) + laugh * style.get("laugh", 1)
+                    + money * style.get("money", 1) + conflict * style.get("conflict", 1))
+    for s in signals or []:
+        if s.heat > 0 and s.uid in sig:
+            text = text + sig[s.uid] * s.heat
+    return text
+
+
+def derive_timeline(base, style=None, signals=None):
+    """The timeline a clip profile sees, from one built with every profile's signals (no second pass over the words).
+    Same result as build_timeline(words, energy, style, signals=signals)."""
+    style = style or {}
+    text = _combine(base["punct"], base["react"], base["genz"], base["laugh"], base["money"], base["conflict"],
+                    base["signals"], style, signals) if base.get("has_words") else base["text"]
+    return {**base, "text": text, "heat": text + 1.4 * base["loud"] * style.get("loud", 1)}
+
+
+def compile_brief(brief):
+    """Turn the brief's want / avoid words into the patterns score_candidate looks for."""
+    if brief and (brief.get("want") or brief.get("avoid")):
+        brief["_wre"] = _term_re(brief["want"])
+        brief["_are"] = _term_re(brief["avoid"])
+    return brief
 
 
 # ---------------------------------------------------------------- candidates: start at a sentence, end on a sentence
@@ -628,9 +652,7 @@ def make_title(c):
 
 
 def score_all(cands, target, trend_re, tl=None, brief=None):
-    if brief and (brief.get("want") or brief.get("avoid")):
-        brief["_wre"] = _term_re(brief["want"])
-        brief["_are"] = _term_re(brief["avoid"])
+    compile_brief(brief)
     for c in cands:
         score_candidate(c, target, trend_re, tl, brief)
     return cands
@@ -677,12 +699,16 @@ def _judge(host, model, text, brief="", profile=None):
     return localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
 
 
-def llm_refine(cands, host, model, progress=None, brief="", profile=None, weights=None):
-    """Blend an LLM's opinion 50/50 into each sub-score. Candidates it can't judge keep their score."""
-    w = weights or WEIGHTS
+def llm_refine(cands, host, model, progress=None, brief="", profile=None, weights=None, briefs=None):
+    """Blend an LLM's opinion 50/50 into each sub-score. Candidates it can't judge keep their score.
+    With `briefs` ({profile: brief}), each moment is asked about with the prompt of the profile it is scored under."""
     for i, c in enumerate(cands):
+        prof, w = profile, weights or WEIGHTS
+        b = (briefs or {}).get(c.get("profile_key"))
+        if b:
+            prof, w = c["profile_key"], b.get("weights") or WEIGHTS
         try:
-            d = _judge(host, model, c["text"], brief, profile)
+            d = _judge(host, model, c["text"], (b or {}).get("text") or brief, prof)
             for k in WEIGHTS:
                 c["subs"][k] = _clamp(0.5 * c["subs"][k] + 0.5 * float(d.get(k, c["subs"][k])))
             c["total"] = _clamp(sum(c["subs"][k] * w[k] for k in WEIGHTS))

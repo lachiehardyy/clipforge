@@ -17,7 +17,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
   const [instr, setInstr] = useState(c.instructions || '');
   const [cp, setCp] = useState(c.clip_profile || '');
   const campCp = L.campaigns.find(x => x.id === c.campaign_id)?.clip_profile;
-  const usedCp = L.clipProfiles.find(x => x.key === (c.clip_profile || campCp || 'viral'));
+  const usedCp = L.clipProfiles.find(x => x.key === (c.clip_profile || campCp));
   const [busy, setBusy] = useState(false);
   const patch = async (body: Record<string, unknown>, msg = 'Saved') => {
     try { await api('/api/creators/' + c.id, { method: 'PATCH', body }); toast(msg); reload(); } catch (ex) { toast((ex as Error).message, true); }
@@ -51,7 +51,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
               <Field label="Watermark"><Select value={wm} onChange={e => setWm(e.target.value)} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
             </div>
             <ProfileSelect value={cp} onChange={setCp} profiles={L.clipProfiles} hint="(what kind of clips this creator makes)"
-              inherit={campCp ? `Same as the campaign (${L.clipProfiles.find(x => x.key === campCp)?.name})` : 'Viral Moments (the default)'} />
+              inherit={campCp ? `Same as the campaign (${L.clipProfiles.find(x => x.key === campCp)?.name})` : 'All profiles: each clip’s best fit (default)'} />
             <Field label="Extra instructions for this creator"><Textarea rows={3} maxLength={2000} value={instr} onChange={e => setInstr(e.target.value)} placeholder='What to look for, e.g. "chat arguments, rage moments. Skip long donation reading."' /></Field>
             <div><Button size="sm" variant="primary" onClick={() => patch({ name, auto, campaign_id: camp, profile_id: prof, watermark_id: wm, instructions: instr, clip_profile: cp })}>Save</Button></div>
           </div>
