@@ -16,6 +16,7 @@ import Opportunities from './pages/Opportunities';
 import OverviewPage from './pages/Overview';
 import ProjectPage from './pages/Project';
 import Publishing from './pages/Publishing';
+import PostByHand from './pages/PostByHand';
 import Review from './pages/Review';
 import SettingsPage from './pages/Settings';
 import { api, setUnauthorizedHandler } from './services/api';
@@ -47,6 +48,7 @@ export default function App() {
                 <Route path="/intelligence" element={<Intelligence />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/connections" element={<Publishing />} />
+                <Route path="/handpost" element={<PostByHand />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

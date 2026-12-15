@@ -1,0 +1,75 @@
+"""The "Post by hand" page: every clip that went up on YouTube waits here for TikTok and Instagram, so you can download it,
+copy its caption and post it yourself in those apps (no TikTok or Instagram connection needed).
+
+A platform is finished for a clip once it has a posted job there (by hand, or by an upload if you ever connect it),
+or you pressed "Skip".
+"""
+import json
+import time
+
+import db
+
+PLATFORMS = (("tiktok", "TikTok", "https://www.tiktok.com/upload"),
+             ("instagram", "Instagram", "https://www.instagram.com/"))
+KEYS = tuple(p[0] for p in PLATFORMS)
+
+
+def caption_text(clip):
+    cap = json.loads(clip.get("cap") or "null") or {}
+    main = (cap.get("main") or clip.get("title") or "").strip()
+    tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
+    return main, tags, (main + ("\n\n" + tags if tags else "")).strip()
+
+
+def _status(user_id, clip_id, plat):
+    r = db.q("SELECT status, url, created FROM publishes WHERE user_id=? AND clip_id=? AND platform=? "
+             "AND status IN ('done','skipped') ORDER BY id DESC LIMIT 1", (user_id, clip_id, plat), one=True)
+    return r
+
+
+def items(user_id, include_done=False, limit=200):
+    rows = db.q("SELECT clip_id, MAX(created) AS yt_at, MAX(url) AS yt_url FROM publishes WHERE user_id=? "
+                "AND platform='youtube' AND status='done' GROUP BY clip_id ORDER BY yt_at DESC LIMIT ?",
+                (user_id, limit))
+    out = []
+    for r in rows:
+        c = db.get_clip(r["clip_id"], user_id)
+        if not c or not c.get("file"):
+            continue
+        plats = {}
+        for key, label, url in PLATFORMS:
+            s = _status(user_id, c["id"], key)
+            plats[key] = {"label": label, "upload_url": url, "state": (s["status"] if s else "todo"),
+                          "url": s["url"] if s else None, "at": s["created"] if s else None}
+        todo = any(p["state"] == "todo" for p in plats.values())
+        if not todo and not include_done:
+            continue
+        main, tags, full = caption_text(c)
+        out.append({"clip_id": c["id"], "title": c["title"], "has_thumb": bool(c.get("thumb")),
+                    "youtube_url": r["yt_url"], "youtube_at": r["yt_at"], "caption": main, "tags": tags,
+                    "caption_full": full, "platforms": plats, "todo": todo,
+                    "download": f"/media/clip/{c['id']}?dl=1"})
+    return out
+
+
+def waiting_count(user_id):
+    return sum(1 for i in items(user_id))
+
+
+def mark(user_id, clip_id, platform, action, url=""):
+    """action: 'posted', 'skip' or 'undo'."""
+    if platform not in KEYS:
+        raise ValueError("Pick TikTok or Instagram.")
+    if not db.get_clip(clip_id, user_id):
+        raise LookupError("Clip not found.")
+    url = (url or "").strip()[:500]
+    if url and not url.startswith(("http://", "https://")):
+        raise ValueError("The post link should start with https://")
+    if action == "undo":
+        db.x("DELETE FROM publishes WHERE user_id=? AND clip_id=? AND platform=? AND mode='by_hand' "
+             "AND status IN ('done','skipped')", (user_id, clip_id, platform))
+        return
+    status, msg = ("done", "Posted by hand") if action == "posted" else ("skipped", "Skipped (not posting here)")
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, message, created, mode, updated) "
+         "VALUES(?,?,?,?,?,?,?,?,?)", (clip_id, user_id, platform, status, url or None, msg, time.time(), "by_hand",
+                                       time.time()))

@@ -86,7 +86,7 @@ export default function CreatorManagement() {
             <Button type="submit" variant="primary" busy={busy}><Plus className="size-4" />Add creator</Button>
           </div>
           <ErrorText>{err}</ErrorText>
-          {mon.data && <Muted>Every active creator is checked daily at {mon.data.scan_hour}:00 Perth time (next: {mon.data.next_scan_text}), and whenever you press Check now. Checks only run while ClipForge is open; missed checks catch up when you open it.</Muted>}
+          {mon.data && <Muted>{mon.data.scan_every ? `Every active creator is checked every ${mon.data.scan_every >= 60 ? (mon.data.scan_every / 60) + ' hour' + (mon.data.scan_every > 60 ? 's' : '') : mon.data.scan_every + ' minutes'} (every 10 minutes while they’re live), plus a full check daily at ${mon.data.scan_hour}:00 Perth time` : `Every active creator is checked daily at ${mon.data.scan_hour}:00 Perth time (next: ${mon.data.next_scan_text})`}, and whenever you press Check now. Checks only run while ClipForge is open; missed checks catch up when you open it.</Muted>}
         </form>
       </Card>
       {!creators.data.length && <Empty>No creators yet. Add one above.</Empty>}

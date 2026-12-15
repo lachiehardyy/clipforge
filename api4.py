@@ -1,11 +1,14 @@
 """Endpoints for Social Intelligence (trends, humour, performance, scoring versions), campaign briefs, match scores,
 submissions and earnings, and publishing jobs and modes."""
+import asyncio
 import json
 import time
 
 from fastapi import Depends, HTTPException, Request
 
+import alerts
 import campaigns
+import handpost
 import db
 import intel
 import publish
@@ -288,8 +291,45 @@ def register(app, current_user, data_dir):
                                "upload": True} for k, v in publish.PLATFORMS.items()] +
                              [{"key": "instagram", "label": "Instagram", "connected": False, "upload": False,
                                "note": publishing.INSTAGRAM_NOTE}],
+                "schedule": publishing.schedule_state(user["id"], st),
                 "settings": {k: st.get(k, "") for k in ("auto_min_outcomes", "auto_min_score", "max_daily_posts",
-                                                        "auto_yt_privacy", "auto_tt_privacy")}}
+                                                        "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
+                                                        "post_from", "post_until")}}
+
+    # ------------------------------------------------------------------ post by hand (TikTok / Instagram)
+    @app.get("/api/handpost")
+    def handpost_list(done: int = 0, user=Depends(current_user)):
+        return {"items": handpost.items(user["id"], include_done=bool(done))}
+
+    @app.post("/api/handpost/{cid}")
+    async def handpost_mark(cid: int, request: Request, user=Depends(current_user)):
+        b = await request.json()
+        try:
+            handpost.mark(user["id"], cid, b.get("platform"), b.get("action") or "posted", b.get("url") or "")
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ phone alerts (ntfy)
+    @app.get("/api/alerts")
+    def alerts_state(user=Depends(current_user)):
+        return alerts.state(user["id"])
+
+    @app.post("/api/alerts/test")
+    async def alerts_test(user=Depends(current_user)):
+        ok, err = await asyncio.to_thread(alerts.push, user["id"], "ClipForge test alert",
+                                          "Phone alerts work. You'll get one each time ClipForge posts a clip by itself.",
+                                          "", ["white_check_mark"], 3, None, True)
+        if not ok:
+            raise HTTPException(502, err)
+        return {"ok": True}
+
+    @app.post("/api/alerts/new-topic")
+    def alerts_new_topic(user=Depends(current_user)):
+        db.set_setting(user["id"], "ntfy_topic", alerts.new_topic())
+        return alerts.state(user["id"])
 
     @app.post("/api/publishes/{jid}/retry")
     def retry(jid: int, user=Depends(current_user)):

@@ -63,8 +63,17 @@ def start(user_id, clip, platform, body, how="manual"):
 
 def _launch(jid, user_id, platform, clip, opts):
     import pipeline               # pipeline.DATA is the data folder
-    threading.Thread(target=publish.run_publish, args=(jid, user_id, platform, str(Path(pipeline.DATA) / clip["file"]), opts),
+    threading.Thread(target=_run, args=(jid, user_id, platform, str(Path(pipeline.DATA) / clip["file"]), opts),
                      daemon=True).start()
+
+
+def _run(jid, user_id, platform, path, opts):
+    publish.run_publish(jid, user_id, platform, path, opts)
+    try:
+        import alerts
+        alerts.auto_post_result(jid)          # only does anything for automatic posts
+    except Exception as e:
+        print("phone alert failed:", e)
 
 
 def retry_sweep(now=None):
@@ -143,6 +152,9 @@ def auto_candidates(user_id, st=None, now=None):
         for plat in publish.PLATFORMS:
             if not db.get_connection(user_id, plat) or duplicate(c["id"], plat):
                 continue
+            if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' LIMIT 1",
+                    (c["id"], plat), one=True):
+                continue          # an automatic try already failed: you get an alert, and it's left for you to retry
             if not rules.platform_allowed(proj, plat)[0]:
                 continue
             if c["cr_id"] and not permissions.check(c["cr_id"], platform=plat, campaign_id=c["camp_id"])[0]:
@@ -151,30 +163,129 @@ def auto_candidates(user_id, st=None, now=None):
     return out
 
 
-def auto_sweep(notify, now=None):
-    """Post what passes every gate. Uses your privacy defaults (private / only me unless you chose otherwise)."""
+# ---------------------------------------------------------------- daily schedule for automatic posts
+# ClipForge aims for `daily_posts` clips a day (default 8), spread evenly between `post_from` and `post_until`
+# (your Mac's local time, default 9:00 to 22:00). One clip goes out per time slot, to every platform it is allowed on.
+# If there aren't enough clips that pass every check, it posts fewer: it never lowers the bar to hit the number.
+
+DEFAULT_DAILY = 8
+DEFAULT_FROM, DEFAULT_UNTIL = 9, 22
+MIN_GAP = 15 * 60          # never two automatic posts closer than 15 minutes, even when catching up
+
+
+def _int(st, key, default, lo, hi):
+    try:
+        v = int(float(st.get(key) or default))
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
+
+
+def daily_target(st):
+    if st.get("daily_posts"):
+        return _int(st, "daily_posts", DEFAULT_DAILY, 1, 24)
+    return DEFAULT_DAILY
+
+
+def window(st):
+    a = _int(st, "post_from", DEFAULT_FROM, 0, 23)
+    b = _int(st, "post_until", DEFAULT_UNTIL, 1, 24)
+    if b <= a:
+        b = min(24, a + 1)
+    return a, b
+
+
+def _midnight(now):
+    lt = time.localtime(now)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def slots(st, now=None):
+    """Today's posting times (epoch seconds), evenly spread: the first at the start of the window."""
+    now = now or time.time()
+    n = daily_target(st)
+    a, b = window(st)
+    base = _midnight(now)
+    step = (b - a) * 3600 / n
+    return [base + a * 3600 + i * step for i in range(n)]
+
+
+def _auto_jobs_today(user_id, now=None):
+    now = now or time.time()
+    return db.q("SELECT clip_id, MAX(created) AS t FROM publishes WHERE user_id=? AND mode='auto' AND created>=? "
+                "GROUP BY clip_id", (user_id, _midnight(now)))
+
+
+def posted_today(user_id, now=None):
+    """Clips ClipForge started posting by itself today (one clip sent to YouTube and TikTok counts once)."""
+    return len(_auto_jobs_today(user_id, now))
+
+
+def schedule_state(user_id, st=None, now=None):
+    """Where today's plan stands, in plain words, for the Publishing page."""
+    st = st or db.get_settings(user_id)
+    now = now or time.time()
+    target = daily_target(st)
+    sl = slots(st, now)
+    done = posted_today(user_id, now)
+    due = sum(1 for t in sl if t <= now)
+    ready = len({c["id"] for c, _ in auto_candidates(user_id, st, now)}) if mode(st) == "campaign_auto" else 0
+    nxt = next((t for t in sl if t > now), None) if done >= due else now
+    gates_ok = mode(st) == "campaign_auto" and all(g["ok"] for g in auto_gates(user_id, st))
+    if done >= target or not gates_ok or not ready:
+        nxt = None
+    if mode(st) != "campaign_auto":
+        note = "Campaign automation is off, so nothing is posted automatically."
+    elif not gates_ok:
+        note = ("Automatic posting is waiting on the checks marked ✗ above, so nothing will be posted yet. "
+                "Until they all pass, ClipForge posts 0 a day, not your target.")
+    elif done >= target:
+        note = f"Today's target is reached ({done} of {target}). The next posts go out tomorrow from {window(st)[0]}:00."
+    elif ready == 0:
+        note = (f"No clips pass every check right now, so the next slot will be skipped until one does. "
+                f"ClipForge never lowers the bar to reach {target} a day.")
+    elif ready < target - done:
+        note = (f"Only {ready} clip{'s' if ready != 1 else ''} ready that pass every check, and {target - done} more "
+                f"to go today. Expect fewer than {target} unless more good clips come in from your campaigns.")
+    else:
+        note = f"On track: {ready} clips ready for the {target - done} slots left today."
+    return {"target": target, "window": list(window(st)), "slots": sl, "posted_today": done, "ready_now": ready,
+            "next_post": nxt, "note": note}
+
+
+def _rank(c):
+    j = json.loads(c["judge"] or "null") or {}
+    return -(j.get("total") or 0), -(c.get("created") or 0)
+
+
+def auto_sweep(notify=None, now=None):
+    """Called every minute. When a time slot is due, post the best clip that passes every gate to each platform it's
+    allowed on. Uses your privacy defaults (private / only me unless you chose otherwise). The phone alert goes out
+    when each upload finishes (alerts.auto_post_result)."""
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
         if mode(st) != "campaign_auto":
             continue
-        try:
-            cap_n = int(st.get("max_daily_posts") or 3)
-        except ValueError:
-            cap_n = 3
-        done = db.q("SELECT COUNT(*) AS n FROM publishes WHERE user_id=? AND mode='auto' AND created>=?",
-                    (u["id"], now - 86400), one=True)["n"]
+        jobs = _auto_jobs_today(u["id"], now)
+        done = len(jobs)
+        due = sum(1 for t in slots(st, now) if t <= now)
+        if done >= min(due, daily_target(st)):
+            continue
+        if jobs and now - max(j["t"] for j in jobs) < MIN_GAP:
+            continue
+        by_clip = {}
         for c, plat in auto_candidates(u["id"], st, now):
-            if done >= cap_n:
-                break
-            done += 1
-            cap = json.loads(c["cap"] or "null") or {}
-            tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
-            body = {"title": (cap.get("title") or c["title"] or "")[:100], "description": ((cap.get("main") or "") + "\n\n" + tags).strip(),
-                    "yt_privacy": st.get("auto_yt_privacy") or "private", "tt_privacy": st.get("auto_tt_privacy") or "SELF_ONLY"}
+            by_clip.setdefault(c["id"], (c, []))[1].append(plat)
+        if not by_clip:
+            continue
+        c, plats = sorted(by_clip.values(), key=lambda x: _rank(x[0]))[0]
+        cap = json.loads(c["cap"] or "null") or {}
+        tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
+        body = {"title": (cap.get("title") or c["title"] or "")[:100], "description": ((cap.get("main") or "") + "\n\n" + tags).strip(),
+                "yt_privacy": st.get("auto_yt_privacy") or "private", "tt_privacy": st.get("auto_tt_privacy") or "SELF_ONLY"}
+        for plat in plats:
             try:
                 start(u["id"], c, plat, body, how="auto")
-                notify(u["id"], f"Posted '{c['title']}' to {publish.PLATFORMS[plat]['label']} automatically (campaign automation).",
-                       f"#/clip/{c['id']}")
             except ValueError:
                 pass
