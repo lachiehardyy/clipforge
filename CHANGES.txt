@@ -1,3 +1,11 @@
+2026-12-16 05 - Each clip gets the right framing: split screen, follow face or blur fill.
+- Split screen is now only used when the streamer has a face cam over gameplay, a trading chart, a desktop or a video they're reacting to. The content goes on top and the face cam underneath, cut exactly to the face cam's own box (no more bits of chart or desk in the bottom half).
+- One person talking (a vlog, IRL, just chatting) is now follow face, and the crop moves with them as they move around the frame instead of staying in one spot.
+- Two or more people talking who are too far apart to fit in one tall crop get split screen with one person in each half. People sitting next to each other stay in one crop.
+- Blur fill is used when there's no clear face: wide shots, faces too small to follow, gameplay with no face cam.
+- ClipForge finds faces much better now (side-on, in goggles and beanies, in the dark), and ignores faces that never move, like posters and figures on a shelf.
+- Clips waiting in your Review Queue on Auto framing are framed again the first time ClipForge starts after this update, together with the rest of the Review Queue redo, so each clip is only made once. The old version stays under Versions in case you prefer it. Clips where you picked the framing yourself are left as they are.
+
 2026-12-16 04 - Review Queue grouped by stream.
 - Clips waiting for review are now grouped by the stream or video they came from: the creator, the stream's title, and when it went out ("Yesterday · Tue 15 Dec", "2 days ago · Mon 14 Dec"), with how many clips came from it.
 - Newest streams are at the top, and the best clip from each stream comes first. Tap any small picture to jump to that clip; Previous and Next go through the streams in order and show "Clip 2 of 6 from this stream".

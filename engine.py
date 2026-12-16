@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import framing
+
 os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
 
 _ffmpeg = None
@@ -502,6 +504,74 @@ def face_center_x(video, start, end):
     return statistics.median(x[0] for x in f) if f else None
 
 
+def scene_looks(video, start, end, cancel=None, n=10):
+    """framing.look() on n frames spread over [start, end], each with its time "t" (seconds in the video)."""
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    try:
+        cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+    except Exception:
+        pass
+    looks = []
+    try:
+        for k in range(n):
+            if cancel and cancel():
+                raise Cancelled()
+            t = start + (end - start) * (k + 0.5) / n
+            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            look = framing.look(frame)
+            look["t"] = t
+            looks.append(look)
+    finally:
+        cap.release()
+    return looks
+
+
+def _out_track(fx, cut_start, pieces):
+    """A follow-face crop with its times moved onto the finished clip's clock (after the start trim and any jump
+    cuts). Points inside a removed pause are dropped."""
+    if not isinstance(fx, dict):
+        return fx
+    pts = []
+    for t, x in fx.get("track") or []:
+        if pieces:
+            acc = 0.0
+            for a, b in pieces:
+                if a <= t <= b:
+                    pts.append((acc + t - a, x))
+                    break
+                acc += b - a
+        else:
+            pts.append((t - cut_start, x))
+    return {"cx": fx.get("cx"), "track": pts}
+
+
+def crop_x_expr(fx):
+    """ffmpeg expression for the follow-face crop's centre (share of the width) over time t: glides from one face
+    position to the next; small wobbles (under 3% of the width) are ignored so the picture doesn't twitch."""
+    if fx is None:
+        return "0.5"
+    if not isinstance(fx, dict):
+        return f"{min(max(float(fx), 0.0), 1.0):.4f}"
+    pts = []
+    for t, x in sorted(fx.get("track") or []):
+        x = min(max(float(x), 0.0), 1.0)
+        if pts and abs(x - pts[-1][1]) < 0.03:
+            continue
+        pts.append((max(0.0, float(t)), x))
+    if len(pts) < 2:
+        x = pts[0][1] if pts else fx.get("cx", 0.5)
+        return f"{min(max(float(x if x is not None else 0.5), 0.0), 1.0):.4f}"
+    expr = f"{pts[-1][1]:.4f}"
+    for (t0, x0), (t1, x1) in reversed(list(zip(pts, pts[1:]))):
+        span = max(t1 - t0, 0.05)
+        expr = f"if(lt(t,{t1:.3f}),{x0:.4f}+({x1 - x0:.4f})*(t-{t0:.3f})/{span:.3f},{expr})"
+    return f"if(lt(t,{pts[0][0]:.3f}),{pts[0][1]:.4f},{expr})"
+
+
 def choose_layout(faces):
     """Auto mode. A big face filling the picture (podcast, talking head, phone video) -> follow the face.
     A small face (a facecam overlay on a game or chart) -> split screen with the content on top, the face below.
@@ -794,28 +864,79 @@ def hardware_args():
 
 SPLIT_TOP = 1152      # 60% of 1920: the game, chart or screen
 SPLIT_BOT = OUT_H - SPLIT_TOP   # 40%: the face camera (768)
+DUO_TOP = OUT_H // 2  # two people: one in each half
+
+
+def _fill_box(face, box, src_wh, out_wh):
+    """The part of box (fractions) that fills out_wh exactly, keeping face as central as the box allows."""
+    sw, sh = src_wh
+    ow, oh = out_wh
+    x0, y0, x1, y1 = box
+    bw, bh = (x1 - x0) * sw, (y1 - y0) * sh
+    want = ow / oh
+    if bw / max(bh, 1) > want:          # box too wide: narrow it around the face
+        nw = bh * want / sw
+        cx = min(max(face[0], x0 + nw / 2), x1 - nw / 2)
+        return cx - nw / 2, y0, nw, y1 - y0
+    nh = bw / want / sh                 # box too tall: shorten it around the face (a bit of headroom above)
+    cy = min(max(face[1] + face[3] * 0.25, y0 + nh / 2), y1 - nh / 2)
+    return x0, cy - nh / 2, x1 - x0, nh
+
+
+def _around_face(face, zoom, src_wh, out_wh):
+    """A crop (x, y, w, h as fractions) shaped like out_wh with the face in it at about 1/zoom of the height."""
+    sw, sh = src_wh
+    ow, oh = out_wh
+    cx, cy, fw, fh = face
+    h = min(max(fh * zoom, 0.2), 1.0)
+    w = h * sh * ow / oh / sw
+    if w > 1.0:
+        w, h = 1.0, sw * oh / ow / sh
+    x = min(max(cx - w / 2, 0.0), 1.0 - w)
+    y = min(max(cy + fh * 0.3 - h / 2, 0.0), 1.0 - h)
+    return x, y, w, h
+
+
+def _crop_frac(label_in, rect, ow, oh, label_out):
+    x, y, w, h = rect
+    return (f"{label_in}crop=w='trunc({w:.4f}*iw/2)*2':h='trunc({h:.4f}*ih/2)*2':x='{x:.4f}*iw':y='{y:.4f}*ih',"
+            f"scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{label_out}")
 
 
 def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]"):
     """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works.
-    layout: crop (follow the face) | blur (whole frame over a blurred copy) | split (content on top, face camera below).
+    layout: crop (follow the face) | blur (whole frame over a blurred copy) | split.
+    split with cam {"kind": "cam", "face", "box"}: the content on top, the face camera box below (box None: a box is
+    guessed around the face). split with cam {"kind": "duo", "a", "b"}: one person in each half.
+    fx (crop): the face's centre as a share of the width, or {"cx", "track": [(t, cx)]} to follow it over time.
     src: the label of the picture to frame (the source video, or the jump-cut version of it)."""
     fps = "fps=30," if fps_cap else ""
+    if layout == "split" and isinstance(cam, tuple):         # older callers: (cx, cy, fw, fh)
+        cam = {"kind": "cam", "face": cam, "box": None}
+    if layout == "split" and cam and cam.get("kind") == "duo":
+        a = _around_face(cam["a"], 3.2, src_wh, (OUT_W, DUO_TOP))
+        b = _around_face(cam["b"], 3.2, src_wh, (OUT_W, OUT_H - DUO_TOP))
+        return (f"{src}{fps}split[da][db];"
+                + _crop_frac("[da]", a, OUT_W, DUO_TOP, "[dtop]") + ";"
+                + _crop_frac("[db]", b, OUT_W, OUT_H - DUO_TOP, "[dbot]") + ";"
+                f"[dtop][dbot]vstack,setsar=1,setdar=9/16[base]")
     if layout == "split" and cam:
-        cx, cy, fw, fh = cam
-        sw, sh = src_wh
-        # the face camera: a box around the face, in the shape of the bottom 40% (1080 x 768)
-        cw = min(max(fw * 3.4, 0.14), 1.0)                        # width as a fraction of the picture
-        ch = cw * sw * SPLIT_BOT / OUT_W / sh                     # height as a fraction of the picture
-        if ch > 1.0:
-            ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
+        face = cam["face"]
+        if cam.get("box"):
+            rect = _fill_box(face, cam["box"], src_wh, (OUT_W, SPLIT_BOT))
+        else:
+            sw, sh = src_wh
+            # no clear border: a box around the face, in the shape of the bottom 40% (1080 x 768)
+            cw = min(max(face[2] * 3.4, 0.14), 1.0)
+            ch = cw * sw * SPLIT_BOT / OUT_W / sh
+            if ch > 1.0:
+                ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
+            rect = (min(max(face[0] - cw / 2, 0.0), 1.0 - cw), min(max(face[1] + 0.04 - ch / 2, 0.0), 1.0 - ch), cw, ch)
         return (f"{src}{fps}split[a][b];[b]split[b1][c];"
                 f"[a]scale=216:230:force_original_aspect_ratio=increase,crop=216:230,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
                 f"[b1]scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
                 f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2[top];"
-                f"[c]crop=w='trunc({cw:.4f}*iw/2)*2':h='trunc({ch:.4f}*ih/2)*2':"
-                f"x='max(0,min(iw-ow,{cx:.4f}*iw-ow/2))':y='max(0,min(ih-oh,{cy + 0.04:.4f}*ih-oh/2))',"
-                f"scale={OUT_W}:{SPLIT_BOT}:force_original_aspect_ratio=increase,crop={OUT_W}:{SPLIT_BOT}[bot];"
+                + _crop_frac("[c]", rect, OUT_W, SPLIT_BOT, "[bot]") + ";"
                 f"[top][bot]vstack,setsar=1,setdar=9/16[base]")
     if layout == "blur" or layout == "split":
         # whole frame fitted in the middle over a blurred copy of itself; the blur is done small, then enlarged (3x faster)
@@ -823,9 +944,9 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v
                 f"[a]scale=216:384:force_original_aspect_ratio=increase,crop=216:384,boxblur=6:2,scale={OUT_W}:{OUT_H}:flags=bilinear[bg];"
                 f"[b]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];"
                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,setdar=9/16[base]")
-    cx = 0.5 if fx is None else min(max(fx, 0.0), 1.0)
+    cx = crop_x_expr(fx)
     return (f"{src}{fps}crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2':"
-            f"x='max(0,min(iw-ow,{cx:.4f}*iw-ow/2))':y='(ih-oh)/2',"
+            f"x='max(0,min(iw-ow,({cx})*iw-ow/2))':y='(ih-oh)/2',"
             f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},setsar=1,setdar=9/16[base]")
 
 
@@ -984,9 +1105,11 @@ def snap_pieces(pieces, cut_start, fps):
 
 
 def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
-                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0):
+                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0,
+                hint=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
-    layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
+    layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below; or two people
+    far apart, one in each half). Auto looks at the frames (framing.py); hint ("screen" / "camera") nudges it.
     watermark: {path,size,pos,opacity,start,duration} burned in last, so it can be changed later by re-rendering.
     cap_pct: caption height as a percent of the frame measured from the bottom (None = automatic).
     dead_air: take out pauses where nobody is talking (jump cuts), never taking the clip under min_len seconds. report, a dict, is filled with what was taken out:
@@ -999,25 +1122,31 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
     cut_start = max(0.0, start - 0.2)
     dur = (end + 0.5) - cut_start
     wide = info["w"] / max(info["h"], 1) > 9 / 16 + 0.02
-    fx, cam = None, None
-    if layout == "auto":
-        layout, found = choose_layout(detect_faces(video, start, end, cancel)) if wide else ("crop", None)
-        if layout == "crop":
-            fx = found
-        elif layout == "split":
-            cam = found
-    elif layout == "crop" and wide:
-        fx = face_center_x(video, start, end)
-    elif layout == "split":
-        faces = detect_faces(video, start, end, cancel)
-        choice, found = choose_layout(faces)
-        if choice == "split":
-            cam = found
-        elif faces:      # a big face (no separate camera box): use the face where it is
-            cam = (statistics.median(f[0] for f in faces), statistics.median(f[1] for f in faces),
-                   statistics.median(f[2] for f in faces), statistics.median(f[3] for f in faces))
-        else:
-            layout = "blur"
+    fx, cam, why = None, None, ""
+    if layout == "auto" and not wide:
+        layout = "crop"          # already tall: nothing to choose
+    elif layout in ("auto", "crop", "split"):
+        looks = scene_looks(video, start, end, cancel)
+        choice, detail, why = framing.decide(looks, hint)
+        if layout == "auto":
+            layout = choice
+            if choice == "crop":
+                fx = detail
+            elif choice == "split":
+                cam = detail
+        elif layout == "crop":
+            if choice == "crop":
+                fx = detail
+            else:            # asked for follow face: follow whoever is biggest, or keep the middle
+                track = framing._follow(looks)
+                fx = {"cx": statistics.median(x for _, x in track), "track": track} if track else None
+        else:                # asked for split screen
+            if choice == "split":
+                cam = detail
+            else:
+                spot = framing._steady_small_face(looks) or framing._steady_any_face(looks)
+                cam = {"kind": "cam", "face": spot[0], "box": None} if spot else None
+        print(f"[clipforge] Framing: {layout} ({why or 'picked by hand'})")
     if layout == "split" and not cam:
         layout = "blur"
     pieces = None
@@ -1033,10 +1162,11 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
                       removed=round(dur - out_len, 2), length=round(out_len, 2))
     if pieces:
         vcut, acut = jumpcut_graph(pieces, cut_start, fps, True, has_filter("loudnorm"))
-        base = vcut + ";" + vertical_graph(layout, fx, False, cam, (info["w"], info["h"]), src="[vin]") + ";" + acut
+        base = vcut + ";" + vertical_graph(layout, _out_track(fx, cut_start, pieces), False, cam, (info["w"], info["h"]),
+                                           src="[vin]") + ";" + acut
         words, cap_start = remap_words(words, pieces), 0.0
     else:
-        base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
+        base = vertical_graph(layout, _out_track(fx, cut_start, None), info["fps"] > 31, cam, (info["w"], info["h"]))
         cap_start = cut_start
 
     cards = [c for c in (cards or []) if card_png_text(c.get("text", ""))]
@@ -1060,11 +1190,12 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         use_caps = bool(has_filter("ass") and ((captions and words) or ass_cards))
         if use_caps:
             # with a face camera below, the captions sit on the line between the game and the face
-            mv = int(SPLIT_BOT * 0.4) if layout == "split" else None
+            split_y = DUO_TOP if (cam or {}).get("kind") == "duo" else SPLIT_TOP
+            mv = int((OUT_H - split_y) * 0.4) if layout == "split" else None
             if cap_pct is not None:
                 mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
             build_ass(words if captions else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=mv, cards=ass_cards, card_y=SPLIT_TOP if layout == "split" else None,
+                      margin_v=mv, cards=ass_cards, card_y=split_y if layout == "split" else None,
                       style=cap_style or "bold", size_pct=cap_size)
             graph = base + ";[base]ass=subs.ass[vc0]"
         else:
@@ -1073,7 +1204,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         if watermark and Path(watermark["path"]).exists():
             wm_in = ["-loop", "1", "-i", str(Path(watermark["path"]).resolve())]
         card_in = []
-        cy = SPLIT_TOP if layout == "split" else OUT_H // 2
+        cy = (DUO_TOP if (cam or {}).get("kind") == "duo" else SPLIT_TOP) if layout == "split" else OUT_H // 2
         for k, (png, s0, s1) in enumerate(card_pics):
             idx = 1 + (1 if wm_in else 0) + k
             card_in += ["-loop", "1", "-t", f"{dur + 1:.2f}", "-i", str(png)]
