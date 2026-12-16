@@ -364,9 +364,13 @@ def selector(case):
     f = {"agent": "selector", "notes": []}
     conv, aud, vis = case.get("conversation") or {}, case.get("audio") or {}, case.get("visual") or {}
     t0, t1, bnotes, len_ok = refine_bounds(case, conv, aud)
-    if not len_ok and not getattr(case, "hard_min", True) and (t1 - t0) < case.lo and (t1 - t0) <= case.hi:
-        len_ok = True          # only the default minimum (not a campaign rule): keep it; the Viral Judge flags it as short
-        bnotes = bnotes + [f"Shorter than your {case.lo:.0f} s default minimum"]
+    if (t1 - t0) < case.lo:
+        # the minimum length is a hard rule (Settings or the campaign): widen the moment rather than ship a short clip
+        t_max = max([t1] + [w["e"] for w in (case.words or [])[-1:]]) + 1.0
+        t0, t1 = scoring.widen_to_min(t0, t1, case.lo, case.words or [], 0.0, t_max, case.hi)
+        if t1 - t0 >= case.lo - 0.3:
+            len_ok = len_ok or (t1 - t0) <= case.hi + 0.3
+            bnotes = bnotes + [f"Widened to your {case.lo:.0f} s minimum length"]
     f["start"], f["end"], f["notes"] = round(t0, 2), round(t1, 2), bnotes
     rs = conv.get("rescored")
     # re-score the exact final window (it may have moved)

@@ -45,7 +45,7 @@ def init(data_dir):
         traceback.print_exc()
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
-    threading.Thread(target=lambda: (audit_clips(), backfill_judge(), backfill_captions(), refresh_review_hooks()),
+    threading.Thread(target=lambda: (audit_clips(), backfill_judge(), backfill_captions(), run_length_fix_once()),
                      daemon=True).start()
 
 
@@ -425,16 +425,13 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
         brief = dict(briefs[clip_profiles.DEFAULT], profile_key=clip_profiles.AUTO, _by_profile=briefs)
         tl = clip_profiles.union_timeline(base_tl, briefs)
     lo, hi = clip_length_limits(opts, st)          # default 20–60 s, from Settings or the campaign
+    # the minimum is a hard rule: a length picked for one video can make clips longer, never shorter than it
     lo_len, hi_len = lo, hi - 0.6                    # (the render adds a half-second tail)
-    if opts.get("target") and not opts.get("min_len") and not opts.get("max_len"):   # a length picked for this video
-        if target < lo_len:
-            lo_len = max(8.0, target * 0.6)
+    if opts.get("target") and not opts.get("max_len"):   # a length picked for this video
         hi_len = min(hi_len, max(lo_len + 5, target * 1.7))
-    if opts.get("max_len"):          # a campaign's maximum is a hard limit
-        lo_len = min(lo_len, hi_len * 0.6)
     cands = scoring.build_candidates(words, lo_len, hi_len, tl)
-    if not cands and not opts.get("min_len"):        # short video or very quick talk: allow shorter moments
-        lo_len = max(8.0, min(lo_len, target * 0.35))
+    if not cands and (r1 - r0) < lo * 1.5:          # a video barely longer than one clip: let it be one shorter clip
+        lo_len = max(8.0, min(lo_len, (r1 - r0) * 0.6))
         cands = scoring.build_candidates(words, lo_len, hi_len, tl)
     if exclude:
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
@@ -509,7 +506,12 @@ def _create_clips(pid, picks, opts, base_idx):
         cap_size = None
     layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
     ai_host, ai_model = localai.pick(st, "text")
+    allw = None
     for i, c in enumerate(picks, base_idx + 1):
+        if c["end"] - c["start"] < lo - 0.3:          # the minimum length is a hard rule: widen, never ship it short
+            if allw is None:
+                allw = _transcript_of(pid)
+            c = _widened(c, lo, hi, allw, prow)
         try:
             jd = judge.evaluate_all(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
                                     primary=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
@@ -531,6 +533,105 @@ def _create_clips(pid, picks, opts, base_idx):
              layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards),
              json.dumps(jd) if jd else None, style, cap_size, 1 if opts.get("dead_air", True) else 0)))
         db.update("clips", ids[-1], cap=json.dumps(cap))
+    return ids
+
+
+def _source_end(prow, words):
+    """Where the recording ends, as far as we know (its length, or just after the last word heard)."""
+    ends = [w["e"] for w in (words or [])[-1:]]
+    dur = prow.get("duration") or 0
+    return float(dur) if dur else (ends[0] + 1.0 if ends else None)
+
+
+def _widened(c, lo, hi, allw, prow):
+    """A picked moment grown to the minimum length, with its transcript to match."""
+    t0, t1 = scoring.widen_to_min(c["start"], c["end"], lo, [w for w in allw if c["start"] - 30 <= w["s"] <= c["end"] + 30],
+                                  0.0, _source_end(prow, allw), hi)
+    ws = [w for w in allw if w["s"] >= t0 - 0.05 and w["e"] <= t1 + 0.1]
+    c = dict(c, start=t0, end=t1, dur=t1 - t0)
+    if ws:
+        c["words"], c["text"] = ws, " ".join(w["w"] for w in ws)
+    return c
+
+
+def clip_min_len(p, st=None):
+    """The shortest a finished clip of this project may be: its campaign's minimum (as it is now) or Settings."""
+    try:
+        opts = json.loads(p.get("options") or "{}")
+    except Exception:
+        opts = {}
+    st = st if st is not None else db.get_settings(p["user_id"])
+    try:
+        camp = (rules.context_for_project(p) or {}).get("campaign") or {}
+        if camp.get("min_len"):
+            opts = {**opts, "min_len": camp["min_len"]}
+        if camp.get("max_len"):
+            opts = {**opts, "max_len": camp["max_len"]}
+    except Exception:
+        traceback.print_exc()
+    return clip_length_limits(opts, st)
+
+
+LENGTH_FIX_KEY = "length_fix_done"
+_length_fixed = set()          # clips the length fix changed: if their new render fails they go back to the old one
+
+
+def fix_short_review_clips(render=True):
+    """Once: every clip waiting in the Review Queue that is (or plays) shorter than its minimum length is widened to it.
+    With render, each is re-rendered here (pauses put back where needed so the finished clip is long enough);
+    without, the widened clips are only snapshotted and their ids returned, for a caller that renders them itself.
+    A clip that can't be rendered at its new length goes back to the render it had."""
+    ids = []
+    rows = db.q("SELECT * FROM clips WHERE status='ready' AND decision IS NULL AND cleared IS NULL ORDER BY project_id")
+    memo, stc = {}, {}
+    for c in rows:
+        try:
+            p = db.get_project(c["project_id"])
+            if not p:
+                continue
+            uid = p["user_id"]
+            if uid not in stc:
+                stc[uid] = db.get_settings(uid)
+            lo, hi = clip_min_len(p, stc[uid])
+            try:
+                played = (json.loads(c.get("jumpcut") or "null") or {}).get("length")
+            except Exception:
+                played = None
+            span_short = (c["t1"] - c["t0"]) < lo - 0.3
+            cut_short = played is not None and played < lo - 0.3
+            if not (span_short or cut_short):
+                continue
+            if c["project_id"] not in memo:
+                memo.clear()
+                memo[c["project_id"]] = _transcript_of(c["project_id"])
+            allw = memo[c["project_id"]]
+            snapshot_current(c["id"])
+            if span_short:
+                w = _widened({"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or ""}, lo, hi, allw, p)
+                db.update("clips", c["id"], t0=w["start"], t1=w["end"], transcript=w["text"])
+            ids.append(c["id"])
+            _length_fixed.add(c["id"])
+        except Exception:
+            traceback.print_exc()
+    if render:
+        for cid in ids:
+            submit(render_clip_row, cid, prio=3)
+    return ids
+
+
+def run_length_fix_once():
+    """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats)."""
+    users = db.q("SELECT id FROM users")
+    done = bool(users) and all(db.get_settings(u["id"]).get(LENGTH_FIX_KEY) for u in users)
+    hooks = globals().get("refresh_review_hooks")
+    ids = [] if done else fix_short_review_clips(render=hooks is None)
+    if hooks is not None:            # the hook refresh (once per hook version) renders these with the rest: one render each
+        try:
+            hooks(render_ids=ids)
+        except Exception:
+            traceback.print_exc()
+    for u in users:
+        db.set_setting(u["id"], LENGTH_FIX_KEY, "1")
     return ids
 
 
@@ -650,6 +751,7 @@ def _prune_versions(cid):
 def render_clip_row(cid):
     snapshot_current(cid)
     c = db.get_clip(cid)
+    prev_file = c.get("file") if c else None
     p = db.get_project(c["project_id"])
     pdir = project_dir(p["id"])
     db.update("clips", cid, status="rendering", error=None)
@@ -662,7 +764,9 @@ def render_clip_row(cid):
             import orchestrator
             cfg = orchestrator.config(db.get_settings(p["user_id"]))
             src, off = footage.ensure(p["id"], c["t0"] - cfg["ctx_before"], c["t1"] + cfg["ctx_after"], "final",
-                                      cancel=lambda: p["id"] in _cancelled)
+                                      cancel=lambda: p["id"] in _cancelled) \
+                if not footage.have(p["id"], c["t0"] - 1.0, c["t1"] + 1.0) else \
+                footage.ensure(p["id"], c["t0"] - 1.0, c["t1"] + 1.0, "final")      # already here: no new download
         words = []
         tp = pdir / "transcript.json"
         if tp.exists():
@@ -678,13 +782,19 @@ def render_clip_row(cid):
         except Exception:
             cards = []
         wm = rules.watermark_spec(c, p)       # applied last, so changing it later only needs a re-render
+        try:
+            min_len = clip_min_len(p)[0]
+        except Exception:
+            traceback.print_exc()
+            min_len = 0.0
         cut = {}
         def do_render():
             cut.clear()
             return engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
                                       cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                       cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
-                                      cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut)
+                                      cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut,
+                                      min_len=min_len)
         used = do_render()
         qres = _quality_check(out, c, words, off)
         if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render
@@ -717,6 +827,14 @@ def render_clip_row(cid):
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
+        if cid in _length_fixed and prev_file:      # a length fix that can't be rendered: keep the clip it had
+            _length_fixed.discard(cid)
+            v = db.q("SELECT id FROM clip_versions WHERE clip_id=? AND file=?", (cid, prev_file), one=True)
+            if v:
+                try:
+                    revert_clip(cid, v["id"])
+                except Exception:
+                    traceback.print_exc()
 
 
 def _quality_check(path, c, words, off):

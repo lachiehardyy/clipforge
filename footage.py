@@ -120,6 +120,17 @@ def _find(source_key, t0, t1, quality):
     return None
 
 
+def have(pid, t0, t1, quality="final"):
+    """True when [t0, t1] of this project's recording is already on the Mac (no download needed to render it)."""
+    try:
+        p = db.get_project(pid)
+        if p and p.get("src_path"):
+            return True
+        return _find(source_for(pid).key, max(0.0, t0), t1, quality) is not None
+    except Exception:
+        return False
+
+
 def _hms(t):
     t = int(t)
     return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"

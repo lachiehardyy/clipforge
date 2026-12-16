@@ -1,3 +1,9 @@
+2026-12-15 16 - No more clips shorter than your minimum length.
+- Your minimum clip length (20 s, under Settings and on your campaigns) is now a hard rule. Before, a moment could come out much shorter (some were about 6 s) when ClipForge couldn't find a natural place to extend it, and taking out the pauses could shorten a clip further.
+- A moment that is too short is now widened to your minimum, mostly by keeping more of what comes after it (the reaction), and it always starts and ends on a whole word.
+- Taking out the pauses never takes a clip under your minimum any more: the shortest pauses are left in until it is long enough.
+- Clips already waiting in your Review Queue that are too short are fixed by themselves the next time ClipForge starts: they are widened and made again. If one can't be made again (for example the stream is no longer online), it keeps the video it had.
+
 2026-12-15 15 - Punchier hooks, the same trending hashtags on every clip, and emoji on screen.
 - The AI now reads the whole clip and sums it up the way a viewer would, Gen Z style, holding back the payoff (like "Chat thought bro was getting robbed 💀"). It talks about the streamer and chat, not as "I", and it won't just repeat a line from the clip. If its first try isn't good enough, it has another go.
 - Every caption now has #trending #trend #fyp #foryoupage #viral #shorts #ytshorts #youtubeshorts, plus one tag for the kind of clip (#gaming, #trading, #vlog and so on). A campaign's own hashtags, like #TJR, are always kept as well.

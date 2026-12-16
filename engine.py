@@ -853,9 +853,11 @@ def loudness(video, start, dur, cancel=None, frame=DEAD_AIR["frame"]):
     return 20 * np.log10(rms + 1e-6)
 
 
-def dead_air_plan(db, words, t0, cfg=None):
+def dead_air_plan(db, words, t0, cfg=None, min_keep=0.0):
     """Which parts of a clip to keep once the dead air is taken out.
     db: loudness per frame, starting at t0 (seconds in the source). words: [{"s","e"}] in source seconds.
+    min_keep: the finished clip may not be shorter than this (the minimum clip length): when cutting every pause would
+    go under it, the shortest pauses are left in until it is long enough.
     Returns [(a, b), ...] in source seconds, in order, or None when there is nothing worth cutting."""
     import numpy as np
     c = {**DEAD_AIR, **(cfg or {})}
@@ -886,7 +888,7 @@ def dead_air_plan(db, words, t0, cfg=None):
     grown[last:min(n, last + tail + 1)] = True        # let the last word ring out a little
     # quiet stretches long enough to be dead air
     min_run = max(1, int(round((c["min_gap"] - 2 * c["pad"]) / fr)))
-    keep, cut, i = [], 0, 0
+    keep, gaps, cut, i = [], [], 0, 0
     while i < n:
         j = i
         while j < n and grown[j] == grown[i]:
@@ -895,8 +897,16 @@ def dead_air_plan(db, words, t0, cfg=None):
         if grown[i] or (j - i < min_run and not (edge and j - i >= pad)):
             keep.append([i, j])
         else:
+            gaps.append([i, j])
             cut += j - i
         i = j
+    if min_keep and (n - cut) * fr < min_keep:      # too short with every pause out: put the shortest ones back
+        for g in sorted(gaps, key=lambda g: g[1] - g[0]):
+            if (n - cut) * fr >= min_keep:
+                break
+            keep.append(g)
+            cut -= g[1] - g[0]
+        keep.sort()
     if cut * fr < c["min_saved"]:
         return None
     merged = []
@@ -972,12 +982,12 @@ def snap_pieces(pieces, cut_start, fps):
 
 
 def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
-                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None):
+                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below).
     watermark: {path,size,pos,opacity,start,duration} burned in last, so it can be changed later by re-rendering.
     cap_pct: caption height as a percent of the frame measured from the bottom (None = automatic).
-    dead_air: take out pauses where nobody is talking (jump cuts). report, a dict, is filled with what was taken out:
+    dead_air: take out pauses where nobody is talking (jump cuts), never taking the clip under min_len seconds. report, a dict, is filled with what was taken out:
     {"pieces", "cuts", "removed", "length"} (cuts = 0 when nothing was cut).
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
     layout = layout if layout in LAYOUTS else "auto"
@@ -1013,7 +1023,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         db = loudness(video, cut_start, dur, cancel)
         if db is not None:
             fps = min(info["fps"], 30.0) if info["fps"] >= 10 else 30.0
-            pieces = dead_air_plan(db, words, cut_start)
+            pieces = dead_air_plan(db, words, cut_start, min_keep=min(float(min_len or 0), dur))
             pieces = snap_pieces(pieces, cut_start, fps) if pieces else None
     out_len = sum(b - a for a, b in pieces) if pieces else dur
     if report is not None:
