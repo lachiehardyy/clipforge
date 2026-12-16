@@ -700,7 +700,12 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                   *[v["thumb"] for v in db.q("SELECT thumb FROM clip_versions WHERE clip_id=?", (cid,))]]:
             if f:
                 (DATA / f).unlink(missing_ok=True)
-        for t in ("feedback", "clip_versions", "publishes"):
+        try:
+            import wideview
+            wideview.drop(c)
+        except Exception:
+            traceback.print_exc()
+        for t in ("feedback", "clip_versions", "publishes", "trims"):
             db.x(f"DELETE FROM {t} WHERE clip_id=?", (cid,))
         db.x("DELETE FROM clips WHERE id=?", (cid,))
         return {"ok": True}
@@ -727,11 +732,17 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     def learning(user=Depends(current_user)):
         L = rules.learned(user["id"])
         L["reject_reasons"] = rules.REJECT_REASONS
+        try:
+            import trimlearn
+            L["trims"] = trimlearn.summary(user["id"])
+        except Exception:
+            traceback.print_exc()
         return L
 
     @app.delete("/api/learning")
     def reset_learning(user=Depends(current_user)):
         db.x("DELETE FROM feedback WHERE user_id=?", (user["id"],))
+        db.x("DELETE FROM trims WHERE user_id=?", (user["id"],))
         return {"ok": True}
 
     # ------------------------------------------------------------------ render history

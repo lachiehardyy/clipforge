@@ -185,6 +185,11 @@ def _clear_clip(c, why):
             pass
         p.unlink(missing_ok=True)
     db.x("DELETE FROM clip_versions WHERE clip_id=?", (c["id"],))
+    try:
+        import wideview
+        freed += wideview.drop(db.get_clip(c["id"]) or {})
+    except Exception:
+        pass
     db.update("clips", c["id"], file=None, cleared=time.time(), cleared_why=why)
     return freed
 
@@ -257,6 +262,14 @@ def tidy(force=False):
                     u -= b
                     freed += b
                     removed[why] += 1
+        # 5. wide previews (the footage around a clip, for trimming) of clips you have decided on
+        try:
+            import wideview
+            n, b = wideview.tidy(now)
+            freed += b
+            removed["previews"] = n
+        except Exception:
+            traceback.print_exc()
         _last.update(at=now, freed=freed, removed=removed)
         return {"freed": freed, "removed": removed}
     finally:

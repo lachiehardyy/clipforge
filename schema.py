@@ -118,6 +118,17 @@ def _m11_submit_page():
     _add_cols("campaigns", (("submit_url", "TEXT"),))
 
 
+def _m12_trims():
+    """Hand trims in the Review Queue: what ClipForge cut, and what you changed it to (so it can learn your cut points),
+    and each clip's wide preview (the footage around it, kept small, so trimming needs no re-render to preview)."""
+    db.x("""CREATE TABLE IF NOT EXISTS trims(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, clip_id INTEGER NOT NULL UNIQUE, project_id INTEGER,
+        creator_id INTEGER, profile_key TEXT, auto_t0 REAL, auto_t1 REAL, t0 REAL, t1 REAL, edits INTEGER DEFAULT 1,
+        created REAL, updated REAL)""")
+    db.x("CREATE INDEX IF NOT EXISTS idx_trims_user ON trims(user_id)")
+    _add_cols("clips", (("wide", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -126,7 +137,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (7, "remember when each creator was last live", _m7_live_seen),
               (8, "your own instructions per clip profile", _m8_clip_profile_notes),
               (9, "stricter quality bar", _m9_stricter), (10, "watch creators live", _m10_live_watch),
-              (11, "submit page per campaign", _m11_submit_page)]
+              (11, "submit page per campaign", _m11_submit_page),
+              (12, "hand trims and wide previews", _m12_trims)]
 
 
 def migrate():

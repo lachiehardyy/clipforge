@@ -1,6 +1,13 @@
-2026-12-16 09 - Split screen picks the streamer's face cam, not a face on screen.
+2026-12-16 11 - Split screen picks the streamer's face cam, not a face on screen.
 - When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
 - Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
+
+2026-12-16 09 - Trim clips yourself in the Review Queue, and ClipForge learns from your trims.
+- New "Trim start / end" button in the Review Queue. It shows the footage around the clip (45 seconds either side) with what's said, and you drag the start and end, press I / O to cut where it's playing, or click a word to play from it.
+- Nothing is re-rendered while you trim: the preview just plays from your new start to your new end straight away. The clip is made once, when you press "Approve with this cut" (or "Save cut, decide later").
+- The footage around each clip waiting for review is fetched ahead of time, small (360p, about 4 MB per clip), never the whole stream. It's deleted 15 minutes after you approve or reject the clip.
+- Learning: every trim is saved next to ClipForge's own cut. After 5 trims, new clips start and end the way you usually trim them (per creator once a creator has 4 of their own), never by more than 8 seconds, and still at least 20 seconds long. The AI that rates moments is also shown a few clips you approved and rejected so it leans towards your taste, and after about 30 decisions the scoring weights are refitted to your choices (as before). See Social Intelligence > Learned from your trims.
+- Clip Profiles no longer says "0 in use": on Auto, every profile is used (each clip is scored under all of them and the best fit counts), so it now says "All 13 active (Auto)".
 
 2026-12-16 08 - Clips end after the payoff, never in the middle of a sentence.
 - Every clip now starts at the beginning of a sentence and ends on a finished sentence, after the part people stay for: the answer to the question, the reveal, the punchline, and the reaction to it. No more clips that stop on "What" right before the answer.
