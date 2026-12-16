@@ -69,6 +69,13 @@ def _launch(jid, user_id, platform, clip, opts):
 
 def _run(jid, user_id, platform, path, opts):
     publish.run_publish(jid, user_id, platform, path, opts)
+    try:                                       # a campaign clip that went up waits to be submitted to the campaign
+        j = db.q("SELECT clip_id, status, url FROM publishes WHERE id=?", (jid,), one=True)
+        if j and j["status"] == "done":
+            import campaigns
+            campaigns.on_posted(user_id, j["clip_id"], platform, j["url"])
+    except Exception as e:
+        print("campaign submission tracking failed:", e)
     try:
         import alerts
         alerts.auto_post_result(jid)          # only does anything for automatic posts

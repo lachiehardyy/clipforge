@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { copyText } from '../services/format';
-import type { Caption, Clip, Connection, Publish } from '../types';
+import type { Caption, Clip, Connection, Publish, Submission } from '../types';
+import { SubmitToRewards } from './campaignParts';
 import { Button, Check, Chip, Collapse, ErrorText, Field, Input, LinkButton, Modal, Muted, Select, Textarea } from './ui';
 
 export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: Caption | null; onClose: () => void }) {
@@ -18,6 +19,7 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
   const [mode, setMode] = useState('manual_review');
   const [approve, setApprove] = useState(false), [repost, setRepost] = useState(false), [dupe, setDupe] = useState(false);
   const [postUrl, setPostUrl] = useState('');
+  const [toSubmit, setToSubmit] = useState<Submission[]>([]);
   const timer = useRef<number>(undefined);
   useEffect(() => {
     api('/api/publishing').then(r => setMode(r.mode)).catch(() => {});
@@ -64,7 +66,8 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
           <li><Button size="sm" onClick={async () => toast((await copyText(text())) ? what + ' copied' : 'Could not copy')}>Copy {what.toLowerCase()}</Button></li>
           <li><Button size="sm" onClick={() => window.open(url, '_blank', 'noopener')}>Open {label} upload page</Button> then pick the downloaded file and paste.</li>
           <li><div className="flex flex-wrap items-center gap-2"><Input className="h-8 min-w-[220px] flex-1" value={postUrl} onChange={e => setPostUrl(e.target.value)} placeholder="Link to your post (optional)" />
-            <Button size="sm" onClick={async () => { try { await api(`/api/clips/${clip.id}/manual-publish`, { method: 'POST', body: { platform: p, url: postUrl.trim() } }); toast('Noted as posted by hand.'); } catch (ex) { toast((ex as Error).message, true); } }}>I posted it</Button></div></li>
+            <Button size="sm" onClick={async () => { try { const r = await api<{ to_submit?: Submission[] }>(`/api/clips/${clip.id}/manual-publish`, { method: 'POST', body: { platform: p, url: postUrl.trim() } }); setToSubmit(prev => [...prev.filter(x => x.platform !== p), ...(r.to_submit || []).filter(x => x.platform === p)]); toast('Noted as posted by hand.'); } catch (ex) { toast((ex as Error).message, true); } }}>I posted it</Button></div></li>
+          {toSubmit.filter(x => x.platform === p).map(sub => <li key={sub.id} className="list-none"><SubmitToRewards s={sub} onDone={() => setToSubmit(prev => prev.filter(x => x.id !== sub.id))} /></li>)}
         </ol>
       </div>
     </Collapse>

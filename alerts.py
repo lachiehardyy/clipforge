@@ -114,14 +114,16 @@ def disconnect_bark(user_id):
     db.set_setting(user_id, "phone_app", "ntfy")
 
 
-def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait=False):
+def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait=False, copy=""):
     """Send one alert. Returns (ok, error text). Never raises. Does nothing unless phone alerts are switched on,
-    except when wait=True (the "Send a test alert" button), which also reports what went wrong."""
+    except when wait=True (the "Send a test alert" button), which also reports what went wrong.
+    click: the page opened when the alert is tapped. copy: text the alert puts on the phone's clipboard (Bark only;
+    long-press the alert and pick Copy if iOS didn't copy it by itself)."""
     st = st or db.get_settings(user_id)
     if st.get("phone_alerts") != "1" and not wait:
         return False, "Phone alerts are off."
     if app_in_use(st) == "bark":
-        return _push_bark(st, title, message, click, priority, wait)
+        return _push_bark(st, title, message, click, priority, wait, copy)
     topic = st.get("ntfy_topic")
     if not topic:
         return False, "Phone alerts are off."
@@ -145,7 +147,7 @@ def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait
     return True, ""
 
 
-def _push_bark(st, title, message, click, priority, wait):
+def _push_bark(st, title, message, click, priority, wait, copy=""):
     srv = (st.get("bark_server") or BARK_SERVER).rstrip("/")
     if not srv.startswith(("https://", "http://")):
         srv = BARK_SERVER
@@ -155,6 +157,9 @@ def _push_bark(st, title, message, click, priority, wait):
                "level": "timeSensitive" if int(priority) >= 4 else "active"}
     if click and click.startswith(("https://", "http://")):
         payload["url"] = click
+    if copy:
+        payload["copy"] = copy[:1000]
+        payload["autoCopy"] = "1"
 
     def send():
         try:
@@ -202,6 +207,7 @@ def auto_post_result(job_id):
     import publish
     import time
     plat = publish.PLATFORMS.get(j["platform"], {}).get("label", j["platform"])
+    click = copy = ""
     name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
     st = db.get_settings(j["user_id"])
     if j["status"] == "done":
@@ -212,6 +218,16 @@ def auto_post_result(job_id):
         if j["platform"] == "youtube":
             msg += "\nIt's waiting in Post by hand for TikTok and Instagram."
         tags, prio = ["tada"], 3
+        sub = submit_info(j["user_id"], j["clip_id"], j["platform"])
+        if sub:
+            click, copy = sub["submit_page"] or "", sub["post_url"] or ""
+            msg += f"\nSubmit it to '{sub['campaign']}' now: tap this alert to open the submit page"
+            if copy and app_in_use(st) == "bark":
+                msg += " (the post link is copied, or long-press this alert and pick Copy)."
+            elif copy:
+                msg += f".\nPost link: {copy}"
+            else:
+                msg += "."
         text = f"Posted '{name}' to {plat} automatically (campaign automation)."
     else:
         title = f"Automatic post to {plat} failed"
@@ -220,7 +236,19 @@ def auto_post_result(job_id):
         text = f"Automatic post of '{name}' to {plat} failed: {(j.get('message') or '')[:160]}"
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
-    push(j["user_id"], title, msg, click=j.get("url") or "", tags=tags, priority=prio, st=st)
+    push(j["user_id"], title, msg, click=click or j.get("url") or "", tags=tags, priority=prio, st=st, copy=copy)
+
+
+def submit_info(user_id, clip_id, platform):
+    """The campaign submission waiting for this post, if the clip came from a campaign (else None)."""
+    try:
+        import campaigns
+        for s in campaigns.waiting_for_clip(user_id, clip_id):
+            if s["platform"] == platform:
+                return s
+    except Exception:
+        pass
+    return None
 
 
 def today_count(user_id):
