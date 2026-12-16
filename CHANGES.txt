@@ -1,3 +1,7 @@
+2026-12-16 15 - Split screen picks the streamer's face cam, not a face on screen.
+- When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
+- Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
+
 2026-12-16 14 - Hooks and captions no longer come out broken up like "W he re 's t he b ri de ?".
 - For a YouTube video in Chinese, ClipForge reads YouTube's English captions instead of listening. YouTube times those captions a few letters at a time ("W", "he", "re"), and ClipForge was treating every few letters as a word, so the pieces ended up in the hook, the caption and the words burned onto the clip. They're now read as whole words. The speech-to-text had the same weakness for these languages and is fixed too.
 - Clips already in your Review Queue that had this problem have their words read again, get a new hook and caption, and are made again once, automatically. Right now that's one clip (the China wedding IRL stream).

@@ -705,7 +705,8 @@ def fix_short_review_clips(render=True):
 
 
 FRAMING_KEY = "framing_version"
-FRAMING_VERSION = "2"      # bump when auto framing changes: Review Queue clips on auto are framed again
+FRAMING_VERSION = "3"      # bump when auto framing changes: Review Queue clips on auto are framed again
+FRAMING_ONLY = {"3": "split"}   # a version that only changes one kind of framing redoes only clips framed that way
 
 
 def reframe_review_clips():
@@ -713,8 +714,12 @@ def reframe_review_clips():
     users = db.q("SELECT id FROM users")
     if users and all(db.get_settings(u["id"]).get(FRAMING_KEY) == FRAMING_VERSION for u in users):
         return []
-    rows = db.q("SELECT id FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
+    rows = db.q("SELECT id, used FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
                 "AND cleared IS NULL AND (layout IS NULL OR layout='auto') ORDER BY score DESC, id DESC")
+    have = {str(db.get_settings(u["id"]).get(FRAMING_KEY) or "") for u in users}
+    only = FRAMING_ONLY.get(FRAMING_VERSION)
+    if only and have == {str(int(FRAMING_VERSION) - 1)}:      # the last version's redo already ran: just these
+        rows = [r for r in rows if r.get("used") in (None, only)]
     ids = []
     for r in rows:
         try:
