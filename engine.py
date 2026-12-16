@@ -350,21 +350,43 @@ def _load_model(size, device, progress):
     return m
 
 
+# Scripts written without spaces between words. Whisper hands these back one piece at a time, and that is right for them.
+_NOSPACE_RE = re.compile(r"[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3100-\u312F\u3400-\u4DBF"
+                         r"\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F]")
+
+
+def join_pieces(pieces):
+    """Whisper's words as written, (text, start, end) with their leading space kept, made into whole words.
+    For some languages (Chinese, Japanese, Thai...) Whisper gives one piece per token instead of one per word, and when
+    such a stream has English in it the pieces are bits of words: "W", "he", "re", "'s". A piece with no space in
+    front of it belongs to the word before it, unless either side is in a script that has no spaces at all."""
+    out = []
+    for raw, s, e in pieces:
+        raw = str(raw or "")
+        t = raw.strip()
+        if not t:
+            continue
+        if out and raw[:1] not in (" ", "\t", "\n") and not _NOSPACE_RE.search(t[0]) \
+                and not _NOSPACE_RE.search(out[-1][0][-1]):
+            out[-1] = (out[-1][0] + t, out[-1][1], float(e))
+        else:
+            out.append((t, float(s), float(e)))
+    return out
+
+
 def _collect(segments, length_s, on_frac):
     out = []
-    for seg in segments:
-        for w in seg.words or []:
-            t = w.word.strip()
-            if t:
-                out.append((t, float(w.start), float(w.end)))
+    for seg in segments:          # pieces only join up inside one segment
+        out += join_pieces([(w.word, w.start, w.end) for w in seg.words or []])
         on_frac(min(seg.end / max(length_s, 1.0), 1.0))
     return out
 
 
-def _transcribe_chunk(model, audio, language, on_frac):
+def _transcribe_chunk(model, audio, language, on_frac, task="transcribe"):
     """Fast path first (batched, greedy decoding); on any problem, redo this piece the plain way."""
     length_s = len(audio) / 16000.0
-    kw = dict(word_timestamps=True, language=language, beam_size=1, condition_on_previous_text=False, temperature=0.0)
+    kw = dict(word_timestamps=True, language=language, beam_size=1, condition_on_previous_text=False, temperature=0.0,
+              task=task)
     if _state["batched_ok"]:
         try:
             from faster_whisper import BatchedInferencePipeline
@@ -396,30 +418,40 @@ def _mlx_ok():
         return False
 
 
-def _transcribe_mlx(wav, model_size, language, offset, progress):
+def _transcribe_mlx(wav, model_size, language, offset, progress, english=False):
     """Apple Silicon GPU transcription with MLX Whisper (only when the mlx-whisper package is installed)."""
     import mlx_whisper
     if progress:
         progress(0.05, "Transcribing on the Apple chip (MLX)…")
-    r = mlx_whisper.transcribe(str(wav), path_or_hf_repo=MLX_REPOS.get(model_size or "small", MLX_REPOS["small"]),
-                               word_timestamps=True, language=language or None)
+    repo = MLX_REPOS.get(model_size or "small", MLX_REPOS["small"])
+    r = mlx_whisper.transcribe(str(wav), path_or_hf_repo=repo, word_timestamps=True, language=language or None)
+    if english and (r.get("language") or language or "en") != "en":      # not English: the words in English instead
+        if progress:
+            progress(0.5, "Translating the speech into English…")
+        r = {**mlx_whisper.transcribe(str(wav), path_or_hf_repo=repo, word_timestamps=True, task="translate",
+                                      language=r.get("language") or language), "language": r.get("language") or language}
     words = []
     for seg in r.get("segments") or []:
-        for w in seg.get("words") or []:
-            t = str(w.get("word", "")).strip()
-            if t:
-                words.append({"w": t, "s": round(float(w["start"]) + offset, 2), "e": round(float(w["end"]) + offset, 2)})
+        for t, s, e in join_pieces([(w.get("word", ""), w["start"], w["end"]) for w in seg.get("words") or []]):
+            words.append({"w": t, "s": round(s + offset, 2), "e": round(e + offset, 2)})
     if progress:
         progress(1.0, "Transcribing… 100%")
     return words, r.get("language") or language
 
 
-def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
-    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times.
-    Uses MLX Whisper on Apple Silicon when it is installed (falls back to faster-whisper if it fails)."""
+def wants_english(st):
+    """Settings: speech in other languages is turned into English words (on unless switched off)."""
+    return str((st or {}).get("english_words", "1")) != "0"
+
+
+def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
+    """Return (words, language). words = [{"w","s","e"}] with absolute (offset-adjusted) times; language is the one
+    spoken. english=True: speech in another language comes back translated into English words (Whisper's translate
+    task), so hooks, captions and burned-in words are English. Uses MLX Whisper on Apple Silicon when it is installed
+    (falls back to faster-whisper if it fails)."""
     if _mlx_ok():
         try:
-            return _transcribe_mlx(wav, model_size, language, offset, progress)
+            return _transcribe_mlx(wav, model_size, language, offset, progress, english)
         except Exception:
             import traceback
             traceback.print_exc()
@@ -432,6 +464,7 @@ def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progr
     length = _wav_seconds(wav)
     starts = [float(s) for s in range(0, max(int(length), 1), CHUNK_S)]
     words, lang = [], language or None
+    task = "translate" if english and lang and lang != "en" else "transcribe"
     for k, cs in enumerate(starts):
         ce = min(cs + CHUNK_S, length)
         last = k == len(starts) - 1
@@ -445,8 +478,11 @@ def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progr
                 done = min((a0 + f * (a1 - a0)) / max(length, 1.0), 1.0)
                 progress(done, f"Transcribing… {int(100 * done)}%")
 
-        got, det = _transcribe_chunk(model, audio, lang, on_frac)
+        got, det = _transcribe_chunk(model, audio, lang, on_frac, task)
         lang = lang or det           # detect the language once, then reuse it for the other pieces
+        if english and task == "transcribe" and lang and lang != "en":
+            task = "translate"       # not English: this piece again, and the rest, as English words
+            got, _ = _transcribe_chunk(model, audio, lang, on_frac, task)
         for t, s, e in got:
             abs_s = a0 + s
             if abs_s >= cs and (last or abs_s < ce):

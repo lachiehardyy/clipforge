@@ -48,7 +48,7 @@ def rig_words(a, b, base):
 CURRENT = {"base": None}
 
 
-def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
+def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
     """For the clipper's cut projects: offset is in cut time; the cut started at CURRENT["base"] in the rig."""
     n = engine._wav_seconds(wav)
     base = CURRENT["base"] or 0.0

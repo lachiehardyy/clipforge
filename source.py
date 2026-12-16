@@ -180,7 +180,18 @@ def _norm_format(f, info):
             "video": vc not in (None, "none"),
             "audio": ac != "none" and (ac is not None or vc not in (None, "none")),
             "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm")),
-            "filesize": f.get("filesize")}
+            "filesize": f.get("filesize"), "dub": _is_dub(f), "lp": f.get("language_preference") or 0}
+
+
+def _is_dub(f):
+    """True for an audio track that isn't the original: YouTube's automatic AI dubs (e.g. Italian over a Mandarin and
+    English stream) and other dubbed or described tracks. yt-dlp marks the original with language_preference 10."""
+    note = " ".join(str(f.get(k) or "") for k in ("format_note", "format")).lower()
+    url = str(f.get("url") or "").lower()
+    if "dubbed" in note or "descri" in note or "acont%3ddubbed" in url or "acont=dubbed" in url:
+        return True
+    lp = f.get("language_preference")
+    return "maybe" if isinstance(lp, (int, float)) and lp < 0 and "original" not in note else False
 
 
 def choose_formats(fmts, max_height=1080):
@@ -189,6 +200,14 @@ def choose_formats(fmts, max_height=1080):
     fmts = [f for f in fmts if f.get("url") and not f.get("drm") and f["protocol"] in ("hls", "http")]
     if not fmts:
         return {}
+    # never listen to (or post) a dubbed track. "maybe": a track yt-dlp ranks below the original/default one, which
+    # only counts as a dub when the video does have an original or default track.
+    marked = any(f["audio"] and f.get("dub") is False and f.get("lp", 0) >= 5 for f in fmts) or \
+        any(f["audio"] and f.get("dub") is True for f in fmts)
+    if marked:
+        clean = [f for f in fmts if not (f["audio"] and f.get("dub"))]
+        if any(f["audio"] for f in clean):
+            fmts = clean
     with_audio = [f for f in fmts if f["audio"]]
     audio = min(with_audio, key=lambda f: (f["video"], f["tbr"] or 1e9, f.get("height") or 0), default=None)
     vids = [f for f in fmts if f["video"]]
@@ -1068,7 +1087,10 @@ def _caption_urls(d):
 
 
 def captions_to_words(json3):
-    """YouTube json3 captions -> [{"w","s","e"}] (word timing when given, otherwise spread over the line)."""
+    """YouTube json3 captions -> [{"w","s","e"}] (word timing when given, otherwise spread over the line).
+    A line's pieces are joined as written before it is split into words: for captions translated from Chinese (and
+    some others) YouTube times every 1-3 letters separately ("W", "he", "re", "'s"), and only the spaces in the joined
+    line say where the words are. A word starts at the time of the piece its first letter is in."""
     words = []
     for ev in json3.get("events", []):
         segs = ev.get("segs")
@@ -1076,15 +1098,15 @@ def captions_to_words(json3):
             continue
         t0 = ev.get("tStartMs", 0) / 1000.0
         d = ev.get("dDurationMs", 0) / 1000.0
-        toks = []
+        line, at = "", []                 # the joined line, and the time of each of its characters
         for s in segs:
-            w = (s.get("utf8") or "").replace("\n", " ").strip()
-            if w:
-                toks.append((w, t0 + s.get("tOffsetMs", 0) / 1000.0))
+            u = (s.get("utf8") or "").replace("\n", " ")
+            line += u
+            at += [t0 + s.get("tOffsetMs", 0) / 1000.0] * len(u)
+        toks = [(m.group(), at[m.start()]) for m in re.finditer(r"\S+", line)]
         for i, (w, ts) in enumerate(toks):
             nxt = toks[i + 1][1] if i + 1 < len(toks) else t0 + d
-            for k, part in enumerate(w.split()):
-                words.append({"w": part, "s": round(ts, 2), "e": round(max(ts + 0.05, min(nxt, ts + 0.6)), 2)})
+            words.append({"w": w, "s": round(ts, 2), "e": round(max(ts + 0.05, min(nxt, ts + 0.6)), 2)})
     words.sort(key=lambda x: x["s"])
     return words
 
