@@ -158,3 +158,13 @@ def test_review_queue_clips_are_recut_once(client):
     assert pipeline.payoff_protect(c)
     assert db.get_clip(done)["t1"] == q["e"]
     assert pipeline.recut_review_clips() == []            # once only
+
+
+def test_a_pause_in_the_middle_of_a_sentence_is_not_an_ending():
+    ws = script(FILLER + [("It's the worst slot of all time, there's no way bro one", 5.0),
+                          ("more spin please bro.", 0.8), ("I'm begging you.", 1.0)] + FILLER)
+    one = next(w for w in ws if w["w"] == "one")
+    spin = next(w for w in ws if w["w"] == "bro.")
+    assert not cutpoints.is_clean(ws, one["e"] - 21, one["e"])
+    r = cutpoints.finalize(one["e"] - 21, one["e"], ws, 20, 60)
+    assert r["end"] >= spin["e"] - 0.01

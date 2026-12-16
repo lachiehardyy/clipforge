@@ -1,3 +1,7 @@
+2026-12-16 10 - Fewer clips stopping mid-sentence when the streamer pauses.
+- When a streamer stops for a few seconds in the middle of a sentence ("there's no way bro one ... more"), the clip now keeps going to the end of the sentence instead of stopping in the pause.
+- Only the clips in your Review Queue that still end like this are made again (about 4); everything else stays as it is.
+
 2026-12-16 09 - Trim clips yourself in the Review Queue, and ClipForge learns from your trims.
 - New "Trim start / end" button in the Review Queue. It shows the footage around the clip (45 seconds either side) with what's said, and you drag the start and end, press I / O to cut where it's playing, or click a word to play from it.
 - Nothing is re-rendered while you trim: the preview just plays from your new start to your new end straight away. The clip is made once, when you press "Approve with this cut" (or "Save cut, decide later").
