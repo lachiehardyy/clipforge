@@ -1,3 +1,9 @@
+2026-12-16 12 - Your Review Queue only shows clips at your quality bar or above, and at most 3 per stream.
+- The score you see on a clip is now the one checked against your quality bar. Before, the bar checked an earlier estimate and the clip was rated again after its final cut, so a clip could clear the bar at 80 and then show up rated 65. A clip rated under your bar after its final cut is no longer made at all.
+- Each stream or video gives at most 3 clips (Settings > Clip production). A stream only gets more for clips rated 90 or higher, and then at most 2 more. Clips you've approved count towards the 3.
+- The queue applies the same rules to clips already in it, so streams from before the 3-per-stream limit (one had 40 clips) now show just their best 3. The rest aren't deleted: find them in the Library under Show > Held back.
+- Moments you add yourself from the rejected list still always become clips.
+
 2026-12-16 10 - Fewer clips stopping mid-sentence when the streamer pauses.
 - When a streamer stops for a few seconds in the middle of a sentence ("there's no way bro one ... more"), the clip now keeps going to the end of the sentence instead of stopping in the pause.
 - Only the clips in your Review Queue that still end like this are made again (about 4); everything else stays as it is.

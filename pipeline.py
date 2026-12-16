@@ -475,6 +475,14 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
     if not n:
         picks = scoring.auto_select(picks, r1 - r0)
     picks.sort(key=lambda c: c["total"], reverse=True)
+    if not n:          # only the very best of each video, as for streams (Settings > Clip production)
+        import queuerules
+        cap = queuerules.limits(st)[1]
+        kept = []
+        for c in picks:
+            if not queuerules.over_cap(len(kept), c["total"], cap):
+                kept.append(c)
+        picks = kept
     return picks
 
 
@@ -492,11 +500,16 @@ def clip_length_limits(opts, st):
     return lo, hi
 
 
-def _create_clips(pid, picks, opts, base_idx):
+def _create_clips(pid, picks, opts, base_idx, gate=True):
+    """Clip rows for the picked moments. With gate (always, unless you made the clip yourself from a rejected moment),
+    a moment whose verdict after the final cut is under your quality bar is not made at all: that verdict is the score
+    you see, so nothing under the bar reaches the Review Queue."""
     ids = []
     prow = db.get_project(pid) or {}
     uid = prow.get("user_id") or 0
     st = db.get_settings(uid)
+    import queuerules
+    bar = queuerules.limits(st)[0] if gate else None
     ctx = rules.context_for_project(prow) if prow else {}
     pkey = clip_profiles.resolve(opts, ctx.get("creator"), ctx.get("campaign"))
     lo, hi = clip_length_limits(opts, st)
@@ -515,7 +528,8 @@ def _create_clips(pid, picks, opts, base_idx):
     allw = None
     import trimlearn
     ask = cut_ask(st)
-    for i, c in enumerate(picks, base_idx + 1):
+    i = base_idx
+    for c in picks:
         # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
         # length is a hard rule (widened in whole sentences, never shipped short)
         if allw is None:
@@ -539,6 +553,13 @@ def _create_clips(pid, picks, opts, base_idx):
         except Exception:
             traceback.print_exc()
             jd = None
+        final = jd["total"] if jd else c["total"]
+        if bar is not None and final is not None and final < bar:
+            if c.get("candidate_id"):
+                db.update("candidates", c["candidate_id"], status="rejected",
+                          reason=f"Rated {final} after the final cut, under your quality bar ({bar})")
+            continue
+        i += 1
         # the on-screen hook and the post caption are written together, by the local AI when there is one
         cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx)
         cards = []
@@ -551,11 +572,14 @@ def _create_clips(pid, picks, opts, base_idx):
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
             "captions, status, created, cards, judge, cap_style, cap_size, dead_air) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (pid, i, c["start"], c["end"], title, jd["total"] if jd else c["total"], json.dumps(c["subs"]),
+            (pid, i, c["start"], c["end"], title, final, json.dumps(c["subs"]),
              json.dumps(c["reasons"] + [("⚠ " + f) for f in c.get("flags", [])]), c["text"],
              layout, 1 if opts.get("captions", True) else 0, "queued", time.time(), json.dumps(cards),
              json.dumps(jd) if jd else None, style, cap_size, 1 if opts.get("dead_air", True) else 0)))
         db.update("clips", ids[-1], cap=json.dumps(cap))
+        if c.get("candidate_id"):
+            db.update("clips", ids[-1], candidate_id=c["candidate_id"])
+            db.update("candidates", c["candidate_id"], clip_id=ids[-1])
     return ids
 
 
