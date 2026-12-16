@@ -1,12 +1,16 @@
 """The "Post by hand" page: every clip that went up on YouTube waits here for TikTok and Instagram, so you can download it,
 copy its caption and post it yourself in those apps (no TikTok or Instagram connection needed).
 
+A clip from a campaign also stays here until its posts are submitted to the campaign ("Submit to Content Rewards":
+copies the post link and opens the campaign's submit page; you paste it there yourself).
+
 A platform is finished for a clip once it has a posted job there (by hand, or by an upload if you ever connect it),
 or you pressed "Skip".
 """
 import json
 import time
 
+import campaigns
 import db
 
 PLATFORMS = (("tiktok", "TikTok", "https://www.tiktok.com/upload"),
@@ -31,6 +35,12 @@ def items(user_id, include_done=False, limit=200):
     rows = db.q("SELECT clip_id, MAX(created) AS yt_at, MAX(url) AS yt_url FROM publishes WHERE user_id=? "
                 "AND platform='youtube' AND status='done' GROUP BY clip_id ORDER BY yt_at DESC LIMIT ?",
                 (user_id, limit))
+    seen = {r["clip_id"] for r in rows}
+    # campaign posts still to submit (e.g. posted to TikTok first) show here too, even before YouTube
+    rows = list(rows) + [{"clip_id": r["clip_id"], "yt_at": r["posted_at"], "yt_url": None, "off_yt": 1} for r in
+                         db.q("SELECT clip_id, MAX(posted_at) AS posted_at FROM submissions WHERE user_id=? AND "
+                              "status='posted' AND clip_id IS NOT NULL GROUP BY clip_id", (user_id,))
+                         if r["clip_id"] not in seen]
     out = []
     for r in rows:
         c = db.get_clip(r["clip_id"], user_id)
@@ -41,13 +51,14 @@ def items(user_id, include_done=False, limit=200):
             s = _status(user_id, c["id"], key)
             plats[key] = {"label": label, "upload_url": url, "state": (s["status"] if s else "todo"),
                           "url": s["url"] if s else None, "at": s["created"] if s else None}
-        todo = any(p["state"] == "todo" for p in plats.values())
+        to_submit = campaigns.waiting_for_clip(user_id, c["id"])
+        todo = any(p["state"] == "todo" for p in plats.values()) or bool(to_submit)
         if not todo and not include_done:
             continue
         main, tags, full = caption_text(c)
         out.append({"clip_id": c["id"], "title": c["title"], "has_thumb": bool(c.get("thumb")),
-                    "youtube_url": r["yt_url"], "youtube_at": r["yt_at"], "caption": main, "tags": tags,
-                    "caption_full": full, "platforms": plats, "todo": todo,
+                    "youtube_url": r["yt_url"], "youtube_at": r["yt_at"], "on_youtube": not r.get("off_yt"), "caption": main, "tags": tags,
+                    "caption_full": full, "platforms": plats, "todo": todo, "to_submit": to_submit,
                     "download": f"/media/clip/{c['id']}?dl=1"})
     return out
 
@@ -73,3 +84,5 @@ def mark(user_id, clip_id, platform, action, url=""):
     db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, message, created, mode, updated) "
          "VALUES(?,?,?,?,?,?,?,?,?)", (clip_id, user_id, platform, status, url or None, msg, time.time(), "by_hand",
                                        time.time()))
+    if action == "posted":
+        campaigns.on_posted(user_id, clip_id, platform, url)

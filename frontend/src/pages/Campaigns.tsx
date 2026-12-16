@@ -9,7 +9,7 @@ import type { BriefAnalysis, Campaign, Creator, Lookups, Watermark } from '../ty
 import { Submissions, Matches } from '../components/campaignParts';
 import { ProfileLibrary } from './ClipProfiles';
 
-const blank: Partial<Campaign> = { name: '', url: '', start_date: '', end_date: '', platforms: '', min_len: 0, max_len: 0, attribution: '', hashtags: '', editing: '', restrictions: '', instructions: '', active: 1, creators: [] };
+const blank: Partial<Campaign> = { name: '', url: '', submit_url: '', start_date: '', end_date: '', platforms: '', min_len: 0, max_len: 0, attribution: '', hashtags: '', editing: '', restrictions: '', instructions: '', active: 1, creators: [] };
 
 function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Lookups; creators: Creator[]; reload: () => void }) {
   const toast = useToast();
@@ -17,7 +17,7 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   const [f, setF] = useState<Record<string, string>>(() => {
     const x = { ...blank, ...(c || {}) } as Record<string, unknown>;
     return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id', 'clip_profile',
-      'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief']
+      'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief', 'submit_url']
       .map(k => [k, x[k] == null || x[k] === 0 ? '' : String(x[k])]));
   });
   const [mine, setMine] = useState<number[]>((c?.creators || []).map(x => x.id));
@@ -47,6 +47,7 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 md:grid-cols-2"><Field label="Campaign name"><Input value={f.name} maxLength={120} onChange={set('name')} placeholder="e.g. Creator X – Content Rewards" /></Field><Field label="Campaign link"><Input type="url" value={f.url} onChange={set('url')} placeholder="Link to the campaign page" /></Field></div>
+      <Field label="Submit page" hint="(where you paste your post link, e.g. the campaign on Whop. Empty = the campaign link)"><Input type="url" value={f.submit_url} onChange={set('submit_url')} placeholder="https://whop.com/… (the page with the Submit button)" /></Field>
       <div className="grid gap-3 md:grid-cols-4"><Field label="Starts"><Input type="date" value={f.start_date} onChange={set('start_date')} /></Field><Field label="Deadline / ends"><Input type="date" value={f.end_date} onChange={set('end_date')} /></Field>
         <Field label="Eligible platforms"><Input value={f.platforms} onChange={set('platforms')} placeholder="TikTok, YouTube Shorts (empty = any)" /></Field>
         <Field label="Clip length (s)"><div className="flex items-center gap-2"><Input type="number" min={0} max={600} value={f.min_len} onChange={set('min_len')} placeholder="min" /><Input type="number" min={0} max={600} value={f.max_len} onChange={set('max_len')} placeholder="max" /></div></Field></div>

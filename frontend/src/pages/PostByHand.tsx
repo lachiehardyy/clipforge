@@ -5,9 +5,11 @@ import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { ago, copyText } from '../services/format';
+import { SubmitToRewards } from '../components/campaignParts';
+import type { Submission } from '../types';
 
 type Plat = { label: string; upload_url: string; state: 'todo' | 'done' | 'skipped'; url: string | null; at: number | null };
-type Item = { clip_id: number; title: string; has_thumb: boolean; youtube_url: string | null; youtube_at: number; caption: string; tags: string; caption_full: string; platforms: Record<string, Plat>; todo: boolean; download: string };
+type Item = { clip_id: number; title: string; has_thumb: boolean; youtube_url: string | null; youtube_at: number; caption: string; tags: string; caption_full: string; platforms: Record<string, Plat>; todo: boolean; download: string; on_youtube: boolean; to_submit: Submission[] };
 
 function PlatRow({ it, k, p, reload }: { it: Item; k: string; p: Plat; reload: () => void }) {
   const toast = useToast();
@@ -39,7 +41,7 @@ export default function PostByHand() {
   const copy = async (t: string, what: string) => toast((await copyText(t)) ? `${what} copied` : 'Could not copy', false);
   return (
     <>
-      <PageHeader title="Post by hand" sub="Every clip that goes up on YouTube waits here for TikTok and Instagram. Download it, copy the caption, post it in the app, then tick it off. No TikTok or Instagram connection needed." />
+      <PageHeader title="Post by hand" sub="Every clip that goes up on YouTube waits here for TikTok and Instagram. Download it, copy the caption, post it in the app, then tick it off. Campaign clips also wait here to be submitted: “Submit to Content Rewards” copies the post link and opens the campaign’s submit page." />
       <div className="mb-4 flex flex-wrap items-center gap-4">
         <Check checked={showDone} onChange={setShowDone}>Show finished ones too</Check>
         <Muted className="flex items-center gap-1.5"><Smartphone className="size-4" />Posting from your phone? AirDrop the downloaded file to it (it lands in Photos), and copy the caption into Notes or a message to yourself.</Muted>
@@ -51,9 +53,10 @@ export default function PostByHand() {
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <a href={'#/clip/' + it.clip_id} className="min-w-0 flex-1 truncate text-[15px] font-semibold text-white hover:text-brand-300">{it.title || 'Clip ' + it.clip_id}</a>
-                <span className="text-[12.5px] text-zinc-500">on YouTube {ago(it.youtube_at)}</span>
+                <span className="text-[12.5px] text-zinc-500">{it.on_youtube ? 'on YouTube' : 'posted'} {ago(it.youtube_at)}</span>
                 {it.youtube_url && <a className="text-[12.5px] text-brand-300" href={it.youtube_url} target="_blank" rel="noopener">View</a>}
               </div>
+              {it.to_submit.map(sub => <SubmitToRewards key={sub.id} s={sub} onDone={d.reload} />)}
               <div className="flex flex-wrap gap-2">
                 <LinkButton size="sm" variant="primary" href={it.download} download><Download className="size-3.5" />Download video</LinkButton>
                 <Button size="sm" onClick={() => copy(it.caption_full, 'Caption and hashtags')}><Copy className="size-3.5" />Copy caption + hashtags</Button>

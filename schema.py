@@ -113,6 +113,11 @@ def _m10_live_watch():
                                 ("cuts", "INTEGER DEFAULT 0")))
 
 
+def _m11_submit_page():
+    """Each campaign's own submit page (e.g. the Content Rewards campaign on Whop), opened by "Submit to Content Rewards"."""
+    _add_cols("campaigns", (("submit_url", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -120,7 +125,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles),
               (7, "remember when each creator was last live", _m7_live_seen),
               (8, "your own instructions per clip profile", _m8_clip_profile_notes),
-              (9, "stricter quality bar", _m9_stricter), (10, "watch creators live", _m10_live_watch)]
+              (9, "stricter quality bar", _m9_stricter), (10, "watch creators live", _m10_live_watch),
+              (11, "submit page per campaign", _m11_submit_page)]
 
 
 def migrate():
