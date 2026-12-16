@@ -1320,7 +1320,7 @@ def _json(v, default=None):
         return default
 
 
-HOOKS_VERSION = "3"     # bump to rewrite the hooks and captions of clips still waiting in the Review Queue
+HOOKS_VERSION = "4"     # bump to rewrite the hooks and captions of clips still waiting in the Review Queue
 
 
 # While clips already in the Review Queue are being redone (new hooks, captions, re-renders), ClipForge holds off

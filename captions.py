@@ -292,42 +292,75 @@ def _clean_hook(s):
     return _words_trim(s, 10)
 
 
-EXAMPLES = """Example 1
+# Lachie's own caption brief (2026-12-16), used as the AI's instructions. The JSON reply format and the clip's
+# transcript are added after it.
+CAPTION_BRIEF = """CLIPFORGE – VIRAL CAPTION GENERATOR
+You are an expert short-form content caption writer specialising in viral TikTok, YouTube Shorts and Instagram Reels.
+Your job is to create short, catchy, engaging captions that make people stop scrolling and want to watch the video.
+
+Understand the content
+Analyse what is happening in the clip before writing. Identify the funniest, most shocking, relatable, unexpected or interesting moment.
+Do not simply describe the video. Find the most entertaining angle and turn it into a caption.
+
+Adapt to different creators and content
+- Streamers (Kai Cenat, IShowSpeed, Adin Ross, etc.): Focus on funny reactions, chaotic moments, outrageous statements, arguments, embarrassing situations and unexpected interactions.
+- Podcasts: Focus on funny stories, relatable situations, controversial opinions, unexpected confessions and interesting conversations.
+- Gaming: Focus on hilarious fails, rage, unbelievable moments, funny reactions and unexpected outcomes.
+- IRL content: Focus on awkward interactions, funny encounters, unexpected conversations and social situations.
+Adapt the language and style to the creator and the actual moment. Do not force the same caption style onto every video.
+
+Caption rules
+- Ideally 4–10 words.
+- Make captions punchy, natural and conversational.
+- Use Gen Z / internet language where appropriate.
+- Use emojis strategically (💀😭😂🤣).
+- Create curiosity without giving away the entire punchline.
+- Avoid generic, boring or overly professional captions.
+- Avoid repetitive sentence structures.
+- Never invent or exaggerate events that aren't in the clip.
+- Make every caption feel like it belongs on a viral clipping account.
+
+Output
+Generate 10 different caption options for every clip.
+Include a mixture of: funny captions, curiosity-driven captions, relatable captions, reaction-based captions, unexpected/shocking captions, and drama-based captions where appropriate.
+Make the options genuinely different, not just slight rewordings.
+Highlight your strongest 3 recommendations and identify the single best caption.
+Remember: The goal is to make someone scrolling stop and watch. Write like a successful viral clipping account, not an AI social media manager."""
+
+KINDS = ["funny", "curiosity", "relatable", "reaction", "shocking", "drama"]
+
+EXAMPLE = """Example
 Transcript: are two sides of the same coin. Come on. Stay away, bro. Dude, I busted my lip. That shit hurt. Oh God, I almost got knocked out. My chat generally got scared when you showed up on screen. They thought I was getting robbed for real. They like, oh my God, there's a monster outside. The Grinch is outside.
-{"what_happens": "Someone in a Grinch costume turned up on stream, there was a scuffle, and chat thought the streamer was really being robbed.", "hook": "Chat thought bro was getting robbed 💀", "main": "Chat really thought bro was getting robbed 💀 wait till you see who it was", "funny": "The Grinch said not today 💀", "curious": "Why was chat this scared? 👀", "niche": "irl"}
-
-Example 2
-Transcript: okay so I'm long from here, stop loss is under the low. Chat is saying I'm cooked. Bro just wait. Wait. There it goes, there it goes! Up four grand, I told you, I told you chat.
-{"what_happens": "Chat said the streamer's trade was doomed, then it went up four grand.", "hook": "Chat said bro was cooked… 📈", "main": "Chat said he was cooked… then this happened 📈", "funny": "\\"I told you chat\\" 😭", "curious": "Was chat right? Watch till the end 👀", "niche": "trading"}
-
-Example 3
-Transcript: one HP, one HP, no no no. He's behind me. Don't push, don't push. Oh my god! Oh my god! I'm shaking bro.
-{"what_happens": "The streamer was on one HP with an enemy behind him and somehow survived.", "hook": "1 HP and chat already said GG 😭", "main": "1 HP and chat already said GG 💀 watch what bro does", "funny": "Bro's hands were shaking 😭", "curious": "How did he even survive this? 👀", "niche": "gaming"}
+{"what_happens": "Someone in a Grinch costume turned up on stream, there was a scuffle, and chat thought the streamer was really being robbed.",
+ "options": [{"text": "Chat thought bro was getting robbed 💀", "kind": "reaction"},
+  {"text": "The Grinch said not today 😭", "kind": "funny"},
+  {"text": "Why was chat this scared? 👀", "kind": "curiosity"},
+  {"text": "Bro busted his lip for content 💀", "kind": "shocking"},
+  {"text": "When the Grinch pulls up uninvited 😂", "kind": "relatable"},
+  {"text": "Chat really called it a monster 😭", "kind": "reaction"},
+  {"text": "Nobody was ready for this visitor 💀", "kind": "curiosity"},
+  {"text": "The Grinch did NOT come in peace 😂", "kind": "drama"},
+  {"text": "Bro almost got knocked out on stream 😭", "kind": "shocking"},
+  {"text": "This is why chat panicked 👀", "kind": "curiosity"}],
+ "top3": [1, 2, 3], "best": 1, "niche": "irl"}
 """
 
 
 def _prompt(text, brief, style, retry_note=""):
     return (
-        "You write the on-screen hook and the post caption for short vertical clips (TikTok, YouTube Shorts, Reels) "
-        "cut from livestreams.\n"
-        "First read the WHOLE transcript and work out what happens, from a viewer's point of view. Then write:\n"
-        '- "what_happens": one sentence summing up the whole clip.\n'
-        '- "hook": the text on screen in the first seconds. 4 to 9 words. Gen Z, punchy, like a TikTok caption. '
-        "It sums up the situation and holds back the payoff so people wait for it. Talk ABOUT the streamer and chat "
-        '("bro", "chat"), never as the streamer ("I", "my"). Never copy a line from the transcript. End it with one '
-        "emoji that fits (💀 😭 😳 👀 🔥 📈). No hashtags.\n"
-        '- "main": the post caption, one short line that makes people stay to the end, with one emoji like 💀 😭 👀.\n'
-        '- "funny": another caption option, a joke about the moment.\n'
-        '- "curious": another caption option that builds curiosity.\n'
-        f'- "niche": one word for the kind of clip: {", ".join(NICHE_WORDS)}.\n'
-        "Hype and exaggeration are good. But only use names, numbers and events that are in THIS transcript. Never invent "
-        "deaths, arrests, injuries, crimes, police, scandals or quotes. Nothing a platform would flag as misleading. "
-        "Do not reuse the examples' words; they are only there to show the style.\n\n"
-        + EXAMPLES
+        CAPTION_BRIEF
+        + "\n\nClipForge notes: the caption you mark best is also shown on screen at the start of the clip. Write ABOUT "
+        "the creator and chat (\"bro\", \"chat\"), never as them (\"I\", \"my\"). Don't copy a line word for word from "
+        "the transcript. Only use names, numbers and events that are in this transcript. One emoji per caption, no "
+        "hashtags.\n"
+        f'Reply with JSON only: {{"what_happens": "...", "options": [10 x {{"text": "...", "kind": one of {"/".join(KINDS)}}}], '
+        f'"top3": [three option numbers, 1 to 10], "best": one option number, "niche": one of {", ".join(NICHE_WORDS)}}}.\n'
+        "The example only shows the format and style; don't reuse its words.\n\n"
+        + EXAMPLE
         + (f"\nClip type: {style}." if style else "")
         + (f"\nThe creator asked for: {brief[:300]}" if brief else "")
         + (f"\n{retry_note}" if retry_note else "")
-        + "\n\nNow this clip. Reply with JSON only, same keys as the examples.\n"
+        + "\n\nNow this clip.\n"
         + f"Transcript: {text[:1800]}")
 
 
@@ -347,32 +380,91 @@ def _hook_problem(hook, text):
     return ""
 
 
+def _num(v, n):
+    """An option number from the model (1-based) -> 0-based index, or None."""
+    try:
+        i = int(str(v).strip().strip("#").split()[0]) - 1
+    except (ValueError, IndexError):
+        return None
+    return i if 0 <= i < n else None
+
+
+def _with_emoji(line, text):
+    return line if _EMOJI_ANY.search(line) else f"{line} {_emotion(text)}"
+
+
+_EMOJI_ANY = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50\u2190-\u21FF]")
+
+
+def _options(d, text):
+    """The model's 10 options, cleaned and checked. -> list of {text, kind, ok, why, top, best} in the model's order."""
+    raw = d.get("options") or d.get("captions") or []
+    if isinstance(raw, dict):
+        raw = list(raw.values())
+    if not raw:     # a small model that ignored the list and wrote single fields
+        raw = [{"text": d.get(k), "kind": kd} for k, kd in (("hook", "curiosity"), ("title", "curiosity"),
+               ("main", "curiosity"), ("funny", "funny"), ("curious", "curiosity")) if d.get(k)]
+        if raw and "best" not in d:
+            d = {**d, "best": 1}
+    opts = []
+    for o in raw[:12]:
+        t = o.get("text") if isinstance(o, dict) else o
+        kind = str(o.get("kind") or "").lower() if isinstance(o, dict) else ""
+        line = _clean_hook(t)
+        if not line:
+            continue
+        line = _with_emoji(line, text)
+        if any(o["text"].lower() == line.lower() for o in opts):
+            continue
+        why = _hook_problem(line, text)
+        opts.append({"text": line, "kind": kind if kind in KINDS else "", "ok": not why, "why": why})
+    n = len(opts)
+    top = [i for i in (_num(v, n) for v in (d.get("top3") or [])[:3]) if i is not None]
+    best = _num(d.get("best"), n)
+    for i in top:
+        opts[i]["top"] = True
+    if best is not None:
+        opts[best]["best"] = True
+    return opts
+
+
+def _pick_best(opts):
+    """The best usable option: the model's pick, else its next top-3 pick, else the first usable one."""
+    order = [i for i, o in enumerate(opts) if o.get("best")] + [i for i, o in enumerate(opts) if o.get("top")] \
+        + list(range(len(opts)))
+    for i in order:
+        if opts[i]["ok"]:
+            return i
+    return None
+
+
 def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None):
     base = heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
-    hook, d, note = "", {}, ""
-    for attempt in range(2):            # one retry when the hook copies a line, talks as "I" or makes something up
+    opts, d, note, best = [], {}, "", None
+    for attempt in range(2):            # one retry when none of the options can be used
         d = localai.ask(host, model, _prompt(text, brief, style, note), temperature=0.8 if attempt == 0 else 0.9,
-                        max_tokens=350, timeout=localai.WRITER_TIMEOUT if model == "writer" else 90)
-        hook = _clean_hook(d.get("hook") or d.get("title"))
-        why = _hook_problem(hook, text)
-        if not why:
+                        max_tokens=900, timeout=localai.WRITER_TIMEOUT + 60 if model == "writer" else 150)
+        opts = _options(d, text)
+        best = _pick_best(opts)
+        if best is not None:
             break
-        note = f"Your last hook \"{hook}\" could not be used because {why}. Write a new one."
-        hook = ""
-
-    def ok(line):
-        return bool(line) and grounded(line, text)
-
-    main = _clean_line(d.get("main"), 150)
-    funny = _clean_line(d.get("funny"), 150)
-    curious = _clean_line(d.get("curious"), 150)
-    if not hook and not ok(main):
-        raise ValueError("The AI's hook and caption didn't match the clip.")
-    return {"main": main if ok(main) else base["main"],
-            "alts": [funny if ok(funny) else base["alts"][0], curious if ok(curious) else base["alts"][1]],
+        bad = "; ".join(f"\"{o['text']}\" ({o['why']})" for o in opts[:3]) or "there were no options"
+        note = f"None of your last captions could be used: {bad}. Write 10 new ones."
+    if best is None:
+        raise ValueError("None of the AI's captions matched the clip.")
+    # best first, then the rest of the top 3, then the others; drop ones that can't be used
+    good = [o for o in opts if o["ok"]]
+    good.sort(key=lambda o: (o is not opts[best], not o.get("top"), opts.index(o)))
+    for o in good:
+        o.pop("ok", None)
+        o.pop("why", None)
+    hook = good[0]["text"]
+    alts = [o["text"] for o in good[1:3]]
+    while len(alts) < 2:
+        alts.append(base["alts"][len(alts)])
+    return {"main": hook, "alts": alts, "options": good,
             "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche"), creator_niche=creator_niche),
-            "title": _title_case(hook) if hook else base["title"], "summary": _clean_line(d.get("what_happens"), 200),
-            "writer": "ai" if hook else "mixed"}
+            "title": _title_case(hook), "summary": _clean_line(d.get("what_happens"), 200), "writer": "ai"}
 
 
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None):
@@ -391,7 +483,11 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
     return heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
 
 
-def clean(c):
+# set by ClipForge, not by what you type: kept when you edit the caption in the browser
+_KEEP = ("writer", "model", "hooks", "summary")
+
+
+def clean(c, old=None):
     """Validate what the browser sends back when someone edits a caption."""
     out = {"main": str(c.get("main", ""))[:2000], "title": str(c.get("title", ""))[:120]}
     out["alts"] = [str(a)[:2000] for a in (c.get("alts") or [])][:2]
@@ -403,4 +499,11 @@ def clean(c):
     out["tags"] = [("#" + t.lstrip("#"))[:40] for t in (str(x).strip() for x in tags) if t.lstrip("#")][:15]
     if c.get("attribution"):
         out["attribution"] = str(c["attribution"])[:300]
+    old = old or {}
+    for k in _KEEP:
+        if k in old:
+            out[k] = old[k]
+    opts = old.get("options")
+    if isinstance(opts, list):              # the AI's 10 options stay, so you can switch between them
+        out["options"] = opts
     return out

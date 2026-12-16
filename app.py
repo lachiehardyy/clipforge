@@ -463,7 +463,11 @@ async def patch_clip(cid: int, request: Request, user=Depends(current_user)):
     if "title" in body:
         db.update("clips", cid, title=str(body["title"])[:200])
     if isinstance(body.get("cap"), dict):
-        db.update("clips", cid, cap=json.dumps(captions.clean(body["cap"])))
+        try:
+            prev = json.loads(c.get("cap") or "null") or {}
+        except ValueError:
+            prev = {}
+        db.update("clips", cid, cap=json.dumps(captions.clean(body["cap"], prev)))
     return {"ok": True}
 
 
