@@ -53,6 +53,7 @@ def test_a_broken_queue_clip_is_transcribed_again_and_its_title_fixed(client, mo
     cid = db.x("INSERT INTO clips(project_id, t0, t1, title, transcript, status, captions) VALUES(?,?,?,?,?,?,1)",
                (pid, 20.0, 22.0, " ".join(broken[:10]), " ".join(broken), "ready"))
     monkeypatch.setattr(footage, "ensure", lambda *a, **k: (tmp_path / "src.mp4", 0.0))
+    monkeypatch.setattr(pipeline, "_caption_words_again", lambda *a: None)       # no platform captions: listen
     monkeypatch.setattr(engine, "extract_audio", lambda *a, **k: None)
     seen = {}
 
@@ -95,3 +96,42 @@ def test_speech_in_another_language_comes_back_as_english_words(monkeypatch):
     words, _ = engine.transcribe("x.wav", english=False)
     assert [w["w"] for w in words] == ["新", "娘"] and calls == [(None, "transcribe")]
     assert engine.wants_english({}) and not engine.wants_english({"english_words": "0"})
+
+
+def test_youtube_captions_timed_in_pieces_become_whole_words():
+    import source
+    ev = {"tStartMs": 1000, "dDurationMs": 2000, "segs": [
+        {"utf8": "W"}, {"utf8": "he", "tOffsetMs": 60}, {"utf8": "re", "tOffsetMs": 120}, {"utf8": "'s", "tOffsetMs": 180},
+        {"utf8": " t", "tOffsetMs": 240}, {"utf8": "he", "tOffsetMs": 300}, {"utf8": " b", "tOffsetMs": 360},
+        {"utf8": "ri", "tOffsetMs": 420}, {"utf8": "de?", "tOffsetMs": 480}]}
+    normal = {"tStartMs": 4000, "dDurationMs": 1000, "segs": [{"utf8": "come"}, {"utf8": " with", "tOffsetMs": 300},
+                                                              {"utf8": " me\nnow", "tOffsetMs": 600}]}
+    got = source.captions_to_words({"events": [ev, {"tStartMs": 3000}, normal]})
+    assert [w["w"] for w in got] == ["Where's", "the", "bride?", "come", "with", "me", "now"]
+    assert [w["s"] for w in got] == [1.0, 1.24, 1.36, 4.0, 4.3, 4.6, 4.6]
+
+
+def test_a_broken_clip_uses_the_platforms_captions_again_when_there_are_some(monkeypatch):
+    import footage
+    import pipeline
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"events": [{"tStartMs": 21000, "dDurationMs": 1000, "segs": [
+                {"utf8": "W"}, {"utf8": "he", "tOffsetMs": 60}, {"utf8": "re", "tOffsetMs": 120},
+                {"utf8": " are", "tOffsetMs": 300}, {"utf8": " we going?", "tOffsetMs": 500}]}]}
+
+    class Src:
+        info = {"captions": {"zh": {"url": "z"}, "en": {"url": "e"}}}
+
+        class http:
+            @staticmethod
+            def get(url, timeout=0):
+                assert url == "e"
+                return Resp()
+    monkeypatch.setattr(footage, "source_for", lambda pid: Src())
+    got = pipeline._caption_words_again(1, 18.0, 25.0)
+    assert [w["w"] for w in got] == ["Where", "are", "we", "going?"]

@@ -1087,7 +1087,10 @@ def _caption_urls(d):
 
 
 def captions_to_words(json3):
-    """YouTube json3 captions -> [{"w","s","e"}] (word timing when given, otherwise spread over the line)."""
+    """YouTube json3 captions -> [{"w","s","e"}] (word timing when given, otherwise spread over the line).
+    A line's pieces are joined as written before it is split into words: for captions translated from Chinese (and
+    some others) YouTube times every 1-3 letters separately ("W", "he", "re", "'s"), and only the spaces in the joined
+    line say where the words are. A word starts at the time of the piece its first letter is in."""
     words = []
     for ev in json3.get("events", []):
         segs = ev.get("segs")
@@ -1095,15 +1098,15 @@ def captions_to_words(json3):
             continue
         t0 = ev.get("tStartMs", 0) / 1000.0
         d = ev.get("dDurationMs", 0) / 1000.0
-        toks = []
+        line, at = "", []                 # the joined line, and the time of each of its characters
         for s in segs:
-            w = (s.get("utf8") or "").replace("\n", " ").strip()
-            if w:
-                toks.append((w, t0 + s.get("tOffsetMs", 0) / 1000.0))
+            u = (s.get("utf8") or "").replace("\n", " ")
+            line += u
+            at += [t0 + s.get("tOffsetMs", 0) / 1000.0] * len(u)
+        toks = [(m.group(), at[m.start()]) for m in re.finditer(r"\S+", line)]
         for i, (w, ts) in enumerate(toks):
             nxt = toks[i + 1][1] if i + 1 < len(toks) else t0 + d
-            for k, part in enumerate(w.split()):
-                words.append({"w": part, "s": round(ts, 2), "e": round(max(ts + 0.05, min(nxt, ts + 0.6)), 2)})
+            words.append({"w": w, "s": round(ts, 2), "e": round(max(ts + 0.05, min(nxt, ts + 0.6)), 2)})
     words.sort(key=lambda x: x["s"])
     return words
 

@@ -849,12 +849,44 @@ def _store_unsplit_text(c, words):
 
 def _retranscribe(c, allw):
     """Transcribe the clip (and a few seconds either side) again and put the new words into the project's
-    transcript.json in place of the old ones. -> the project's new word list, or None if it couldn't be done."""
-    import footage
+    transcript.json in place of the old ones: from the platform's captions where it has them (as the stream was read
+    the first time), otherwise by listening. -> the project's new word list, or None if it couldn't be done."""
     pid = c["project_id"]
     p = db.get_project(pid)
     st = db.get_settings(p["user_id"])
     a, b = max(0.0, c["t0"] - 3.0), c["t1"] + 3.0
+    got = _caption_words_again(pid, a, b)
+    if got is None:
+        got = _listen_again(c, p, st, a, b)
+    if not got or looks_split([w for w in got if c["t0"] <= w["s"] <= c["t1"]]):
+        return None
+    new = sorted([w for w in allw if w["s"] < a or w["s"] > b] + got, key=lambda w: w["s"])
+    (project_dir(pid) / "transcript.json").write_text(json.dumps(new))
+    return new
+
+
+def _caption_words_again(pid, a, b):
+    """The platform's own captions (YouTube) for [a, b], read again with whole words. None if there are none."""
+    import footage
+    import source as srcmod
+    try:
+        src = footage.source_for(pid)
+        caps = src.info.get("captions") or {}
+        if not caps:
+            return None
+        lang = next((k for k in caps if k.startswith("en")), next(iter(caps)))
+        r = src.http.get(caps[lang]["url"], timeout=30)
+        r.raise_for_status()
+        got = [w for w in srcmod.captions_to_words(r.json()) if a <= w["s"] <= b]
+        return got or None
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def _listen_again(c, p, st, a, b):
+    import footage
+    pid = p["id"]
     src, off = footage.ensure(pid, a, b, "final")
     with tempfile.TemporaryDirectory() as td:
         wav = Path(td) / "clip.wav"
@@ -862,11 +894,7 @@ def _retranscribe(c, allw):
         opts = _json(p.get("options"), {}) or {}
         got, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
                                        offset=max(0.0, a - off) + off, english=engine.wants_english(st))
-    if not got or looks_split([w for w in got if c["t0"] <= w["s"] <= c["t1"]]):
-        return None
-    new = sorted([w for w in allw if w["s"] < a or w["s"] > b] + got, key=lambda w: w["s"])
-    (project_dir(pid) / "transcript.json").write_text(json.dumps(new))
-    return new
+    return got
 
 
 def run_length_fix_once():
