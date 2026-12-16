@@ -12,6 +12,7 @@ import db
 import captions
 import engine
 import clip_profiles
+import cutpoints
 import judge
 import localai
 import rules
@@ -512,11 +513,19 @@ def _create_clips(pid, picks, opts, base_idx):
     layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
     ai_host, ai_model = localai.pick(st, "writer")
     allw = None
+    ask = cut_ask(st)
     for i, c in enumerate(picks, base_idx + 1):
-        if c["end"] - c["start"] < lo - 0.3:          # the minimum length is a hard rule: widen, never ship it short
-            if allw is None:
-                allw = _transcript_of(pid)
-            c = _widened(c, lo, hi, allw, prow)
+        # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
+        # length is a hard rule (widened in whole sentences, never shipped short)
+        if allw is None:
+            allw = _transcript_of(pid) or list(c.get("words") or [])
+        cut = None
+        try:
+            c, cut = _final_cut(c, lo, hi, allw, prow, ask)
+        except Exception:
+            traceback.print_exc()
+            if c["end"] - c["start"] < lo - 0.3:
+                c = _widened(c, lo, hi, allw, prow)
         try:
             jd = judge.evaluate_all(c, None if layout == "auto" else layout, int(lo), int(hi), weights, wver,
                                     primary=pkey, campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
@@ -529,6 +538,8 @@ def _create_clips(pid, picks, opts, base_idx):
         if opts.get("cards", True) and cap.get("title"):
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
         title = cap["title"] if cap.get("writer") == "ai" else c["auto_title"]
+        if jd is not None and cut:
+            jd["cut"] = cut
         style = want_style if want_style in engine.CAPTION_STYLES else ((jd or {}).get("caption_style") or "bold")
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
@@ -546,6 +557,42 @@ def _source_end(prow, words):
     ends = [w["e"] for w in (words or [])[-1:]]
     dur = prow.get("duration") or 0
     return float(dur) if dur else (ends[0] + 1.0 if ends else None)
+
+
+def cut_ask(st):
+    """The local AI, as finalize() wants it (prompt -> dict), or None to place cuts by the rules alone."""
+    host, model = localai.pick(st, "writer")
+    if not host:
+        return None
+    return lambda prompt: localai.ask(host, model, prompt, temperature=0.1, max_tokens=120, timeout=90)
+
+
+def _final_cut(c, lo, hi, allw, prow, ask=None):
+    """A picked moment moved to clean cut points (see cutpoints.py), with its transcript to match. -> (c, cut info)"""
+    near = [w for w in allw if c["start"] - 60 <= w["s"] <= c["end"] + 60]
+    res = cutpoints.finalize(c["start"], c["end"], near, lo, hi, c.get("peak_t"), 0.0, _source_end(prow, allw), ask)
+    t0, t1 = res["start"], res["end"]
+    ws = [w for w in allw if w["s"] >= t0 - 0.05 and w["e"] <= t1 + 0.1]
+    c = dict(c, start=t0, end=t1, dur=t1 - t0)
+    if ws:
+        c["words"], c["text"] = ws, " ".join(w["w"] for w in ws)
+    cut = {"v": CUT_VERSION, "setup_t": res["setup_t"], "payoff_t": res["payoff_t"], "by": res["by"], "notes": res["notes"][:4]}
+    return c, cut
+
+
+def payoff_protect(c):
+    """The stretches of a clip that jump cuts must leave alone: from just before the payoff to the end, and the loud
+    beat. Source seconds, from the clip's verdict."""
+    jd = _json(c.get("judge"), {}) or {}
+    cut = jd.get("cut") or {}
+    out = []
+    pay = cut.get("payoff_t")
+    if pay is not None and c["t0"] <= pay <= c["t1"]:
+        out.append((max(c["t0"], pay - 1.5), c["t1"] + 0.5))
+    pk = jd.get("peak_t")
+    if pk is not None and c["t0"] <= pk <= c["t1"]:
+        out.append((max(c["t0"], pk - 1.5), min(c["t1"] + 0.5, pk + 1.5)))
+    return out
 
 
 def _widened(c, lo, hi, allw, prow):
@@ -651,6 +698,62 @@ def reframe_review_clips():
     return ids
 
 
+CUT_KEY = "cut_version"
+CUT_VERSION = "1"          # bump when the way cut points are placed changes: Review Queue clips are re-cut once
+
+
+def recut_review_clips():
+    """Once per CUT_VERSION: every clip waiting in the Review Queue gets clean cut points (a sentence start, and an end
+    after the payoff on a finished sentence; see cutpoints.py). Clips whose start or end moves get the new span, the
+    transcript to match, and are snapshotted so the old cut stays in Versions. Nothing is rendered here: the ids go to
+    the Review Queue redo, which writes their hook and caption again from the new transcript (the payoff is in it now)
+    and renders each one once."""
+    users = db.q("SELECT id FROM users")
+    if not users or all(db.get_settings(u["id"]).get(CUT_KEY) == CUT_VERSION for u in users):
+        return []
+    rows = db.q("SELECT * FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
+                "AND cleared IS NULL ORDER BY project_id, score DESC")
+    ids, memo, stc = [], {}, {}
+    for c in rows:
+        try:
+            p = db.get_project(c["project_id"])
+            if not p:
+                continue
+            uid = p["user_id"]
+            if uid not in stc:
+                stc[uid] = (db.get_settings(uid), cut_ask(db.get_settings(uid)))
+            st, ask = stc[uid]
+            if c["project_id"] not in memo:
+                memo.clear()
+                memo[c["project_id"]] = _transcript_of(c["project_id"])
+            allw = memo[c["project_id"]]
+            if not allw:
+                continue
+            lo, hi = clip_min_len(p, st)
+            jd = _json(c.get("judge"), {}) or {}
+            if (jd.get("cut") or {}).get("v") == CUT_VERSION:
+                continue                              # already cut this way when it was made
+            pk = jd.get("peak_t")
+            nc, cut = _final_cut({"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or "", "peak_t": pk},
+                                 lo, hi, allw, p, ask)
+            jd["cut"] = cut
+            if abs(nc["start"] - c["t0"]) < 0.25 and abs(nc["end"] - c["t1"]) < 0.25:
+                db.update("clips", c["id"], judge=json.dumps(jd))
+                continue
+            snapshot_current(c["id"])                 # the old cut stays in Versions
+            upd = {"t0": nc["start"], "t1": nc["end"], "transcript": nc.get("text") or c.get("transcript"),
+                   "judge": json.dumps(jd)}
+            db.update("clips", c["id"], **upd)
+            _length_fixed.add(c["id"])                # if the new render fails, the clip keeps the one it had
+            ids.append(c["id"])
+        except Exception:
+            traceback.print_exc()
+    for u in users:
+        db.set_setting(u["id"], CUT_KEY, CUT_VERSION)
+    print(f"[clipforge] Re-cut {len(ids)} Review Queue clips to end after the payoff")
+    return ids
+
+
 def run_length_fix_once():
     """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats), and the
     reframe after an auto framing change. Both hand their clips to the hook refresh so each clip renders once."""
@@ -663,7 +766,17 @@ def run_length_fix_once():
     except Exception:
         traceback.print_exc()
         reframe = []
-    ids = list(dict.fromkeys(list(ids) + reframe))
+    try:
+        recut = recut_review_clips()
+    except Exception:
+        traceback.print_exc()
+        recut = []
+    ids = list(dict.fromkeys(list(ids) + reframe + recut))
+    if hooks is None:
+        for cid in recut:
+            if cid not in reframe:
+                db.update("clips", cid, status="queued")
+                submit(render_clip_row, cid, prio=3)
     if hooks is None:
         for cid in reframe:
             db.update("clips", cid, status="queued")
@@ -866,13 +979,15 @@ def render_clip_row(cid):
                                     p.get("creator_name"))
         except Exception:
             hint = None
+        protect = [(a - off, b - off) for a, b in payoff_protect(c)]
+
         def do_render():
             cut.clear()
             return engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
                                       cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                       cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
                                       cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut,
-                                      min_len=min_len, hint=hint)
+                                      min_len=min_len, hint=hint, protect=protect)
         used = do_render()
         qres = _quality_check(out, c, words, off)
         if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render
@@ -1194,9 +1309,12 @@ def judge_row(c, transcripts=None):
         weights, wver = None, None
     lo, hi = clip_length_limits({}, db.get_settings(uid))
     ctx = rules.context_for_project(prow) if prow else {}
-    return judge.evaluate_all(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
+    jd = judge.evaluate_all(cand, c.get("layout") if c.get("layout") in ("crop", "blur", "split") else None,
                               int(lo), int(hi), weights, wver, primary=clip_profiles.for_project(prow) if prow else None,
                               campaign=ctx.get("campaign"), creator_id=ctx.get("creator_id"))
+    if prev.get("cut") and isinstance(jd, dict):      # where the set-up and payoff are: kept for the jump cuts
+        jd["cut"] = prev["cut"]
+    return jd
 
 
 def _transcript_of(pid):

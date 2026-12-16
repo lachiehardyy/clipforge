@@ -1,6 +1,14 @@
-2026-12-16 06 - Split screen picks the streamer's face cam, not a face on screen.
+2026-12-16 09 - Split screen picks the streamer's face cam, not a face on screen.
 - When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
 - Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
+
+2026-12-16 08 - Clips end after the payoff, never in the middle of a sentence.
+- Every clip now starts at the beginning of a sentence and ends on a finished sentence, after the part people stay for: the answer to the question, the reveal, the punchline, and the reaction to it. No more clips that stop on "What" right before the answer.
+- If a clip ends on a question or a "watch this", it keeps going until it's answered.
+- Your built-in AI reads the transcript around each moment and points out where the set-up starts and where it pays off. If the AI isn't downloaded, or its answer doesn't fit, ClipForge places the cuts by itself.
+- Clips only ever get their payoff added: the end never moves earlier than before. The 20 second minimum still holds, now topped up with whole sentences, and long clips lose set-up at the start before they'd ever lose the ending.
+- Jump cuts (dead air removal) never touch the payoff: the pause right before a punchline and the reaction at the end stay exactly as they were.
+- Clips already waiting in your Review Queue are re-cut the first time ClipForge starts after this update, as part of the Review Queue redo, with a new hook that matches the new ending. Each clip is only made once more, and the old cut stays under Versions.
 
 2026-12-16 05 - Each clip gets the right framing: split screen, follow face or blur fill.
 - Split screen is now only used when the streamer has a face cam over gameplay, a trading chart, a desktop or a video they're reacting to. The content goes on top and the face cam underneath, cut exactly to the face cam's own box (no more bits of chart or desk in the bottom half).
