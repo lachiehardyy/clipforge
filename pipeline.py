@@ -701,7 +701,7 @@ def reframe_review_clips():
 
 
 CUT_KEY = "cut_version"
-CUT_VERSION = "1"          # bump when the way cut points are placed changes: Review Queue clips are re-cut once
+CUT_VERSION = "2"          # bump when the way cut points are placed changes: Review Queue clips are re-cut once
 
 
 def recut_review_clips():
@@ -735,6 +735,11 @@ def recut_review_clips():
             jd = _json(c.get("judge"), {}) or {}
             if (jd.get("cut") or {}).get("v") == CUT_VERSION:
                 continue                              # already cut this way when it was made
+            if (jd.get("cut") or {}).get("v") and cutpoints.is_clean(
+                    [w for w in allw if c["t0"] - 60 <= w["s"] <= c["t1"] + 60], c["t0"], c["t1"]):
+                jd["cut"]["v"] = CUT_VERSION          # cut by an earlier version and still clean: leave it alone
+                db.update("clips", c["id"], judge=json.dumps(jd))
+                continue
             pk = jd.get("peak_t")
             nc, cut = _final_cut({"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or "", "peak_t": pk},
                                  lo, hi, allw, p, ask)
