@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Pencil, Radio, Scissors } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AutoPosted } from '../components/AutoPosted';
 import DecisionBar from '../components/DecisionBar';
 import QuickTrim from '../components/QuickTrim';
 import JudgePanel, { QCChip } from '../components/JudgePanel';
@@ -94,6 +95,7 @@ export default function Review() {
   return (
     <>
       <PageHeader title="Review Queue" sub="Clips waiting for your decision, grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
+      <AutoPosted />
       {!q.clips ? <Loading /> : !c ? <Empty>Nothing waiting for review. New clips appear here as soon as they pass quality control.</Empty> : (<>
         <Streams groups={groups} at={at} onPick={setI} />
         {trim && <Card className="mb-6">

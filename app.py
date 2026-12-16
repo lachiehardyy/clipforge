@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 import api2
 import api3
 import api4
+import autopost
 import captions
 import clip_profiles
 import db
@@ -111,7 +112,9 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 # watching creators live (see livewatch.py)
                 "live_watch", "live_buffer_min", "live_watch_bar",
                 # storage and speed (see storage.py)
-                *storage.KEYS}
+                *storage.KEYS,
+                # top clips posted to YouTube Shorts by themselves (see autopost.py)
+                *autopost.KEYS}
 
 
 # ------------------------------------------------------------ auth
@@ -217,6 +220,8 @@ async def put_settings(request: Request, user=Depends(current_user)):
         if k in SECRET_KEYS and not v.strip():
             continue  # blank = keep the stored secret
         db.set_setting(user["id"], k, v.strip())
+        if k == "top_auto" and v.strip() == "1":     # only clips made from now on, never the backlog
+            db.set_setting(user["id"], "top_auto_since", str(int(time.time())))
     return {"ok": True}
 
 

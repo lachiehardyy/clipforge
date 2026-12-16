@@ -624,6 +624,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     def library(creator_id: int = 0, campaign_id: int = 0, status: str = "", q: str = "", date_from: str = "",
                 date_to: str = "", sort: str = "newest", limit: int = 60, offset: int = 0, user=Depends(current_user)):
         where, args = ["p.user_id=?"], [user["id"]]
+        where.append("NOT (c.auto_posted IS NOT NULL AND c.cleared IS NOT NULL)")   # auto-posted, 2 hours up: deleted
         if creator_id:
             where.append("p.creator_id=?"); args.append(creator_id)
         if campaign_id:
@@ -634,6 +635,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             where.append("c.decision='rejected'")
         elif status == "pending":          # ready, undecided, and passed the quality check (or not checked yet)
             where.append("c.decision IS NULL AND c.status='ready' AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)")
+            where.append("c.auto_posted IS NULL")      # posted by itself: shown above the queue for 2 hours instead
             try:
                 floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
             except ValueError:

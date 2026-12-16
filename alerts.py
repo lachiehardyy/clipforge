@@ -114,13 +114,13 @@ def disconnect_bark(user_id):
     db.set_setting(user_id, "phone_app", "ntfy")
 
 
-def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait=False, copy=""):
+def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait=False, copy="", force=False):
     """Send one alert. Returns (ok, error text). Never raises. Does nothing unless phone alerts are switched on,
     except when wait=True (the "Send a test alert" button), which also reports what went wrong.
     click: the page opened when the alert is tapped. copy: text the alert puts on the phone's clipboard (Bark only;
     long-press the alert and pick Copy if iOS didn't copy it by itself)."""
     st = st or db.get_settings(user_id)
-    if st.get("phone_alerts") != "1" and not wait:
+    if st.get("phone_alerts") != "1" and not wait and not force:
         return False, "Phone alerts are off."
     if app_in_use(st) == "bark":
         return _push_bark(st, title, message, click, priority, wait, copy)
@@ -202,8 +202,10 @@ def auto_post_result(job_id):
     """After an automatic post finishes (or fails), tell the user in the app and on their phone."""
     j = db.q("SELECT pb.*, c.title AS ctitle FROM publishes pb LEFT JOIN clips c ON c.id=pb.clip_id WHERE pb.id=?",
              (job_id,), one=True)
-    if not j or j.get("mode") != "auto" or j["status"] not in ("done", "error"):
+    if not j or j.get("mode") not in ("auto", "auto_top") or j["status"] not in ("done", "error"):
         return
+    if j["mode"] == "auto_top":
+        return top_post_result(j)
     import publish
     import time
     plat = publish.PLATFORMS.get(j["platform"], {}).get("label", j["platform"])
@@ -237,6 +239,40 @@ def auto_post_result(job_id):
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     push(j["user_id"], title, msg, click=click or j.get("url") or "", tags=tags, priority=prio, st=st, copy=copy)
+
+
+def top_post_result(j):
+    """A top clip went to YouTube Shorts by itself (autopost.py): the alert opens the post, and says until when the clip
+    stays in ClipForge in case you take the post down and want to fix it and post it yourself."""
+    import time
+    import autopost
+    st = db.get_settings(j["user_id"])
+    c = db.get_clip(j["clip_id"]) or {}
+    name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
+    if j["status"] == "done":
+        cfg = autopost.settings(st=st)
+        until = autopost.delete_at(c, cfg) or (time.time() + autopost.keep_minutes(cfg) * 60)
+        when = time.strftime("%-I:%M %p", time.localtime(until)).lower()
+        chk = autopost.check_of(c) or {}
+        conf = f", AI {chk.get('confidence')}% sure of the caption" if chk.get("confidence") else ""
+        title = "Posted to YouTube Shorts 🎉"
+        msg = (f"“{name}”\nScored {c.get('score')}{conf}. Tap to watch it.\n"
+               f"Don't like it? Delete it on YouTube. The clip stays in ClipForge until {when} so you can fix it and "
+               f"post it yourself, then it's deleted.")
+        tags, prio = ["tada"], 3
+        text = f"Posted '{name}' to YouTube Shorts by itself (score {c.get('score')}). It stays in ClipForge until {when}."
+        click = j.get("url") or ""
+    else:
+        title = "Automatic YouTube post failed"
+        msg = f"“{name}”\n{(j.get('message') or '')[:300]}\nIt's back in the Review Queue."
+        tags, prio = ["warning"], 4
+        text = f"Automatic post of '{name}' to YouTube failed: {(j.get('message') or '')[:160]}"
+        click = ""
+        db.update("clips", j["clip_id"], auto_posted=None)      # back in the Review Queue, never tried again by itself
+    db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
+         (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
+    # always sent, even if "phone alerts" were switched off: you asked to know about every automatic post
+    push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
 
 
 def submit_info(user_id, clip_id, platform):

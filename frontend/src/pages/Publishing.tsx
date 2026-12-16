@@ -1,6 +1,7 @@
 import { BellRing, CalendarClock, Copy, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { AutoPostCard } from '../components/AutoPosted';
 import { Button, Card, Check, Chip, Collapse, Field, Input, LinkButton, Loading, Muted, PageHeader, Select } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
@@ -173,11 +174,12 @@ export default function Publishing() {
   const reload = () => { conns.reload(); s.reload(); };
   return (
     <>
-      <PageHeader title="Publishing" sub="Connect your own accounts through each platform’s official API, and see everything ClipForge has published. Nothing is posted without your approval. Your keys and sign-ins stay on this Mac, encrypted." />
+      <PageHeader title="Publishing" sub="Connect your own accounts through each platform’s official API, and see everything ClipForge has published. Nothing is posted without your approval, except top clips if you switch that on below. Your keys and sign-ins stay on this Mac, encrypted." />
       <div className="mb-8 grid gap-4 lg:grid-cols-2">{conns.data.map(c => <ConnCard key={c.platform} c={c} s={s.data!} reload={reload} />)}
         <Card className="flex flex-col gap-2"><div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">Instagram Reels</h2><Chip>Post by hand</Chip></div>
           <Muted>Instagram’s official Content Publishing API needs a Business or Creator account linked to a Facebook Page, a Meta app, and the video at a public web address, which an app running on your Mac doesn’t have. So ClipForge doesn’t upload to Instagram: export the clip, post it in Instagram, then press “I posted it” in the Publish window to keep track.</Muted></Card>
       </div>
+      <AutoPostCard />
       <div className="mb-8 grid gap-4 xl:grid-cols-[3fr_2fr]"><ModeCard st={pubs.data} reload={pubs.reload} /><div><AlertsCard /></div></div>
       <h2 className="mb-3 text-lg font-semibold text-white">Publishing jobs</h2>
       <Card>

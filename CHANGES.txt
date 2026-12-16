@@ -1,3 +1,11 @@
+2026-12-16 17 - Top clips now go up on your YouTube Shorts by themselves.
+- When a new clip scores 85 or more, ClipForge checks its hook and caption before posting. The built-in AI looks at the clip (what's on screen), reads what's said, and scores how well the hook and caption match both and how engaging they are. It does this twice and goes by the lowest score. It must be at least 85% sure. As a trick question it also scores a made-up hook that has nothing to do with the clip: if it likes that one too, it isn't paying attention and nothing is posted.
+- The hook must also follow your rules: written by the AI, about the streamer and chat (not "I"), nothing made up, an emoji, every one of your hashtags, at least 20 seconds long.
+- If any check fails, nothing is posted and the clip waits in the Review Queue as usual. Publishing shows each check and why a clip wasn't posted.
+- Every automatic post sends an alert to your phone. Tap it to open the post on YouTube.
+- Clips that went up by themselves sit at the top of the Review Queue for 2 hours with "Open on YouTube", "Fix and post myself" and "Keep in ClipForge". If you don't like a post, delete it on YouTube, then fix the clip and post it yourself. After 2 hours the clip is deleted from ClipForge (re-rendering it or pressing "Keep in ClipForge" keeps it).
+- Only YouTube. TikTok and Instagram stay in Post by hand. Only clips made from now on count, so nothing already sitting in ClipForge goes up. At most 10 a day, 15 minutes apart. It's switched on because YouTube is connected. Switch it off, or change the score, how sure the AI must be, how long clips stay, or public/unlisted, under Publishing > "Post top clips to YouTube Shorts by themselves".
+
 2026-12-16 16 - Only streams from 16 December onwards are clipped.
 - ClipForge no longer clips replays that streamed before 16 December (Perth), even ones it finds later or ones it missed while the Mac was asleep. Today's streams and live catches carry on as normal.
 - You can change the date under Settings > Monitoring > "Only clip streams from". Clear it to allow older replays again.
