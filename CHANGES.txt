@@ -1,4 +1,4 @@
-2026-12-16 06 - Clips end after the payoff, never in the middle of a sentence.
+2026-12-16 08 - Clips end after the payoff, never in the middle of a sentence.
 - Every clip now starts at the beginning of a sentence and ends on a finished sentence, after the part people stay for: the answer to the question, the reveal, the punchline, and the reaction to it. No more clips that stop on "What" right before the answer.
 - If a clip ends on a question or a "watch this", it keeps going until it's answered.
 - Your built-in AI reads the transcript around each moment and points out where the set-up starts and where it pays off. If the AI isn't downloaded, or its answer doesn't fit, ClipForge places the cuts by itself.
