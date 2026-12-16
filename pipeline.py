@@ -2,7 +2,9 @@
 import itertools
 import json
 import queue
+import re
 import shutil
+import tempfile
 import threading
 import time
 import traceback
@@ -232,7 +234,7 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
         import orchestrator
         with orchestrator.Limits.asr:
             words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                             offset=r0, total=r1 - r0, progress=on_tr)
+                                             offset=r0, total=r1 - r0, progress=on_tr, english=engine.wants_english(st))
         _save_energy(pdir, wav, r0)
         wav.unlink(missing_ok=True)
         T["transcribe"] = time.time() - state["t_tr"]
@@ -377,7 +379,7 @@ def _run_legacy(pid):
             import orchestrator
             with orchestrator.Limits.asr:
                 words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                                 offset=r0, total=r1 - r0, progress=on_tr)
+                                                 offset=r0, total=r1 - r0, progress=on_tr, english=engine.wants_english(st))
             _save_energy(pdir, wav, r0)
             wav.unlink(missing_ok=True)
             T["transcribe"] = time.time() - began
@@ -790,6 +792,116 @@ def recut_review_clips():
     return ids
 
 
+SPLIT_KEY = "split_words_fix"
+SPLIT_VERSION = "1"        # bump to check the Review Queue for broken-up words again
+
+_SHORT_OK = set("a i to of in on it is we he me my so no do go be up at an or if us by ok oh ah uh um hm ya yo ye "
+                "na nah eh aw ow hi mm am as".split())
+
+
+def looks_split(words):
+    """True when a clip's words read like "W he re 's t he b ri de ?": Whisper's word pieces stored as words (some
+    languages, see engine.join_pieces). Normal speech has few short non-words; broken-up text has lots."""
+    ws = [str(w.get("w") if isinstance(w, dict) else w) for w in words or []]
+    ws = [w for w in ws if w.strip()]
+    if len(ws) < 6:
+        return False
+    odd = sum(1 for w in ws if (re.fullmatch(r"[A-Za-z]{1,2}", w) and w.lower() not in _SHORT_OK)
+              or re.fullmatch(r"['’][a-z]{1,2}|[?!.,]+", w))
+    return odd >= 3 and odd / len(ws) >= 0.2
+
+
+def fix_split_word_clips():
+    """Once per SPLIT_VERSION: clips waiting in the Review Queue whose words were stored in pieces get their speech
+    transcribed again (now joined into whole words), their transcript replaced, and are handed to the Review Queue redo,
+    which writes their hook and caption again and renders each one once. Returns the ids."""
+    users = db.q("SELECT id FROM users")
+    if not users or all(db.get_settings(u["id"]).get(SPLIT_KEY) == SPLIT_VERSION for u in users):
+        return []
+    rows = db.q("SELECT * FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
+                "AND cleared IS NULL ORDER BY project_id")
+    ids = []
+    for c in rows:
+        try:
+            allw = _transcript_of(c["project_id"])
+            inside = [w for w in allw if c["t0"] - 0.05 <= w["s"] <= c["t1"] + 0.1]
+            if not looks_split(inside) and not looks_split((c.get("transcript") or "").split()):
+                continue
+            new = _retranscribe(c, allw)
+            if new is None:
+                continue
+            snapshot_current(c["id"])
+            _store_unsplit_text(c, new)
+            _length_fixed.add(c["id"])                # if the new render fails, the clip keeps the one it had
+            ids.append(c["id"])
+        except Exception:
+            traceback.print_exc()
+    for u in users:
+        db.set_setting(u["id"], SPLIT_KEY, SPLIT_VERSION)
+    print(f"[clipforge] Re-transcribed {len(ids)} Review Queue clips whose words were broken up")
+    return ids
+
+
+def _store_unsplit_text(c, words):
+    """Save a clip's transcript from its new whole words, and its title too if that was made of the broken pieces."""
+    text = " ".join(w["w"] for w in words if c["t0"] - 0.05 <= w["s"] <= c["t1"] + 0.1)
+    upd = {"transcript": text}
+    if looks_split((c.get("title") or "").split() * 2):          # doubled: a short title is still judged by its share
+        first = (captions._sentences(text) or [text])[0]
+        upd["title"] = captions._words_trim(first, 10) or c.get("title")
+    db.update("clips", c["id"], **upd)
+
+
+def _retranscribe(c, allw):
+    """Transcribe the clip (and a few seconds either side) again and put the new words into the project's
+    transcript.json in place of the old ones: from the platform's captions where it has them (as the stream was read
+    the first time), otherwise by listening. -> the project's new word list, or None if it couldn't be done."""
+    pid = c["project_id"]
+    p = db.get_project(pid)
+    st = db.get_settings(p["user_id"])
+    a, b = max(0.0, c["t0"] - 3.0), c["t1"] + 3.0
+    got = _caption_words_again(pid, a, b)
+    if got is None:
+        got = _listen_again(c, p, st, a, b)
+    if not got or looks_split([w for w in got if c["t0"] <= w["s"] <= c["t1"]]):
+        return None
+    new = sorted([w for w in allw if w["s"] < a or w["s"] > b] + got, key=lambda w: w["s"])
+    (project_dir(pid) / "transcript.json").write_text(json.dumps(new))
+    return new
+
+
+def _caption_words_again(pid, a, b):
+    """The platform's own captions (YouTube) for [a, b], read again with whole words. None if there are none."""
+    import footage
+    import source as srcmod
+    try:
+        src = footage.source_for(pid)
+        caps = src.info.get("captions") or {}
+        if not caps:
+            return None
+        lang = next((k for k in caps if k.startswith("en")), next(iter(caps)))
+        r = src.http.get(caps[lang]["url"], timeout=30)
+        r.raise_for_status()
+        got = [w for w in srcmod.captions_to_words(r.json()) if a <= w["s"] <= b]
+        return got or None
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def _listen_again(c, p, st, a, b):
+    import footage
+    pid = p["id"]
+    src, off = footage.ensure(pid, a, b, "final")
+    with tempfile.TemporaryDirectory() as td:
+        wav = Path(td) / "clip.wav"
+        engine.extract_audio(src, wav, max(0.0, a - off), b - off)
+        opts = _json(p.get("options"), {}) or {}
+        got, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
+                                       offset=max(0.0, a - off) + off, english=engine.wants_english(st))
+    return got
+
+
 def run_length_fix_once():
     """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats), and the
     reframe after an auto framing change. Both hand their clips to the hook refresh so each clip renders once."""
@@ -797,6 +909,15 @@ def run_length_fix_once():
     done = bool(users) and all(db.get_settings(u["id"]).get(LENGTH_FIX_KEY) for u in users)
     hooks = globals().get("refresh_review_hooks")
     ids = [] if done else fix_short_review_clips(render=hooks is None)
+    try:
+        split = fix_split_word_clips()
+    except Exception:
+        traceback.print_exc()
+        split = []
+    if hooks is None:
+        for cid in split:
+            db.update("clips", cid, status="queued")
+            submit(render_clip_row, cid, prio=3)
     try:
         reframe = reframe_review_clips()
     except Exception:
@@ -807,7 +928,7 @@ def run_length_fix_once():
     except Exception:
         traceback.print_exc()
         recut = []
-    ids = list(dict.fromkeys(list(ids) + reframe + recut))
+    ids = list(dict.fromkeys(list(ids) + split + reframe + recut))
     if hooks is None:
         for cid in recut:
             if cid not in reframe:
@@ -969,6 +1090,27 @@ def _prune_versions(cid):
             db.x("DELETE FROM clip_versions WHERE id=?", (r["id"],))
 
 
+def _unsplit_clip(c, allw):
+    """A clip about to be rendered whose words are stored in pieces (made before the fix): transcribe it again, then
+    write its hook and caption again from the whole words. -> (the project's words, the clip row)."""
+    try:
+        new = _retranscribe(c, allw)
+        if new is None:
+            return allw, c
+        _store_unsplit_text(c, new)
+        write_captions(c["id"], force=True)
+        c = db.get_clip(c["id"])
+        cap = _json(c.get("cap"), {}) or {}
+        cards = _json(c.get("cards"), []) or []
+        if cards and cap.get("title"):
+            cards[0] = {**cards[0], "text": cap["title"]}
+            db.update("clips", c["id"], cards=json.dumps(cards))
+        return new, db.get_clip(c["id"])
+    except Exception:
+        traceback.print_exc()
+        return allw, c
+
+
 def render_clip_row(cid):
     snapshot_current(cid)
     c = db.get_clip(cid)
@@ -991,7 +1133,10 @@ def render_clip_row(cid):
         words = []
         tp = pdir / "transcript.json"
         if tp.exists():
-            words = [{**w, "s": w["s"] - off, "e": w["e"] - off} for w in json.loads(tp.read_text())
+            allw = json.loads(tp.read_text())
+            if looks_split([w for w in allw if c["t0"] - 0.05 <= w["s"] <= c["t1"] + 0.1]):
+                allw, c = _unsplit_clip(c, allw)
+            words = [{**w, "s": w["s"] - off, "e": w["e"] - off} for w in allw
                      if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)

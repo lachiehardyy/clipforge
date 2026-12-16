@@ -34,7 +34,7 @@ ASR = []                # (model, seconds of audio)
 _t_first_asr = []
 
 
-def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
+def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
     n = engine._wav_seconds(wav)
     ASR.append((model_size or "default", n))
     if not _t_first_asr:

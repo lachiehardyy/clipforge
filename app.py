@@ -96,7 +96,7 @@ _oauth_states = {}
 
 SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
-                "whisper_model", "ollama_model", "builtin_ai", "public_url", "trends_geo", "update_repo", "update_token",
+                "whisper_model", "english_words", "ollama_model", "builtin_ai", "public_url", "trends_geo", "update_repo", "update_token",
                 "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "scan_every", "keep_awake", "min_stream_minutes", "link_import_adhoc",
                 # clip production defaults
                 "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",

@@ -35,7 +35,7 @@ def check(name, cond, detail=""):
 ASR_CALLS = []
 
 
-def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
+def fake_transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
     n = engine._wav_seconds(wav)
     ASR_CALLS.append((round(offset), round(n), model_size))
     ws = [dict(w) for w in truth["words"] if offset - 0.01 <= w["s"] and w["e"] <= offset + n + 0.01]

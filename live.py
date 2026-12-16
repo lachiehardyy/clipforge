@@ -180,7 +180,7 @@ class Session:
 
     def transcribe_piece(self, wav, t0, end):
         st = db.get_settings(self.user_id)
-        return engine.transcribe(wav, st.get("whisper_model") or None, offset=t0)[0]
+        return engine.transcribe(wav, st.get("whisper_model") or None, offset=t0, english=engine.wants_english(st))[0]
 
     def find_moment(self, now):
         """The best new moment in the last ~90 s, if it is strong enough. -> (peak_t, cand) or None"""
