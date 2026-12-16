@@ -513,12 +513,19 @@ def _create_clips(pid, picks, opts, base_idx):
     layout = opts.get("layout") if opts.get("layout") in engine.LAYOUTS else "auto"
     ai_host, ai_model = localai.pick(st, "writer")
     allw = None
+    import trimlearn
     ask = cut_ask(st)
     for i, c in enumerate(picks, base_idx + 1):
         # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
         # length is a hard rule (widened in whole sentences, never shipped short)
         if allw is None:
             allw = _transcript_of(pid) or list(c.get("words") or [])
+        try:          # start and end where you usually trim them to (learned from your hand trims), then snapped below
+            c, tnote = trimlearn.adjust_pick(c, uid, ctx.get("creator_id"), pkey, allw, 0.0, _source_end(prow, allw))
+            if tnote:
+                c = dict(c, reasons=list(c.get("reasons") or []) + [tnote])
+        except Exception:
+            traceback.print_exc()
         cut = None
         try:
             c, cut = _final_cut(c, lo, hi, allw, prow, ask)
@@ -1000,6 +1007,12 @@ def render_clip_row(cid):
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), cleared=None, cleared_why=None, w=w, h=h, used=used,
                   thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
                   qc=json.dumps(qres) if qres else None, jumpcut=jumpcut)
+        try:          # the footage around it, small, so it can be trimmed by hand with an instant preview (in the background)
+            import wideview
+            if wideview.wanted(db.get_clip(cid)):
+                wideview.submit(cid)
+        except Exception:
+            traceback.print_exc()
         c = db.get_clip(cid)
         db.x("INSERT INTO clip_versions(clip_id, version, file, thumb, settings, created) VALUES(?,?,?,?,?,?)",
              (cid, ver, c["file"], c["thumb"], json.dumps(_settings_of(c)), time.time()))

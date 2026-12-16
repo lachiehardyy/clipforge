@@ -78,7 +78,7 @@ function Ranker() {
   );
 }
 
-type Learned = { approved: number; rejected: number; want: string[]; avoid: string[]; notes: string[]; reasons: Record<string, number> };
+type Learned = { approved: number; rejected: number; want: string[]; avoid: string[]; notes: string[]; reasons: Record<string, number>; trims?: { trims: number; lines: string[] } };
 
 export default function Intelligence() {
   const toast = useToast();
@@ -102,6 +102,11 @@ export default function Intelligence() {
             <div><div className="mb-1.5 text-[12px] font-semibold text-zinc-400">Less of</div><div className="flex flex-wrap gap-1.5">{d.avoid.map((w, i) => <Chip key={i} tone="bad">{String(w)}</Chip>)}</div></div>
           </div>}
           {(d.approved > 0 || d.rejected > 0) && <Button className="mt-4" size="sm" variant="danger" onClick={async () => { if (!confirm('Forget everything learned from your approvals and rejections?')) return; await api('/api/learning', { method: 'DELETE' }); toast('Forgotten'); L.reload(); }}>Reset what it learned</Button>}
+        </Card>
+        <Card>
+          <h2 className="mb-1 font-semibold text-white">Learned from your trims</h2>
+          <Muted>When you move a clip's start or end in the Review Queue, ClipForge remembers its cut and yours, and starts and ends new clips the way you do (per creator once there are a few of theirs).</Muted>
+          <ul className="mt-3 flex flex-col gap-1.5 text-[13.5px] text-zinc-300">{(d.trims?.lines || []).map((n, i) => <li key={i}>• {n}</li>)}</ul>
         </Card>
         <Card>
           <h2 className="mb-3 font-semibold text-white">Why you reject clips</h2>

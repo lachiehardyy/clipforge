@@ -249,7 +249,7 @@ export function ProfileLibrary({ embedded }: { embedded?: boolean }) {
   return (
     <>
       {!embedded && <PageHeader title="Clip Profiles" sub="A library of specialised clipping profiles. Each one judges moments by what makes that kind of content work: a gaming clutch, a streamer’s reaction and a podcast quote are good for different reasons."
-        right={<div className="flex gap-2"><Chip tone="brand">{L.data.profiles.length} profiles</Chip><Chip>{inUse} in use</Chip></div>} />}
+        right={<div className="flex gap-2"><Chip tone="brand">{L.data.profiles.length} profiles</Chip><Chip title="Creators and campaigns on Auto have every clip scored under all the profiles, and the best fit counts. Pinning a profile to a creator or campaign uses only that one.">{inUse ? `${inUse} pinned · the rest on Auto` : `All ${L.data.profiles.length} active (Auto)`}</Chip></div>} />}
       <LegacyMove legacy={L.data.legacy || []} profiles={L.data.profiles} reload={reload} />
       <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-ink-700 bg-ink-900/60 px-4 py-3 text-[13px] text-zinc-400">
         <span className="font-medium text-zinc-200">Every clip is scored by all {L.data.profiles.length} profiles. The score that counts:</span>

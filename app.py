@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -34,6 +35,8 @@ import publish
 import publishing
 import storage
 import rules
+import trimlearn
+import wideview
 import updater
 
 HERE = Path(__file__).parent
@@ -62,6 +65,7 @@ db.init(DATA / "clipforge.db")
 storage.init(DATA)
 storage.be_gentle()          # low priority before any worker starts, so every helper inherits it
 pipeline.init(DATA)
+wideview.init(DATA)
 import livewatch  # noqa: E402
 livewatch.init(DATA)
 
@@ -529,6 +533,10 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
             raise HTTPException(400, "Caption size must be a number.")
     if "dead_air" in body:
         extra["dead_air"] = 1 if body["dead_air"] else 0
+    try:          # a hand trim: remembered so new clips can start and end the way you like
+        trimlearn.record(c, t0, t1, user["id"])
+    except Exception:
+        traceback.print_exc()
     db.update("clips", cid, t0=t0, t1=t1, layout=layout, captions=1 if body.get("captions", True) else 0,
               status="queued", **extra)
     pipeline.submit(pipeline.render_clip_row, cid)
@@ -565,8 +573,14 @@ def clip_context(cid: int, before: float = 45, after: float = 45, user=Depends(c
     lo = max(a0, c["t0"] - min(max(before, 0), 180))
     hi = min(a1 or c["t1"], c["t1"] + min(max(after, 0), 180))
     words = [[w["w"], w["s"], w["e"]] for w in _transcript(p["id"]) if w["e"] >= lo and w["s"] <= hi]
+    try:
+        min_len = pipeline.clip_min_len(p)[0]
+    except Exception:
+        min_len = 0.0
+    w = wideview.info(c)
     return {"start": c["t0"], "end": c["t1"], "window": [lo, hi], "analyzed": [a0, a1], "words": words,
-            "duration": p["duration"], "stream": footage.is_stream_first(p)}
+            "duration": p["duration"], "stream": footage.is_stream_first(p), "min_len": min_len,
+            "wide": [w["t0"], w["t1"]] if w else None}
 
 
 @app.get("/api/clips/{cid}/preview")
@@ -582,6 +596,17 @@ def clip_preview(cid: int, before: float = 45, after: float = 45, user=Depends(c
     a0, a1 = _analyzed(p)
     lo = max(a0, c["t0"] - min(max(before, 0), 180))
     hi = min(a1 or c["t1"], c["t1"] + min(max(after, 0), 180))
+    w = wideview.info(c)
+    near = lambda w: w["t0"] <= max(lo, c["t0"] - 20) + 1.0 and w["t1"] >= min(hi, c["t1"] + 20) - 1.0
+    if w and near(w) and before <= wideview.PAD + 0.5 and after <= wideview.PAD + 0.5:   # made ahead: plays at once
+        return {"url": f"/media/clipwide/{cid}?v={int(w.get('made') or 0)}", "offset": w["t0"], "window": [w["t0"], w["t1"]]}
+    if not c.get("decision") and before <= wideview.PAD + 0.5 and after <= wideview.PAD + 0.5:
+        try:      # not made yet (or the clip was trimmed past it): make it now and keep it while the clip waits
+            w = wideview.build(cid, force=True)
+            if w:
+                return {"url": f"/media/clipwide/{cid}?v={int(w.get('made') or 0)}", "offset": w["t0"], "window": [w["t0"], w["t1"]]}
+        except Exception:
+            traceback.print_exc()
     try:
         path, off = footage.ensure(p["id"], lo, hi, "preview" if footage.source_for(p["id"]).fmt("preview") else "final")
     except Exception as e:
@@ -647,6 +672,16 @@ def media_clip(cid: int, dl: int = 0, user=Depends(current_user)):
         raise HTTPException(404, "Clip not ready.")
     name = re.sub(r"[^A-Za-z0-9 _-]+", "", c["title"] or f"clip-{cid}").strip()[:60] or f"clip-{cid}"
     return _media(c["file"], "video/mp4", f"{name}.mp4" if dl else None)
+
+
+@app.get("/media/clipwide/{cid}")
+def media_clip_wide(cid: int, user=Depends(current_user)):
+    """The footage around a clip (its wide preview), for trimming by hand."""
+    c = db.get_clip(cid, user["id"])
+    w = wideview.info(c) if c else None
+    if not w:
+        raise HTTPException(404, "No wide preview for this clip.")
+    return _media(w["file"], "video/mp4")
 
 
 @app.get("/media/source/{pid}")

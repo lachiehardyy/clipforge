@@ -1,10 +1,12 @@
-import { ChevronLeft, ChevronRight, Download, Pencil, Radio } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pencil, Radio, Scissors } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DecisionBar from '../components/DecisionBar';
+import QuickTrim from '../components/QuickTrim';
 import JudgePanel, { QCChip } from '../components/JudgePanel';
 import ScoreBreakdown, { hookLine } from '../components/ScoreBreakdown';
 import { Button, Card, Chip, Empty, LinkButton, Loading, Muted, PageHeader, ScoreRing } from '../components/ui';
+import { api } from '../services/api';
 import { fmt, heat, LAYOUT_NAME, PLAT, released, verdict } from '../services/format';
 import type { Clip, ClipSource } from '../types';
 import { useClipQuery } from './Opportunities';
@@ -75,9 +77,15 @@ export default function Review() {
   const c = clips[at];
   const groups = useMemo(() => groupClips(clips), [clips]);
   const g = groups.find(x => at >= x.first && at < x.first + x.clips.length);
+  const [trim, setTrim] = useState(() => localStorage.getItem('cf_review_trim') === '1');
+  const [learned, setLearned] = useState<string>();
+  useEffect(() => { localStorage.setItem('cf_review_trim', trim ? '1' : '0'); }, [trim]);
+  useEffect(() => {
+    api<{ trims?: { lines: string[] } }>('/api/learning').then(L => setLearned(L.trims?.lines.join(' '))).catch(() => {});
+  }, [q.total]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input,textarea,select')) return;
+      if ((e.target as HTMLElement).closest('input,textarea,select,[role=slider]')) return;
       if (e.key === 'ArrowRight' || e.key === 'j') setI(x => Math.min(x + 1, clips.length - 1));
       if (e.key === 'ArrowLeft' || e.key === 'k') setI(x => Math.max(x - 1, 0));
     };
@@ -88,9 +96,14 @@ export default function Review() {
       <PageHeader title="Review Queue" sub="Clips waiting for your decision, grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
       {!q.clips ? <Loading /> : !c ? <Empty>Nothing waiting for review. New clips appear here as soon as they pass quality control.</Empty> : (<>
         <Streams groups={groups} at={at} onPick={setI} />
+        {trim && <Card className="mb-6">
+          <div className="mb-3 flex items-center gap-3"><Scissors className="size-4 text-brand-300" /><h3 className="flex-1 font-semibold text-white">Trim: {c.title}</h3>
+            <Button size="sm" variant="quiet" onClick={() => setTrim(false)}>Close trim</Button></div>
+          <QuickTrim key={c.id + ':' + c.version} c={c} learned={learned} onDone={() => { setTimeout(q.reload, 300); }} />
+        </Card>}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
           <div className="flex flex-col gap-3">
-            <video key={c.id + ':' + c.version} className="aspect-[9/16] w-full rounded-2xl border border-ink-700 bg-black object-contain" controls autoPlay playsInline poster={c.has_thumb ? `/media/clipthumb/${c.id}?v=${c.version}` : undefined} src={`/media/clip/${c.id}?v=${c.version}`} />
+            <video key={c.id + ':' + c.version} className="aspect-[9/16] w-full rounded-2xl border border-ink-700 bg-black object-contain" controls autoPlay={!trim} playsInline poster={c.has_thumb ? `/media/clipthumb/${c.id}?v=${c.version}` : undefined} src={`/media/clip/${c.id}?v=${c.version}`} />
             <div className="flex items-center gap-2">
               <Button size="sm" variant="quiet" disabled={i === 0} onClick={() => setI(i - 1)}><ChevronLeft className="size-4" />Previous</Button>
               <span className="num flex-1 text-center text-[13px] text-zinc-400">{g ? <>Clip {at - g.first + 1} of {g.clips.length} from this stream · </> : null}{at + 1} of {q.total}</span>
@@ -114,8 +127,8 @@ export default function Review() {
               {c.reasons.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{c.reasons.map((r, k) => <Chip key={k} tone={r.startsWith('⚠') ? 'warn' : undefined}>{r}</Chip>)}</div>}
             </Card>
             <Card><DecisionBar key={c.id} c={c} onChange={() => { setTimeout(q.reload, 300); }} />
-              <div className="mt-3 flex flex-wrap gap-2"><LinkButton size="sm" href={'#/clip/' + c.id}><Pencil className="size-3.5" />Edit, re-render or publish</LinkButton><LinkButton size="sm" variant="quiet" href={`/media/clip/${c.id}?dl=1`}><Download className="size-3.5" />Export MP4</LinkButton></div>
-              <Muted className="mt-3">Keys: ← → to move between clips.</Muted></Card>
+              <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant={trim ? 'primary' : 'default'} aria-pressed={trim} onClick={() => { setTrim(!trim); if (!trim) window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Scissors className="size-3.5" />{trim ? 'Trimming' : 'Trim start / end'}</Button><LinkButton size="sm" href={'#/clip/' + c.id}><Pencil className="size-3.5" />Edit, re-render or publish</LinkButton><LinkButton size="sm" variant="quiet" href={`/media/clip/${c.id}?dl=1`}><Download className="size-3.5" />Export MP4</LinkButton></div>
+              <Muted className="mt-3">Keys: ← → to move between clips.{trim ? ' In the trim: space plays, I sets the start, O sets the end.' : ''}</Muted></Card>
             <Card><h3 className="mb-2 font-semibold text-white">Transcript</h3><p className="whitespace-pre-line text-[13.5px] leading-relaxed text-zinc-300">{c.transcript}</p>
               <Link to={'/clip/' + c.id} className="mt-2 inline-block text-[13px] text-brand-300 hover:underline">Edit captions and compare with the original</Link></Card>
           </div>
