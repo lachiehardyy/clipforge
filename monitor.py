@@ -709,6 +709,12 @@ def tick():
     except Exception:
         traceback.print_exc()
     try:
+        import pipeline
+        if pipeline.REDO_HOLD.is_set():
+            return           # the Review Queue is being redone: no checking creators or starting streams until it's done
+    except Exception:
+        traceback.print_exc()
+    try:
         permissions.expiry_sweep(notify)
     except Exception:
         traceback.print_exc()

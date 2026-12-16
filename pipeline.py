@@ -45,8 +45,8 @@ def init(data_dir):
         traceback.print_exc()
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
-    threading.Thread(target=lambda: (audit_clips(), backfill_judge(), backfill_captions(), run_length_fix_once()),
-                     daemon=True).start()
+    REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
+    threading.Thread(target=_startup_jobs, daemon=True).start()
 
 
 _cancelled = set()
@@ -935,6 +935,60 @@ def _json(v, default=None):
 HOOKS_VERSION = "2"     # bump to rewrite the hooks and captions of clips still waiting in the Review Queue
 
 
+# While clips already in the Review Queue are being redone (new hooks, captions, re-renders), ClipForge holds off
+# checking creators and starting new streams, so the redo finishes first and nothing competes with it.
+REDO_HOLD = threading.Event()
+_redo_ids = set()
+
+
+def _redo_submit(cid):
+    _redo_ids.add(cid)
+    submit(render_clip_row, cid, prio=0)
+
+
+def _hooks_done(c):
+    """True if this clip already got the current hook version (also for clips redone before the marker existed)."""
+    cap = _json(c.get("cap"), {}) or {}
+    if cap.get("hooks") == HOOKS_VERSION:
+        return True
+    cards = _json(c.get("cards"), []) or []
+    return "#ytshorts" in (cap.get("tags") or []) and (not cards or cards[0].get("text") == cap.get("title"))
+
+
+def redo_status():
+    """For the dashboard and checks: is the Review Queue redo still running, and how far along."""
+    left = [i for i in list(_redo_ids) if (db.get_clip(i) or {}).get("status") in ("queued", "rendering")]
+    return {"running": REDO_HOLD.is_set(), "renders_left": len(left), "renders_total": len(_redo_ids)}
+
+
+def _release_redo_hold(max_wait=6 * 3600):
+    """Keep the hold on until every re-render handed out by the redo has finished (or failed), then let go."""
+    t0 = time.time()
+    try:
+        while _redo_ids and time.time() - t0 < max_wait:
+            busy = db.q("SELECT COUNT(*) AS n FROM clips WHERE status IN ('queued','rendering') AND id IN (%s)"
+                        % ",".join(str(i) for i in _redo_ids), one=True)["n"]
+            if not busy:
+                break
+            time.sleep(10)
+    finally:
+        REDO_HOLD.clear()
+
+
+def _startup_jobs():
+    try:
+        audit_clips()
+        backfill_judge()
+        backfill_captions()
+        if "run_length_fix_once" in globals():
+            run_length_fix_once()           # it calls refresh_review_hooks with the clips it lengthened
+        else:
+            refresh_review_hooks()
+    except Exception:
+        traceback.print_exc()
+    _release_redo_hold()
+
+
 def refresh_review_hooks(render_ids=()):
     """Clips still waiting in the Review Queue get a new on-screen hook and caption (and are re-rendered, since the hook
     is burned into the video) whenever the way hooks are written changes. Done once per version; if the AI isn't
@@ -946,7 +1000,7 @@ def refresh_review_hooks(render_ids=()):
         first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
         if not first:
             for cid in render_ids:
-                submit(render_clip_row, cid, prio=3)
+                _redo_submit(cid)
             return
         st = db.get_settings(first["id"])
         host, model = localai.pick(st, "text")
@@ -963,14 +1017,22 @@ def refresh_review_hooks(render_ids=()):
                         cards[0] = {**cards[0], "text": cap["title"]}
                         db.update("clips", cid, cards=json.dumps(cards))
                 db.update("clips", cid, status="queued")
-                submit(render_clip_row, cid, prio=3)
+                _redo_submit(cid)
             return
-        rows = db.q("SELECT * FROM clips WHERE (status='ready' AND decision IS NULL AND cleared IS NULL) OR id IN (%s) "
-                    "ORDER BY id" % ",".join(str(i) for i in render_ids or [0]))
+        # best first, like the Review Queue, so the clips at the top change first. Clips left half-done when the app
+        # was closed (status queued/rendering) are included; ones already redone are only re-rendered if needed.
+        rows = db.q("SELECT * FROM clips WHERE (status IN ('ready','queued','rendering') AND decision IS NULL "
+                    "AND cleared IS NULL) OR id IN (%s) ORDER BY score DESC, id DESC"
+                    % ",".join(str(i) for i in render_ids or [0]))
         for c in rows:
             try:
                 p = db.get_project(c["project_id"])
                 if not p:
+                    continue
+                if c["id"] not in render_ids and _hooks_done(c):
+                    if c["status"] != "ready":          # its new hook was written but the render was cut short
+                        db.update("clips", c["id"], status="queued")
+                        _redo_submit(c["id"])
                     continue
                 ctx = rules.context_for_project(p)
                 h, m = localai.pick(db.get_settings(p["user_id"]), "text")
@@ -979,6 +1041,7 @@ def refresh_review_hooks(render_ids=()):
                                             None, "", ctx)
                 if old.get("attribution") and not cap.get("attribution"):
                     cap["attribution"] = old["attribution"]
+                cap["hooks"] = HOOKS_VERSION
                 upd = {"cap": json.dumps(cap)}
                 if cap.get("writer") == "ai":
                     upd["title"] = cap["title"]
@@ -986,13 +1049,13 @@ def refresh_review_hooks(render_ids=()):
                 if cards and cap.get("title") and cards[0].get("text") != cap["title"]:
                     cards[0] = {**cards[0], "text": cap["title"]}
                     upd["cards"] = json.dumps(cards)
-                if "cards" in upd or c["id"] in render_ids:
-                    if c["id"] not in render_ids:
+                if "cards" in upd or c["id"] in render_ids or c["status"] != "ready":
+                    if c["id"] not in render_ids and c["status"] == "ready":
                         snapshot_current(c["id"])
                     upd["status"] = "queued"
                 db.update("clips", c["id"], **upd)
                 if upd.get("status") == "queued":
-                    submit(render_clip_row, c["id"], prio=3)
+                    _redo_submit(c["id"])
             except Exception:
                 traceback.print_exc()
         for u in db.q("SELECT id FROM users"):

@@ -61,7 +61,7 @@ def entities(text, n=2):
     found = {}
     skip = {"haha", "hahaha", "chat", "bro", "bruh", "yeah", "okay", "what", "this", "that", "wait", "nope", "dude", "wow", "yooo",
             "ayo", "nah", "lol", "lmao", "stop", "listen", "look", "man", "guys", "yes", "hold", "come", "oh", "bro,",
-            "alright", "anyway", "honestly", "seriously", "hey", "hello", "sorry", "please", "thanks", "maybe", "imagine", "bruh"}
+            "alright", "anyway", "honestly", "let", "lets", "let's", "god", "jesus", "christ", "seriously", "hey", "hello", "sorry", "please", "thanks", "maybe", "imagine", "bruh"}
     for m in re.finditer(r"\b([A-Z][a-z]{2,}|[A-Z]{2,6})\b", text):
         w = m.group(1)
         if w.lower() in STOP or w.lower() in skip or re.fullmatch(r"(ha)+h?", w.lower()):
