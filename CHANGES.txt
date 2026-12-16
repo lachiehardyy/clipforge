@@ -1,4 +1,4 @@
-2026-12-16 18 - A stronger AI writes your hooks and captions.
+2026-12-16 02 - A stronger AI writes your hooks and captions.
 - Hooks and captions are now written by a bigger AI model, picked automatically for how much memory your Mac has (Qwen3 8B on a 16 GB Mac, Qwen3 14B with 24 GB or more, Qwen3 4B on 8 GB). It downloads by itself the first time ClipForge starts after this update. Everything else keeps using the smaller, faster model.
 - If the bigger model is ever too slow or fails, the smaller one takes over for a while, so clips never get stuck.
 - Clips from a creator who's clearly about one thing get that tag: all of TJR's clips are now #trading.
