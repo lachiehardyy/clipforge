@@ -205,6 +205,7 @@ def run_stream(pid, setp, cancel):
     if src.fmt("final") and src.fmt("final").get("tbr"):
         full_mb = round(src.duration * src.fmt("final")["tbr"] * 1000 / 8 / 1e6)
     run.ingest(mode="stream_first", platform=src.info.get("platform"), title=src.info.get("title"), uploader=src.info.get("uploader"),
+               released=src.info.get("released"),
                duration=src.duration, methods=src.describe(), label=srcmod.METHOD_LABEL.get(ver["method"]),
                verified=ver, full_download_estimate_mb=full_mb, cfg={k: cfg[k] for k in ("stage1_model", "stage2_model", "section_len",
                                                                                          "quality_threshold", "ctx_before", "ctx_after")},

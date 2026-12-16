@@ -1,3 +1,9 @@
+2026-12-16 04 - Review Queue grouped by stream.
+- Clips waiting for review are now grouped by the stream or video they came from: the creator, the stream's title, and when it went out ("Yesterday · Tue 15 Dec", "2 days ago · Mon 14 Dec"), with how many clips came from it.
+- Newest streams are at the top, and the best clip from each stream comes first. Tap any small picture to jump to that clip; Previous and Next go through the streams in order and show "Clip 2 of 6 from this stream".
+- Moments clipped while a creator was live sit together with that stream's other clips.
+- Clips already in your queue are grouped too. For links you pasted in before this update, ClipForge looks up the video's release date once in the background; until then the date it was added is shown, marked "(added)".
+
 2026-12-16 02 - A stronger AI writes your hooks and captions.
 - Hooks and captions are now written by a bigger AI model, picked automatically for how much memory your Mac has (Qwen3 8B on a 16 GB Mac, Qwen3 14B with 24 GB or more, Qwen3 4B on 8 GB). It downloads by itself the first time ClipForge starts after this update. Everything else keeps using the smaller, faster model.
 - If the bigger model is ever too slow or fails, the smaller one takes over for a while, so clips never get stuck.

@@ -330,6 +330,11 @@ def _run_legacy(pid):
             info = engine.probe_url(p["source"])
             if info and info.get("title"):
                 db.update("projects", pid, title=info["title"])
+            if info and (info.get("released") or info.get("uploader")):     # for grouping the Review Queue by video
+                ing = json.loads(db.get_project(pid).get("ingest") or "{}")
+                ing.update(released=info.get("released") or ing.get("released"),
+                           uploader=info.get("uploader") or ing.get("uploader"))
+                db.update("projects", pid, ingest=json.dumps(ing))
             together = bool(info and info.get("audio_only") and info.get("duration") and not info.get("is_live")
                             and not tpath.exists())
             if together:

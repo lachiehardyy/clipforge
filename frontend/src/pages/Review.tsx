@@ -1,18 +1,80 @@
-import { ChevronLeft, ChevronRight, Download, Pencil } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, Pencil, Radio } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DecisionBar from '../components/DecisionBar';
 import JudgePanel, { QCChip } from '../components/JudgePanel';
 import ScoreBreakdown, { hookLine } from '../components/ScoreBreakdown';
 import { Button, Card, Chip, Empty, LinkButton, Loading, Muted, PageHeader, ScoreRing } from '../components/ui';
-import { fmt, LAYOUT_NAME, verdict } from '../services/format';
+import { fmt, heat, LAYOUT_NAME, PLAT, released, verdict } from '../services/format';
+import type { Clip, ClipSource } from '../types';
 import { useClipQuery } from './Opportunities';
 
+interface Group { key: string; src: ClipSource; clips: Clip[]; first: number }
+
+/** Clips arrive sorted by stream (newest first), best clip first inside each; this just cuts them into runs. */
+function groupClips(clips: Clip[]): Group[] {
+  const out: Group[] = [];
+  clips.forEach((c, k) => {
+    const src = c.source || { key: 'p' + c.project_id, creator: c.creator || 'Unknown creator', title: c.project_title || 'Untitled video', platform: c.platform || null, released: c.created || null, estimated: true, url: null, live: false };
+    const last = out[out.length - 1];
+    if (last && last.key === src.key) last.clips.push(c); else out.push({ key: src.key, src, clips: [c], first: k });
+  });
+  return out;
+}
+
+function When({ src }: { src: ClipSource }) {
+  const r = released(src.released);
+  return <span className="text-zinc-400" title={src.estimated ? (src.live ? 'When ClipForge started watching it live' : 'The site gave no release date, so this is when ClipForge found or added it') : undefined}>
+    <span className="font-medium text-zinc-200">{r.rel}</span>{r.date && <> · {r.date}</>}{src.estimated && !src.live && <span className="text-zinc-500"> (added)</span>}</span>;
+}
+
+function Streams({ groups, at, onPick }: { groups: Group[]; at: number; onPick: (k: number) => void }) {
+  return (
+    <Card className="mb-6 !p-0">
+      <div className="flex items-center justify-between border-b border-ink-700 px-4 py-3">
+        <h3 className="font-semibold text-white">By stream</h3>
+        <span className="text-[12.5px] text-zinc-500">{groups.length} {groups.length === 1 ? 'stream or video' : 'streams and videos'}, newest first</span>
+      </div>
+      <div className="max-h-[360px] divide-y divide-ink-800 overflow-y-auto">
+        {groups.map(g => {
+          const here = at >= g.first && at < g.first + g.clips.length;
+          return (
+            <div key={g.key} className={'px-4 py-3 ' + (here ? 'bg-brand-500/[0.07]' : '')}>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13.5px]">
+                <span className="font-semibold text-white">{g.src.creator}</span>
+                {g.src.platform && PLAT[g.src.platform] && <span className="text-[12px] text-zinc-500">{PLAT[g.src.platform]}</span>}
+                <span className="min-w-0 flex-1 truncate text-zinc-200" title={g.src.title}>{g.src.live && <Radio className="mr-1 inline size-3.5 text-red-400" />}{g.src.title}</span>
+                <When src={g.src} />
+                <Chip tone={here ? 'brand' : undefined}>{g.clips.length} {g.clips.length === 1 ? 'clip' : 'clips'}</Chip>
+              </div>
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                {g.clips.map((c, j) => {
+                  const k = g.first + j;
+                  return (
+                    <button key={c.id} type="button" onClick={() => onPick(k)} title={c.title}
+                      className={'relative aspect-[9/16] w-[54px] shrink-0 overflow-hidden rounded-md border bg-ink-800 bg-cover bg-center transition ' + (k === at ? 'border-brand-400 ring-2 ring-brand-400/60' : 'border-ink-700 opacity-80 hover:opacity-100')}
+                      style={c.has_thumb ? { backgroundImage: `url(/media/clipthumb/${c.id}?v=${c.version})` } : undefined}>
+                      <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-[10.5px] font-bold" style={{ color: heat(c.score) }}>{c.score}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
 export default function Review() {
-  const q = useClipQuery({ status: 'pending', sort: 'score' });
+  const q = useClipQuery({ status: 'pending', sort: 'stream', limit: '200' });
   const [i, setI] = useState(0);
   const clips = q.clips || [];
-  const c = clips[Math.min(i, clips.length - 1)];
+  const at = Math.min(i, clips.length - 1);
+  const c = clips[at];
+  const groups = useMemo(() => groupClips(clips), [clips]);
+  const g = groups.find(x => at >= x.first && at < x.first + x.clips.length);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input,textarea,select')) return;
@@ -23,14 +85,15 @@ export default function Review() {
   }, [clips.length]);
   return (
     <>
-      <PageHeader title="Review Queue" sub="Clips waiting for your decision, best first. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
-      {!q.clips ? <Loading /> : !c ? <Empty>Nothing waiting for review. New clips appear here as soon as they pass quality control.</Empty> : (
+      <PageHeader title="Review Queue" sub="Clips waiting for your decision, grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
+      {!q.clips ? <Loading /> : !c ? <Empty>Nothing waiting for review. New clips appear here as soon as they pass quality control.</Empty> : (<>
+        <Streams groups={groups} at={at} onPick={setI} />
         <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
           <div className="flex flex-col gap-3">
             <video key={c.id + ':' + c.version} className="aspect-[9/16] w-full rounded-2xl border border-ink-700 bg-black object-contain" controls autoPlay playsInline poster={c.has_thumb ? `/media/clipthumb/${c.id}?v=${c.version}` : undefined} src={`/media/clip/${c.id}?v=${c.version}`} />
             <div className="flex items-center gap-2">
               <Button size="sm" variant="quiet" disabled={i === 0} onClick={() => setI(i - 1)}><ChevronLeft className="size-4" />Previous</Button>
-              <span className="num flex-1 text-center text-[13px] text-zinc-400">{Math.min(i, clips.length - 1) + 1} of {q.total}</span>
+              <span className="num flex-1 text-center text-[13px] text-zinc-400">{g ? <>Clip {at - g.first + 1} of {g.clips.length} from this stream · </> : null}{at + 1} of {q.total}</span>
               <Button size="sm" variant="quiet" disabled={i >= clips.length - 1} onClick={() => { if (i >= clips.length - 2 && clips.length < q.total) q.more(); setI(i + 1); }}>Next<ChevronRight className="size-4" /></Button>
             </div>
           </div>
@@ -38,6 +101,7 @@ export default function Review() {
             <Card>
               <div className="flex items-start gap-4">
                 <div className="min-w-0 flex-1">
+                  {g && <div className="mb-1.5 text-[12.5px] text-zinc-400">From <span className="text-zinc-200">{g.src.creator}</span> · <span className="text-zinc-200">{g.src.title}</span> · <When src={g.src} /></div>}
                   <h2 className="text-xl font-semibold text-white">{c.title}</h2>
                   <div className="mt-2 flex flex-wrap gap-1.5">{c.creator && <Chip>{c.creator}</Chip>}{c.campaign && <Chip tone="brand">{c.campaign}</Chip>}<Chip>{fmt(c.start)}–{fmt(c.end)} in source</Chip><Chip>{Math.round(c.duration)}s</Chip><Chip>{LAYOUT_NAME[c.used || c.layout] || c.layout}</Chip>
                     {c.qa === 'fail' && <Chip tone="bad">Breaks a campaign rule</Chip>}<QCChip qc={c.qc} /></div>
@@ -56,7 +120,7 @@ export default function Review() {
               <Link to={'/clip/' + c.id} className="mt-2 inline-block text-[13px] text-brand-300 hover:underline">Edit captions and compare with the original</Link></Card>
           </div>
         </div>
-      )}
+      </>)}
     </>
   );
 }

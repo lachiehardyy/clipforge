@@ -1034,10 +1034,26 @@ def _resolve_page(url, max_height):
     info = {"kind": "page", "url": url, "key": _key_for(url, d), "platform": (d.get("extractor_key") or "").lower() or "web",
             "ext_id": d.get("id"), "title": d.get("title"), "duration": d.get("duration"), "is_live": False,
             "fmts": chosen, "resolved_at": time.time(), "max_height": max_height,
-            "captions": _caption_urls(d), "uploader": d.get("uploader") or d.get("channel")}
+            "captions": _caption_urls(d), "uploader": d.get("uploader") or d.get("channel"), "released": released_at(d)}
     src = Source(info)
     _refuse_drm(src)
     return src
+
+
+def released_at(d):
+    """When a video or stream went out (unix time) from yt-dlp's info, or None if the site doesn't say."""
+    for k in ("release_timestamp", "timestamp"):
+        if d.get(k):
+            try:
+                return float(d[k])
+            except (TypeError, ValueError):
+                pass
+    for k in ("release_date", "upload_date"):
+        v = str(d.get(k) or "")
+        if re.fullmatch(r"\d{8}", v):
+            from datetime import datetime, timezone
+            return datetime.strptime(v, "%Y%m%d").replace(tzinfo=timezone.utc).timestamp()
+    return None
 
 
 def _caption_urls(d):

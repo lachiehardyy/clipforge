@@ -38,8 +38,11 @@ export interface Clip {
   judge?: Judge | null; qc?: QC | null; cap_style?: string; cap_size?: number | null;
   // library / clip detail extras
   project_title?: string; creator?: string | null; platform?: string | null; campaign?: string | null; created?: number;
-  project?: Project;
+  project?: Project; source?: ClipSource | null;
 }
+
+/** The stream or video a clip was cut from (Review Queue groups). released is when it went out; estimated = when found/added instead. */
+export interface ClipSource { key: string; creator: string; title: string; platform: string | null; released: number | null; estimated: boolean; url: string | null; live: boolean }
 
 export interface Project {
   id: number; title: string; source: string; kind: string; status: string; progress: number; message: string;
