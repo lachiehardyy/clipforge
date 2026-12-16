@@ -14,6 +14,7 @@ import db
 import groups
 import keepawake
 import monitor
+import queuerules
 import permissions
 import rules
 
@@ -639,6 +640,12 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 floor = 0
             if floor > 0:
                 where.append("(c.judge IS NULL OR json_extract(c.judge,'$.total') >= ?)"); args.append(floor)
+            hidden = queuerules.held_back(user["id"])    # under your quality bar, or past the stream's clip limit
+            if hidden:
+                where.append(f"c.id NOT IN ({','.join(str(int(i)) for i in sorted(hidden))})")
+        elif status == "held_back":
+            hidden = queuerules.held_back(user["id"])
+            where.append(f"c.id IN ({','.join(str(int(i)) for i in sorted(hidden)) or 'NULL'})")
         elif status == "needs_fixes":
             where.append("(c.qa='fail' OR json_extract(c.qc,'$.ok') IS 0)")
         elif status == "below_min":

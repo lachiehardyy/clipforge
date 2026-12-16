@@ -13,6 +13,7 @@ from fastapi import Depends, HTTPException, WebSocket, WebSocketDisconnect
 import db
 import engine
 import localai
+import queuerules
 import handpost
 import permissions
 
@@ -129,9 +130,7 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
             "processing_projects": one("SELECT COUNT(*) AS n FROM projects WHERE user_id=? AND status NOT IN ('done','error')", uid),
             "processing_clips": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
                                     "WHERE p.user_id=? AND c.status IN ('queued','rendering')", uid),
-            "awaiting_review": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
-                                   "WHERE p.user_id=? AND c.status='ready' AND c.decision IS NULL "
-                                   "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)", uid),
+            "awaiting_review": queuerules.awaiting_count(uid),
             "failed_qc": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
                              "WHERE p.user_id=? AND c.decision IS NULL AND json_extract(c.qc,'$.ok') IS 0", uid),
             "finished": one("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id "
