@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail else ""), flush=True)
 
 
-def fake(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None):
+def fake(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
     n = engine._wav_seconds(wav)
     return [dict(w) for w in truth["words"] if offset - 0.01 <= w["s"] and w["e"] <= offset + n + 0.01], "en"
 

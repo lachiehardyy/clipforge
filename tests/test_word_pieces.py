@@ -69,3 +69,29 @@ def test_a_broken_queue_clip_is_transcribed_again_and_its_title_fixed(client, mo
     pipeline._store_unsplit_text(c, new)
     c = db.get_clip(cid)
     assert c["transcript"] == "Where's the bride? Come with me." and c["title"] == "Where's the bride?"
+
+
+def test_speech_in_another_language_comes_back_as_english_words(monkeypatch):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.ModuleType("faster_whisper"))
+    monkeypatch.setattr(engine, "_mlx_ok", lambda: False)
+    monkeypatch.setattr(engine, "default_model", lambda: ("small", "cpu"))
+    monkeypatch.setattr(engine, "_load_model", lambda *a: object())
+    monkeypatch.setattr(engine, "_wav_seconds", lambda w: 10.0)
+    monkeypatch.setattr(engine, "_read_wav", lambda w, a, b: [0.0] * 16000 * 10)
+    calls = []
+
+    def chunk(model, audio, lang, on_frac, task="transcribe"):
+        calls.append((lang, task))
+        if task == "translate":
+            return [("Where's", 0.0, 0.5), ("the", 0.5, 0.7), ("bride?", 0.7, 1.2)], "zh"
+        return [("新", 0.0, 0.3), ("娘", 0.3, 0.6)], "zh"
+    monkeypatch.setattr(engine, "_transcribe_chunk", chunk)
+    words, lang = engine.transcribe("x.wav", english=True)
+    assert lang == "zh" and [w["w"] for w in words] == ["Where's", "the", "bride?"]
+    assert calls == [(None, "transcribe"), ("zh", "translate")]
+    calls.clear()
+    words, _ = engine.transcribe("x.wav", english=False)
+    assert [w["w"] for w in words] == ["新", "娘"] and calls == [(None, "transcribe")]
+    assert engine.wants_english({}) and not engine.wants_english({"english_words": "0"})

@@ -234,7 +234,7 @@ def _download_and_transcribe_together(p, info, pdir, r0, r_opt, st, opts, setp, 
         import orchestrator
         with orchestrator.Limits.asr:
             words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                             offset=r0, total=r1 - r0, progress=on_tr)
+                                             offset=r0, total=r1 - r0, progress=on_tr, english=engine.wants_english(st))
         _save_energy(pdir, wav, r0)
         wav.unlink(missing_ok=True)
         T["transcribe"] = time.time() - state["t_tr"]
@@ -379,7 +379,7 @@ def _run_legacy(pid):
             import orchestrator
             with orchestrator.Limits.asr:
                 words, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                                 offset=r0, total=r1 - r0, progress=on_tr)
+                                                 offset=r0, total=r1 - r0, progress=on_tr, english=engine.wants_english(st))
             _save_energy(pdir, wav, r0)
             wav.unlink(missing_ok=True)
             T["transcribe"] = time.time() - began
@@ -861,7 +861,7 @@ def _retranscribe(c, allw):
         engine.extract_audio(src, wav, max(0.0, a - off), b - off)
         opts = _json(p.get("options"), {}) or {}
         got, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                       offset=max(0.0, a - off) + off)
+                                       offset=max(0.0, a - off) + off, english=engine.wants_english(st))
     if not got or looks_split([w for w in got if c["t0"] <= w["s"] <= c["t1"]]):
         return None
     new = sorted([w for w in allw if w["s"] < a or w["s"] > b] + got, key=lambda w: w["s"])

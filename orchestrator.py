@@ -129,7 +129,8 @@ class Run:
         with Limits.asr:
             if self.cancelled():
                 raise engine.Cancelled()
-            words, _lang = engine.transcribe(wav, model or None, self.opts.get("language") or None, offset=offset, total=total)
+            words, _lang = engine.transcribe(wav, model or None, self.opts.get("language") or None, offset=offset, total=total,
+                                           english=engine.wants_english(self.st))
         return words
 
     def set_stage(self, stage):

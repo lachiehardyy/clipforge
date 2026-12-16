@@ -180,7 +180,18 @@ def _norm_format(f, info):
             "video": vc not in (None, "none"),
             "audio": ac != "none" and (ac is not None or vc not in (None, "none")),
             "ext": f.get("ext"), "headers": _headers_for(f, info), "drm": bool(f.get("has_drm")),
-            "filesize": f.get("filesize")}
+            "filesize": f.get("filesize"), "dub": _is_dub(f), "lp": f.get("language_preference") or 0}
+
+
+def _is_dub(f):
+    """True for an audio track that isn't the original: YouTube's automatic AI dubs (e.g. Italian over a Mandarin and
+    English stream) and other dubbed or described tracks. yt-dlp marks the original with language_preference 10."""
+    note = " ".join(str(f.get(k) or "") for k in ("format_note", "format")).lower()
+    url = str(f.get("url") or "").lower()
+    if "dubbed" in note or "descri" in note or "acont%3ddubbed" in url or "acont=dubbed" in url:
+        return True
+    lp = f.get("language_preference")
+    return "maybe" if isinstance(lp, (int, float)) and lp < 0 and "original" not in note else False
 
 
 def choose_formats(fmts, max_height=1080):
@@ -189,6 +200,14 @@ def choose_formats(fmts, max_height=1080):
     fmts = [f for f in fmts if f.get("url") and not f.get("drm") and f["protocol"] in ("hls", "http")]
     if not fmts:
         return {}
+    # never listen to (or post) a dubbed track. "maybe": a track yt-dlp ranks below the original/default one, which
+    # only counts as a dub when the video does have an original or default track.
+    marked = any(f["audio"] and f.get("dub") is False and f.get("lp", 0) >= 5 for f in fmts) or \
+        any(f["audio"] and f.get("dub") is True for f in fmts)
+    if marked:
+        clean = [f for f in fmts if not (f["audio"] and f.get("dub"))]
+        if any(f["audio"] for f in clean):
+            fmts = clean
     with_audio = [f for f in fmts if f["audio"]]
     audio = min(with_audio, key=lambda f: (f["video"], f["tbr"] or 1e9, f.get("height") or 0), default=None)
     vids = [f for f in fmts if f["video"]]
