@@ -58,9 +58,17 @@ def test_no_face_or_tiny_faces_is_blur_fill():
 
 
 def test_screen_with_a_steady_small_face_is_split_even_without_a_clear_border():
-    looks = [_look([(0.86, 0.18, 0.055, 0.1)], lines=5, t=i) for i in range(8)]
+    looks = [_look([(0.86 + 0.004 * (i % 2), 0.18, 0.055, 0.1)], lines=5, t=i) for i in range(8)]
     layout, detail, _ = framing.decide(looks)
     assert layout == "split" and detail["kind"] == "cam" and detail["box"] is None
+
+
+def test_a_face_in_a_still_photo_on_screen_is_not_the_face_cam():
+    # reacting to a photo of a crowd: the faces in the photo never move; the streamer's cam in the corner does
+    looks = [_look([(0.40, 0.53, 0.05, 0.09), (0.19, 0.57, 0.05, 0.09), (0.84 + 0.005 * (i % 2), 0.2, 0.04, 0.07)],
+                   lines=5, t=i) for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "split" and detail["face"][0] == pytest.approx(0.84, abs=0.01)
 
 
 def _noise(h, w, lo, hi, seed):
@@ -127,3 +135,19 @@ def test_review_queue_clips_on_auto_are_reframed_once(client):
     for u in db.q("SELECT id FROM users"):
         db.set_setting(u["id"], pipeline.FRAMING_KEY, pipeline.FRAMING_VERSION)
     assert pipeline.reframe_review_clips() == []
+
+
+def test_a_split_only_framing_change_redoes_only_split_clips(client):
+    import db
+    import pipeline
+    from helpers import clip, me, project
+    uid = me(client)
+    pid = project(uid)
+    split = clip(pid)
+    crop = clip(pid)
+    db.update("clips", split, used="split")
+    db.update("clips", crop, used="crop")
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], pipeline.FRAMING_KEY, str(int(pipeline.FRAMING_VERSION) - 1))
+    ids = pipeline.reframe_review_clips()
+    assert split in ids and crop not in ids

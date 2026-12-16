@@ -1,3 +1,7 @@
+2026-12-16 06 - Split screen picks the streamer's face cam, not a face on screen.
+- When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
+- Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
+
 2026-12-16 05 - Each clip gets the right framing: split screen, follow face or blur fill.
 - Split screen is now only used when the streamer has a face cam over gameplay, a trading chart, a desktop or a video they're reacting to. The content goes on top and the face cam underneath, cut exactly to the face cam's own box (no more bits of chart or desk in the bottom half).
 - One person talking (a vlog, IRL, just chatting) is now follow face, and the crop moves with them as they move around the frame instead of staying in one spot.

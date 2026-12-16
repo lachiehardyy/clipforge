@@ -236,19 +236,30 @@ def _close(a, b, tol=0.04):
 
 
 def _steady_small_face(looks):
-    """The face (median of it) that sits in the same spot in the most frames, among faces small enough to be a
-    face cam. Returns (face, frames) or None."""
+    """The face cam among the small faces: one that stays in the same spot through the clip but is a live person
+    (it moves a little; a face in a still photo or a poster doesn't move at all), and, of those, the one closest to
+    an edge of the picture, where face cams sit. Returns (median face, frames) or None."""
     small = [(i, f) for i, l in enumerate(looks) for f in l["faces"] if f[2] <= 0.15]
-    best = None
+    need = max(2, 0.4 * len(looks))
+    found = []
     for _, ref in small:
         hits = {}
         for i, f in small:
             if i not in hits and abs(f[0] - ref[0]) <= 0.03 and abs(f[1] - ref[1]) <= 0.04:
                 hits[i] = f
-        if not best or len(hits) > best[1]:
-            face = tuple(statistics.median(f[k] for f in hits.values()) for k in range(4))
-            best = (face, len(hits))
-    return best
+        if len(hits) < need:
+            continue
+        xs = [f[0] for f in hits.values()]
+        ys = [f[1] for f in hits.values()]
+        if max(max(xs) - min(xs), max(ys) - min(ys)) < 0.002:
+            continue                       # frozen: a photo or a poster, not someone on camera
+        face = tuple(statistics.median(f[k] for f in hits.values()) for k in range(4))
+        edge = min(face[0], 1 - face[0], face[1], 1 - face[1])
+        found.append((edge, -len(hits), face, len(hits)))
+    if not found:
+        return None
+    _, _, face, n = min(found)
+    return face, n
 
 
 def _steady_any_face(looks):
@@ -303,7 +314,7 @@ def decide(looks, hint=None):
     screen = lines >= 3 or (hint == "screen" and lines >= 2)
     if screen:
         spot = _steady_small_face(looks)
-        if spot and spot[1] >= max(2, 0.4 * n):
+        if spot:
             return "split", {"kind": "cam", "face": spot[0], "box": None}, f"screen with a face cam ({spot[1]}/{n} frames)"
         return "blur", None, "screen with no face cam"
 
