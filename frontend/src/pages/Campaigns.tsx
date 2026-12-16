@@ -16,7 +16,7 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   const isNew = !c;
   const [f, setF] = useState<Record<string, string>>(() => {
     const x = { ...blank, ...(c || {}) } as Record<string, unknown>;
-    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'profile_id', 'clip_profile',
+    return Object.fromEntries(['name', 'url', 'start_date', 'end_date', 'platforms', 'min_len', 'max_len', 'attribution', 'hashtags', 'editing', 'restrictions', 'instructions', 'watermark_id', 'clip_profile',
       'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief', 'submit_url']
       .map(k => [k, x[k] == null || x[k] === 0 ? '' : String(x[k])]));
   });
@@ -52,8 +52,7 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
         <Field label="Eligible platforms"><Input value={f.platforms} onChange={set('platforms')} placeholder="TikTok, YouTube Shorts (empty = any)" /></Field>
         <Field label="Clip length (s)"><div className="flex items-center gap-2"><Input type="number" min={0} max={600} value={f.min_len} onChange={set('min_len')} placeholder="min" /><Input type="number" min={0} max={600} value={f.max_len} onChange={set('max_len')} placeholder="max" /></div></Field></div>
       <div className="grid gap-3 md:grid-cols-2"><Field label="Mandatory hashtags and tags"><Input value={f.hashtags} onChange={set('hashtags')} placeholder="#creator #contentrewards" /></Field><Field label="Required caption / disclosure"><Input value={f.attribution} onChange={set('attribution')} placeholder="e.g. Credit @creator in the caption" /></Field></div>
-      <div className="grid gap-3 md:grid-cols-2"><Field label="Watermark"><Select value={f.watermark_id} onChange={set('watermark_id')} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
-        {L.profiles.length > 0 && <Field label="Old instruction profile" hint="(move it into a Clip Profile on the Clip Profiles tab)"><Select value={f.profile_id} onChange={set('profile_id')} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}</div>
+      <div className="grid gap-3 md:grid-cols-2"><Field label="Watermark"><Select value={f.watermark_id} onChange={set('watermark_id')} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field></div>
       <ProfileSelect value={f.clip_profile} onChange={v => setF({ ...f, clip_profile: v })} profiles={L.clipProfiles} inherit={AUTO_LABEL}
         hint="(used for this campaign's creators unless a creator has their own)" />
       <Field label="Editing requirements" hint="(listed on each clip to confirm)"><Textarea rows={2} value={f.editing} onChange={set('editing')} placeholder='e.g. "captions required, 9:16 only, no music"' /></Field>

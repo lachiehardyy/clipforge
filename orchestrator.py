@@ -367,7 +367,8 @@ def _decide(run, r0, r1, setp, T, exclude=()):
         cap = min(cap, cfg["max_per_stream"])        # only the very best of each stream (Settings > Clip production)
     if opts.get("cap_left") is not None:
         cap = min(cap, int(opts["cap_left"]))        # what is left of this stream's limit after clipping it live
-    stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 10)
+    stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 10,
+                  exceptional=not n and opts.get("cap_left") is None)
     for it in items:
         row, sel, board = it["row"], it["sel"], it["board"]
         status, why = it["decision"]
@@ -408,13 +409,13 @@ def _produce(run, items, setp, T, base_idx=0):
         s = it["sel"]
         picks.append({"start": s["start"], "end": s["end"], "auto_title": s.get("title") or "Untitled clip", "total": s["total"],
                       "subs": s["criteria"], "reasons": s.get("reasons") or [], "flags": s.get("flags") or [],
-                      "text": s.get("text") or it["row"]["s1"]["transcript"], "peak_t": s.get("peak_t")})
+                      "text": s.get("text") or it["row"]["s1"]["transcript"], "peak_t": s.get("peak_t"),
+                      "candidate_id": it["row"]["id"]})
     if not base_idx:
         db.x("DELETE FROM clips WHERE project_id=?", (pid,))
-    ids = pipeline._create_clips(pid, picks, opts, base_idx)
-    for cid, it in zip(ids, accepted):
-        db.update("clips", cid, candidate_id=it["row"]["id"])
-        db.update("candidates", it["row"]["id"], clip_id=cid)
+    ids = pipeline._create_clips(pid, picks, opts, base_idx)     # links each clip to its moment; drops any under the bar
+    if not ids:
+        return
     produce_clips(run, ids, setp, 0.64, 0.34)
     T["render"] = time.time() - t
 
@@ -501,7 +502,7 @@ def make_anyway(cid_candidate, user_id):
             "subs": crit or s1.get("subs") or {}, "reasons": ["Added by you (below the quality bar)"] + (s1.get("reasons") or []),
             "flags": [], "text": text or s1.get("transcript") or "", "peak_t": s1.get("peak_t")}
     base = db.q("SELECT COALESCE(MAX(idx),0) AS m FROM clips WHERE project_id=?", (p["id"],), one=True)["m"]
-    ids = pipeline._create_clips(p["id"], [pick], opts, base)
+    ids = pipeline._create_clips(p["id"], [pick], opts, base, gate=False)     # you chose it: no quality bar
     db.update("clips", ids[0], candidate_id=c["id"], status="queued")
     db.update("candidates", c["id"], status="accepted", clip_id=ids[0], reason="Added by you")
     pipeline.submit(_produce_one, p["id"], ids[0])

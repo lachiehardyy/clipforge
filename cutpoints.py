@@ -102,11 +102,12 @@ def lines(words):
         last = s["words"][-1]["w"]
         nxt = S[k + 1] if k + 1 < len(S) else None
         gap = (nxt["s"] - s["e"]) if nxt else 9.0
-        if gap >= 2.0 and nxt is not None:
+        hanging = last.endswith((",", "-", "...", "\u2026", ":", ";")) or (_bare(last) in DANGLING and not PUNCT_END.search(last))
+        if gap >= 2.0 and nxt is not None and not (lower.match(nxt["words"][0]["w"]) and gap < 8.0):
             ok = True                       # a long silence: whatever was being said, it stopped here
-        elif last.endswith((",", "-", "...", "\u2026", ":", ";")) or (_bare(last) in DANGLING and not PUNCT_END.search(last)):
+        elif hanging:
             ok = False
-        elif nxt is not None and lower.match(nxt["words"][0]["w"]) and gap < 1.2:
+        elif nxt is not None and lower.match(nxt["words"][0]["w"]) and gap < 8.0:
             ok = False                      # the next word carries on the same sentence ("What" | "is that $7,500")
         elif PUNCT_END.search(last):
             ok = True
@@ -214,8 +215,8 @@ def finalize(start, end, words, lo, hi, peak_t=None, t_min=0.0, t_max=None, ask=
     # where the end lands: inside a sentence -> on to the end of it (and of any sentence it runs into);
     # in a pause -> it may stay in the pause, after the last finished line
     k, inside = _in_line(S, need)
-    if S[k]["s"] > need:              # nothing said before the end time (only possible at the very start)
-        k, inside = 0, False
+    if S[k]["s"] > need:              # the next line starts a hair after the end time: the line before it
+        k, inside = max(0, k - 1), False
     if inside or not S[k]["end_ok"]:
         j = _next_end(S, k, latest)
         if j is None:                 # no finished sentence close after: fall back to the end as picked
@@ -319,12 +320,30 @@ def finalize(start, end, words, lo, hi, peak_t=None, t_min=0.0, t_max=None, ask=
         if not grew:
             break
     a, b = A(), B()
+    if b < end - 0.05 and end - a <= hi + 0.3:      # never cut a moment short: the end only ever moves later
+        b = end
     if b - a < lo - 0.3:      # not enough speech nearby: the rest is the quiet around it (whole words, never mid-sentence)
         a, b = scoring.widen_to_min(a, b, lo, near, t_min, t_max, hi)
     if b > end + 0.5:
         out["notes"].append("Ends after the payoff, on a finished sentence")
     out.update(start=round(max(t_min, a), 3), end=round(b, 3), setup_t=round(S[i]["s"], 2))
     return out
+
+
+def is_clean(words, t0, t1):
+    """True if [t0, t1] starts at a sentence start (or in a pause) and ends on a finished sentence (or in a pause
+    after one), judged by the current rules. Used to re-cut only the clips an improvement to the rules would fix."""
+    S = lines([w for w in words if t0 - 60 <= w["s"] <= t1 + 60])
+    if not S:
+        return True
+    k = _at(S, t1 - 0.05)
+    s = S[k]
+    if s["s"] < t1 - 0.05 and t1 < s["e"] - 0.15:
+        return False                                 # ends inside a sentence
+    if s["e"] <= t1 + 0.15 and not s["end_ok"] and k + 1 < len(S) and S[k + 1]["s"] - t1 < 8.0:
+        return False                                 # ends after a line that isn't finished
+    ks = _at(S, t0 + 0.05)
+    return not (S[ks]["s"] < t0 - 0.15 and t0 < S[ks]["e"])
 
 
 def ends_clean(words, t1):

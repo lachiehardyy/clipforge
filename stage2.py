@@ -168,8 +168,10 @@ def similar(a, b):
     return len(ka & kb) >= 2 and abs(a["start"] - b["start"]) < 180
 
 
-def select(items, threshold, cap, relative=30):
-    """items: [{"row","sel"}] -> decisions. Ranks everything together. Each item gets ("accepted"|"rejected", reason)."""
+def select(items, threshold, cap, relative=30, exceptional=False):
+    """items: [{"row","sel"}] -> decisions. Ranks everything together. Each item gets ("accepted"|"rejected", reason).
+    With exceptional, a stream may go past its limit, but only for a few clips rated queuerules.EXCEPTIONAL or higher."""
+    import queuerules
     ranked = sorted(items, key=lambda it: it["sel"]["total"], reverse=True)
     top = ranked[0]["sel"]["total"] if ranked else 0
     floor = max(threshold, top - relative) if relative else threshold
@@ -187,7 +189,7 @@ def select(items, threshold, cap, relative=30):
             it["decision"] = ("rejected", f"Below the quality bar ({s['total']} < {threshold})")
         elif s["total"] < floor:
             it["decision"] = ("rejected", f"Much weaker than the best moments ({s['total']}, best is {top})")
-        elif len(kept) >= cap:
+        elif (queuerules.over_cap(len(kept), s["total"], cap) if exceptional and cap else len(kept) >= cap):
             it["decision"] = ("rejected", f"Not in the best {cap} of this video")
         else:
             it["decision"] = ("accepted", "Cleared the quality bar")

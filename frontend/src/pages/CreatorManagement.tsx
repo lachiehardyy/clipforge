@@ -12,7 +12,7 @@ import type { Creator, Lookups } from '../types';
 function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => void }) {
   const toast = useToast();
   const [name, setName] = useState(c.name || '');
-  const [camp, setCamp] = useState(String(c.campaign_id ?? '')), [prof, setProf] = useState(String(c.profile_id ?? '')), [wm, setWm] = useState(String(c.watermark_id ?? ''));
+  const [camp, setCamp] = useState(String(c.campaign_id ?? '')), [wm, setWm] = useState(String(c.watermark_id ?? ''));
   const [instr, setInstr] = useState(c.instructions || '');
   const [cp, setCp] = useState(c.clip_profile || '');
   const campCp = L.campaigns.find(x => x.id === c.campaign_id)?.clip_profile;
@@ -42,15 +42,14 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
         <Collapse title="Edit details and clipping settings">
           <div className="flex flex-col gap-3">
             <Field label="Display name"><Input value={name} maxLength={80} onChange={e => setName(e.target.value)} /></Field>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Campaign"><Select value={camp} onChange={e => setCamp(e.target.value)} options={[['', 'No campaign'], ...L.campaigns.map(x => [x.id, x.name] as [number, string])]} /></Field>
-              {L.profiles.length > 0 && <Field label="Old instruction profile"><Select value={prof} onChange={e => setProf(e.target.value)} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}
               <Field label="Watermark"><Select value={wm} onChange={e => setWm(e.target.value)} options={[['', 'No watermark'], ...L.watermarks.map(x => [x.id, x.name] as [number, string])]} /></Field>
             </div>
             <ProfileSelect value={cp} onChange={setCp} profiles={L.clipProfiles} hint="(what kind of clips this creator makes)"
               inherit={campCp ? `Same as the campaign (${L.clipProfiles.find(x => x.key === campCp)?.name})` : 'All profiles: each clip’s best fit (default)'} />
             <Field label="Extra instructions for this creator"><Textarea rows={3} maxLength={2000} value={instr} onChange={e => setInstr(e.target.value)} placeholder='What to look for, e.g. "chat arguments, rage moments. Skip long donation reading."' /></Field>
-            <div><Button size="sm" variant="primary" onClick={() => patch({ name, auto: true, campaign_id: camp, profile_id: prof, watermark_id: wm, instructions: instr, clip_profile: cp })}>Save</Button></div>
+            <div><Button size="sm" variant="primary" onClick={() => patch({ name, auto: true, campaign_id: camp, watermark_id: wm, instructions: instr, clip_profile: cp })}>Save</Button></div>
           </div>
         </Collapse>
       </div>

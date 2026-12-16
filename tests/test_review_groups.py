@@ -9,6 +9,12 @@ from helpers import clip, judge_of, me
 DAY = 86400
 
 
+def _no_queue_limits(uid):
+    """These tests are about grouping, not about which clips the quality bar and per-stream limit hold back."""
+    db.set_setting(uid, "quality_threshold", "0")
+    db.set_setting(uid, "max_clips_per_stream", "0")
+
+
 def _creator(uid, name="TJR"):
     return db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, created) VALUES(?,?,?,?,?,?,?)",
                 (uid, name, "kick", name.lower(), f"https://kick.com/{name.lower()}", "active", time.time()))
@@ -32,6 +38,7 @@ def _project(uid, title, cid=None, stream_id=None, live_session=None, source_url
 
 def test_queue_is_grouped_by_stream_newest_first(client):
     uid = me(client)
+    _no_queue_limits(uid)
     cid = _creator(uid)
     now = time.time()
     old = _stream(uid, cid, "old-1", "Day 3 of the grind", now - 2 * DAY)
@@ -66,6 +73,7 @@ def test_queue_is_grouped_by_stream_newest_first(client):
 
 def test_live_cut_without_a_replay_yet_is_its_own_group(client):
     uid = me(client)
+    _no_queue_limits(uid)
     cid = _creator(uid, "Streamer")
     now = time.time()
     ls = db.x("INSERT INTO live_sessions(user_id, kind, creator_id, state, created, updated, stream_started, title) "
@@ -81,6 +89,7 @@ def test_live_cut_without_a_replay_yet_is_its_own_group(client):
 
 def test_other_sorts_also_carry_the_source(client):
     uid = me(client)
+    _no_queue_limits(uid)
     pid = _project(uid, "My upload")
     clip(pid)
     r = client.get("/api/library?status=pending&sort=score").json()
@@ -99,6 +108,7 @@ def test_backfill_looks_up_pasted_links_once(client, monkeypatch):
     import engine
     import groups
     uid = me(client)
+    _no_queue_limits(uid)
     pid = _project(uid, "Old link", source_url="https://example.com/v/2", kind="url")
     clip(pid)
     calls = []

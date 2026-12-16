@@ -108,7 +108,7 @@ def test_create_clips_uses_learned_offsets(client, monkeypatch):
     pid = _proj(uid)
     pick = {"start": 40.0, "end": 70.0, "auto_title": "t", "total": 80, "subs": {"hook": 70, "flow": 70, "value": 70, "trend": 70},
             "reasons": [], "flags": [], "text": "words here", "peak_t": 55.0}
-    ids = pipeline._create_clips(pid, [pick], {}, 0)
+    ids = pipeline._create_clips(pid, [pick], {}, 0, gate=False)     # about the cut, not the quality bar
     c = db.get_clip(ids[0])
     assert c["t0"] < 39.0 and c["t1"] > 71.0
     assert any("trims" in r for r in json.loads(c["reasons"]))

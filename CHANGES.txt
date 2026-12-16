@@ -1,6 +1,21 @@
-2026-12-16 11 - Split screen picks the streamer's face cam, not a face on screen.
+2026-12-16 14 - Split screen picks the streamer's face cam, not a face on screen.
 - When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
 - Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
+
+2026-12-16 13 - The old "Old instruction profile" box is gone.
+- Adding or editing a creator now shows just Campaign and Watermark (plus the Clip Profile choice, which stays on "All profiles" by default). The leftover "Old instruction profile" box between them has been removed.
+- The same old box is also gone from the campaign form and from the "Make clips from a video" form.
+- Nothing is deleted. A creator or campaign that was already linked to an old instruction profile keeps using it until you move it into a clip profile with the "Move into..." button on the Clip Profiles tab.
+
+2026-12-16 12 - Your Review Queue only shows clips at your quality bar or above, and at most 3 per stream.
+- The score you see on a clip is now the one checked against your quality bar. Before, the bar checked an earlier estimate and the clip was rated again after its final cut, so a clip could clear the bar at 80 and then show up rated 65. A clip rated under your bar after its final cut is no longer made at all.
+- Each stream or video gives at most 3 clips (Settings > Clip production). A stream only gets more for clips rated 90 or higher, and then at most 2 more. Clips you've approved count towards the 3.
+- The queue applies the same rules to clips already in it, so streams from before the 3-per-stream limit (one had 40 clips) now show just their best 3. The rest aren't deleted: find them in the Library under Show > Held back.
+- Moments you add yourself from the rejected list still always become clips.
+
+2026-12-16 10 - Fewer clips stopping mid-sentence when the streamer pauses.
+- When a streamer stops for a few seconds in the middle of a sentence ("there's no way bro one ... more"), the clip now keeps going to the end of the sentence instead of stopping in the pause.
+- Only the clips in your Review Queue that still end like this are made again (about 4); everything else stays as it is.
 
 2026-12-16 09 - Trim clips yourself in the Review Queue, and ClipForge learns from your trims.
 - New "Trim start / end" button in the Review Queue. It shows the footage around the clip (45 seconds either side) with what's said, and you drag the start and end, press I / O to cut where it's playing, or click a word to play from it.

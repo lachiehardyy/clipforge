@@ -234,8 +234,10 @@ class Session:
                 "subs": cand.get("subs") or {}, "reasons": (cand.get("reasons") or []) + ["Clipped live"],
                 "flags": cand.get("flags") or [], "text": text, "peak_t": peak - first,
                 "words": [w for w in words if s0 <= w["s"] <= s1]}
+        # only made if its verdict after the final cut clears your quality bar
         ids = pipeline._create_clips(pid, [pick], {"captions": True, "cards": True, "layout": "auto"}, 0)
-        db.update("projects", pid, status="done", progress=1.0, message="Live clip")
+        db.update("projects", pid, status="done", progress=1.0,
+                  message="Live clip" if ids else "Live moment rated under your quality bar, so no clip was made")
         for cid in ids:
             pipeline.submit(pipeline.render_clip_row, cid, prio=0)
             pipeline.submit(pipeline.write_captions, cid, prio=1)
