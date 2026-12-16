@@ -84,6 +84,8 @@ def _refresh_downloader():
 threading.Thread(target=_refresh_downloader, daemon=True).start()
 if not os.environ.get("CLIPFORGE_NO_MONITOR"):
     monitor.start()
+    import groups  # noqa: E402
+    groups.start_backfill()        # release dates for pasted links already in the Review Queue
 
 app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
 _oauth_states = {}

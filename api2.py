@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 
 import clip_profiles
 import db
+import groups
 import keepawake
 import monitor
 import permissions
@@ -663,15 +664,29 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         base = ("FROM clips c JOIN projects p ON p.id=c.project_id LEFT JOIN creators cr ON cr.id=p.creator_id "
                 "LEFT JOIN campaigns cp ON cp.id=p.campaign_id WHERE " + " AND ".join(where))
         total = db.q("SELECT COUNT(*) AS n " + base, args, one=True)["n"]
-        rows = db.q("SELECT c.*, p.title AS ptitle, p.id AS pid, p.creator_name AS pcname, p.platform AS pplat, "
-                    "cr.name AS cname, cr.platform AS cplat, cp.name AS campname " + base +
-                    f" ORDER BY {order} LIMIT ? OFFSET ?", [*args, max(1, min(limit, 200)), max(0, offset)])
+        cols = ("SELECT c.*, p.title AS ptitle, p.id AS pid, p.creator_name AS pcname, p.platform AS pplat, "
+                "cr.name AS cname, cr.platform AS cplat, cp.name AS campname " + base)
+        lim, off = max(1, min(limit, 200)), max(0, offset)
+        if sort == "stream":     # grouped by source stream/video, newest stream first, best clip first inside each
+            rows = db.q(cols + " ORDER BY c.score DESC, c.id DESC", args)
+        else:
+            rows = db.q(cols + f" ORDER BY {order} LIMIT ? OFFSET ?", [*args, lim, off])
+        src = groups.for_projects(user["id"], [r["pid"] for r in rows])
         out = []
         for r in rows:
             j = clip_json(r)
             j.update(project_id=r["pid"], project_title=r["ptitle"], creator=r["cname"] or r["pcname"],
-                     platform=r["cplat"] or r["pplat"], campaign=r["campname"], created=r["created"])
+                     platform=r["cplat"] or r["pplat"], campaign=r["campname"], created=r["created"],
+                     source=src.get(r["pid"]))
             out.append(j)
+        if sort == "stream":
+            newest = {}
+            for j in out:
+                g = j["source"] or {"key": f"p{j['project_id']}", "released": j["created"]}
+                newest[g["key"]] = max(newest.get(g["key"], 0), g["released"] or 0)
+            out.sort(key=lambda j: (-newest[(j["source"] or {}).get("key", f"p{j['project_id']}")],
+                                    (j["source"] or {}).get("key", f"p{j['project_id']}"), -(j["score"] or 0), -j["id"]))
+            out = out[off:off + lim]
         return {"total": total, "clips": out}
 
     @app.delete("/api/clips/{cid}")

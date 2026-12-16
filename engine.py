@@ -175,8 +175,10 @@ def probe_url(url):
             info = ydl.extract_info(url, download=False)
         fmts = info.get("formats") or []
         audio_only = any((f.get("vcodec") in (None, "none")) and f.get("acodec") not in (None, "none") for f in fmts)
+        from source import released_at
         return {"title": info.get("title"), "duration": info.get("duration"), "audio_only": audio_only,
-                "is_live": bool(info.get("is_live"))}
+                "is_live": bool(info.get("is_live")), "released": released_at(info),
+                "uploader": info.get("uploader") or info.get("channel")}
     except Exception:
         return None
 

@@ -1,3 +1,9 @@
+2026-12-16 04 - Review Queue grouped by stream.
+- Clips waiting for review are now grouped by the stream or video they came from: the creator, the stream's title, and when it went out ("Yesterday · Tue 15 Dec", "2 days ago · Mon 14 Dec"), with how many clips came from it.
+- Newest streams are at the top, and the best clip from each stream comes first. Tap any small picture to jump to that clip; Previous and Next go through the streams in order and show "Clip 2 of 6 from this stream".
+- Moments clipped while a creator was live sit together with that stream's other clips.
+- Clips already in your queue are grouped too. For links you pasted in before this update, ClipForge looks up the video's release date once in the background; until then the date it was added is shown, marked "(added)".
+
 2026-12-16 03 - One tap to submit your clips to Content Rewards.
 - Content Rewards doesn't let apps submit clips for you, so you still send each one in yourself. ClipForge now makes that one tap.
 - As soon as a clip from a campaign's creator is posted (uploaded by ClipForge, or you press "I posted it"), it's lined up for that campaign with its post link, and the submit timer starts.

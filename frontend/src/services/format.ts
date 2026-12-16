@@ -25,6 +25,17 @@ export function ago(ts: number | null | undefined) {
   if (s < 86400) return Math.round(s / 3600) + ' h ago';
   return Math.round(s / 86400) + ' d ago';
 }
+/** When a stream or video went out: "Today", "Yesterday", "3 days ago", with the date ("Mon 14 Dec"), in Perth time. */
+export function released(ts: number | null | undefined) {
+  if (!ts) return { rel: 'Date unknown', date: '' };
+  const day = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });    // YYYY-MM-DD in Perth
+  const days = Math.round((Date.parse(day(Date.now())) - Date.parse(day(ts * 1000))) / 86400000);
+  const rel = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? `${days} days ago` : days < 14 ? '1 week ago'
+    : days < 60 ? `${Math.floor(days / 7)} weeks ago` : `${Math.round(days / 30)} months ago`;
+  const date = new Date(ts * 1000).toLocaleDateString('en-AU', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short',
+    ...(new Date(ts * 1000).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+  return { rel, date };
+}
 export function lenText(sec: number | null | undefined) {
   if (!sec) return '';
   const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
