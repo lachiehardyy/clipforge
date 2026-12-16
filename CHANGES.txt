@@ -4,6 +4,12 @@
 - Taking out the pauses never takes a clip under your minimum any more: the shortest pauses are left in until it is long enough.
 - Clips already waiting in your Review Queue that are too short are fixed by themselves the next time ClipForge starts: they are widened and made again. If one can't be made again (for example the stream is no longer online), it keeps the video it had.
 
+2026-12-15 15 - Punchier hooks, the same trending hashtags on every clip, and emoji on screen.
+- The AI now reads the whole clip and sums it up the way a viewer would, Gen Z style, holding back the payoff (like "Chat thought bro was getting robbed 💀"). It talks about the streamer and chat, not as "I", and it won't just repeat a line from the clip. If its first try isn't good enough, it has another go.
+- Every caption now has #trending #trend #fyp #foryoupage #viral #shorts #ytshorts #youtubeshorts, plus one tag for the kind of clip (#gaming, #trading, #vlog and so on). A campaign's own hashtags, like #TJR, are always kept as well.
+- Emoji now show in the text on screen, including ones you paste in yourself.
+- Clips already waiting in your Review Queue get the new hook, caption and hashtags automatically after this update. They're made again in the background, one at a time, so streams that are being clipped aren't held up.
+
 2026-12-15 14 - Much stricter clips, and rejected clips are cleared in 15 minutes.
 - ClipForge now only makes clips from the very best moments of each stream: at most 3 per stream, and only moments scoring 72 or more. Your first Kick stream gave 13 clips at the old setting. It would now give 3.
 - Moments that don't make the cut are never downloaded, so less footage comes onto your Mac in the first place.

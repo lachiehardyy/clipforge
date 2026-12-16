@@ -29,13 +29,13 @@ def test_ai_hook_and_caption_are_used_and_made_up_lines_are_replaced(monkeypatch
     def fake(host, model, prompt, **k):
         assert "Transcript:" in prompt and "Gaming" in prompt
         return {"hook": "He actually took the 500 dollar bet", "main": "Nobody thought this would actually happen 😳",
-                "funny": "Drake would never", "curious": "Wait for the end…", "hashtags": ["#kai", "#bet", "#GTA"]}
+                "funny": "Drake would never", "curious": "Wait for the end…", "niche": "gaming"}
     monkeypatch.setattr(localai, "ask", fake)
     cap = captions.generate(T, "x", "host", "model", style="Gaming")
     assert cap["writer"] == "ai" and cap["title"] == "He Actually Took The 500 Dollar Bet"
     assert cap["main"].startswith("Nobody thought")
     assert cap["alts"][0] != "Drake would never"                     # swapped for the clip's own line
-    assert cap["tags"] == ["#kai", "#bet"]
+    assert cap["tags"] == ["#gaming"] + captions.STANDARD_TAGS
 
 
 def test_ai_that_copies_the_opening_or_invents_falls_back(monkeypatch):
@@ -44,3 +44,40 @@ def test_ai_that_copies_the_opening_or_invents_falls_back(monkeypatch):
     assert cap["writer"] == "rules"
     monkeypatch.setattr(localai, "ask", lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
     assert captions.generate(T, "x", "host", "model")["writer"] == "rules"
+
+
+GRINCH = ("are two sides of the same coin. Come on. Game chill. Stay away, bro. Dude, was that good? Dude, I busted my lip. "
+          "That shit hurt. That was a great performance. Oh, God, I almost got knocked out. My chat generally got scared "
+          "when you showed up on screen. They thought I was getting robbed for real. For real? No, but they knew how I was "
+          "from the hill. No, no, no, no. They like, oh, my God, there's a monster outside. The Grinch is outside.")
+
+
+def test_lachies_example_hook_passes_and_literal_or_first_person_hooks_are_retried(monkeypatch):
+    replies = iter([{"hook": "I busted my lip and got roasted on stage", "main": "x"},
+                    {"hook": "Chat thought bro was getting robbed", "main": "Chat really thought bro was getting robbed 💀",
+                     "niche": "irl"}])
+    prompts = []
+    monkeypatch.setattr(localai, "ask", lambda h, m, prompt, **k: (prompts.append(prompt), next(replies))[1])
+    cap = captions.generate(GRINCH, "x", "host", "model")
+    assert cap["title"] == "Chat Thought Bro Was Getting Robbed" and cap["writer"] == "ai"
+    assert len(prompts) == 2 and "could not be used" in prompts[1]
+    assert cap["tags"][0] == "#irl"
+
+
+def test_examples_cant_leak_into_other_clips():
+    # the style example talks about a robbery; on a clip where nobody mentions one, that hook is refused
+    assert captions._hook_problem("Chat thought bro was getting robbed", T)
+    assert not captions._hook_problem("Chat thought bro was getting robbed", GRINCH)
+    assert captions._hook_problem("They thought I was getting robbed", GRINCH)          # copied line / first person
+
+
+def test_every_caption_has_the_standard_tags_a_niche_and_campaign_tags():
+    import rules
+    trading = "I'm long from here, stop loss under the low, the chart is ripping, take profit at the high, nasdaq is flying"
+    assert captions.generate(trading, "x")["tags"][0] == "#trading"
+    assert captions.generate("one HP left in ranked, the boss is behind me, clutch", "x")["tags"][0] == "#gaming"
+    cap = captions.generate("we went to the beach today and it was so nice", "x")
+    assert cap["tags"][0] == "#vlog" and cap["tags"][1:] == captions.STANDARD_TAGS
+    cap = rules.apply_campaign_to_caps(cap, {"campaign": {"hashtags": "#TJR #fyp"}})
+    assert cap["tags"][0].lower() == "#tjr" and cap["tags"].count("#fyp") == 1 and set(captions.STANDARD_TAGS) <= set(cap["tags"])
+    assert len(captions.clean(cap)["tags"]) == len(cap["tags"])

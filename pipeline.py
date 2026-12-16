@@ -573,6 +573,7 @@ def clip_min_len(p, st=None):
 
 
 LENGTH_FIX_KEY = "length_fix_done"
+_length_fixed = set()          # clips the length fix changed: if their new render fails they go back to the old one
 
 
 def fix_short_review_clips(render=True):
@@ -609,25 +610,13 @@ def fix_short_review_clips(render=True):
                 w = _widened({"start": c["t0"], "end": c["t1"], "text": c.get("transcript") or ""}, lo, hi, allw, p)
                 db.update("clips", c["id"], t0=w["start"], t1=w["end"], transcript=w["text"])
             ids.append(c["id"])
+            _length_fixed.add(c["id"])
         except Exception:
             traceback.print_exc()
     if render:
         for cid in ids:
-            submit(_render_or_restore, cid, prio=3)
+            submit(render_clip_row, cid, prio=3)
     return ids
-
-
-def _render_or_restore(cid):
-    old = db.get_clip(cid)
-    render_clip_row(cid)
-    c = db.get_clip(cid)
-    if c and c["status"] == "error":            # e.g. the recording is no longer online: keep the clip it had
-        v = db.q("SELECT id FROM clip_versions WHERE clip_id=? AND file=?", (cid, old["file"]), one=True)
-        if v:
-            try:
-                revert_clip(cid, v["id"])
-            except Exception:
-                traceback.print_exc()
 
 
 def run_length_fix_once():
@@ -648,7 +637,7 @@ def run_length_fix_once():
 
 def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None):
     """The hook burned onto the clip and the post caption, from one read of the clip's transcript."""
-    style = ""
+    style, key = "", None
     try:
         key = (jd or {}).get("picked") or (jd or {}).get("best_fit") or pkey
         if key and key != clip_profiles.AUTO:
@@ -656,10 +645,10 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     except Exception:
         pass
     try:
-        cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style)
+        cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key)
     except Exception:
         traceback.print_exc()
-        cap = captions.heuristic(text or "", title or "")
+        cap = captions.heuristic(text or "", title or "", profile_key=key)
     return rules.apply_campaign_to_caps(cap, ctx or {})
 
 
@@ -762,6 +751,7 @@ def _prune_versions(cid):
 def render_clip_row(cid):
     snapshot_current(cid)
     c = db.get_clip(cid)
+    prev_file = c.get("file") if c else None
     p = db.get_project(c["project_id"])
     pdir = project_dir(p["id"])
     db.update("clips", cid, status="rendering", error=None)
@@ -837,6 +827,14 @@ def render_clip_row(cid):
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
+        if cid in _length_fixed and prev_file:      # a length fix that can't be rendered: keep the clip it had
+            _length_fixed.discard(cid)
+            v = db.q("SELECT id FROM clip_versions WHERE clip_id=? AND file=?", (cid, prev_file), one=True)
+            if v:
+                try:
+                    revert_clip(cid, v["id"])
+                except Exception:
+                    traceback.print_exc()
 
 
 def _quality_check(path, c, words, off):
@@ -890,10 +888,11 @@ def write_captions(cid, force=False):
         c = db.get_clip(cid)
         if not c or (c.get("cap") and not force):
             return
-        st = db.get_settings(db.get_project(c["project_id"])["user_id"])
+        p = db.get_project(c["project_id"])
+        st = db.get_settings(p["user_id"])
         host, model = localai.pick(st, "text")
-        cap = captions.generate(c["transcript"] or "", c["title"] or "", host, model)
-        cap = rules.apply_campaign_to_caps(cap, rules.context_for_project(db.get_project(c["project_id"])))
+        cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", host, model, _json(c.get("judge")),
+                                    None, "", rules.context_for_project(p))
         db.update("clips", cid, cap=json.dumps(cap))
         run_checks(cid)
     except Exception:
@@ -924,6 +923,82 @@ def delete_project_files(pid):
         footage.forget(pid)
     except Exception:
         pass
+
+
+def _json(v, default=None):
+    try:
+        return json.loads(v) if v else default
+    except (TypeError, ValueError):
+        return default
+
+
+HOOKS_VERSION = "2"     # bump to rewrite the hooks and captions of clips still waiting in the Review Queue
+
+
+def refresh_review_hooks(render_ids=()):
+    """Clips still waiting in the Review Queue get a new on-screen hook and caption (and are re-rendered, since the hook
+    is burned into the video) whenever the way hooks are written changes. Done once per version; if the AI isn't
+    downloaded yet it is done with the rules now and again once the AI is there.
+    render_ids: clips another startup fix-up changed (e.g. new start/end) and left for this to render, so each clip
+    is rendered once, with its new hook."""
+    render_ids = {int(i) for i in (render_ids or ())}
+    try:
+        first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
+        if not first:
+            for cid in render_ids:
+                submit(render_clip_row, cid, prio=3)
+            return
+        st = db.get_settings(first["id"])
+        host, model = localai.pick(st, "text")
+        want = HOOKS_VERSION + (":ai" if host else ":rules")
+        have = str(st.get("hooks_version") or "")
+        if have == want or have == HOOKS_VERSION + ":ai":
+            for cid in render_ids:          # hooks are up to date: just render what was handed over
+                write_captions(cid, force=True)
+                c = db.get_clip(cid)
+                if c and c.get("cards"):
+                    cap = _json(c.get("cap"), {}) or {}
+                    cards = _json(c["cards"], []) or []
+                    if cards and cap.get("title"):
+                        cards[0] = {**cards[0], "text": cap["title"]}
+                        db.update("clips", cid, cards=json.dumps(cards))
+                db.update("clips", cid, status="queued")
+                submit(render_clip_row, cid, prio=3)
+            return
+        rows = db.q("SELECT * FROM clips WHERE (status='ready' AND decision IS NULL AND cleared IS NULL) OR id IN (%s) "
+                    "ORDER BY id" % ",".join(str(i) for i in render_ids or [0]))
+        for c in rows:
+            try:
+                p = db.get_project(c["project_id"])
+                if not p:
+                    continue
+                ctx = rules.context_for_project(p)
+                h, m = localai.pick(db.get_settings(p["user_id"]), "text")
+                old = _json(c.get("cap"), {}) or {}
+                cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", h, m, _json(c.get("judge")),
+                                            None, "", ctx)
+                if old.get("attribution") and not cap.get("attribution"):
+                    cap["attribution"] = old["attribution"]
+                upd = {"cap": json.dumps(cap)}
+                if cap.get("writer") == "ai":
+                    upd["title"] = cap["title"]
+                cards = _json(c.get("cards"), []) or []
+                if cards and cap.get("title") and cards[0].get("text") != cap["title"]:
+                    cards[0] = {**cards[0], "text": cap["title"]}
+                    upd["cards"] = json.dumps(cards)
+                if "cards" in upd or c["id"] in render_ids:
+                    if c["id"] not in render_ids:
+                        snapshot_current(c["id"])
+                    upd["status"] = "queued"
+                db.update("clips", c["id"], **upd)
+                if upd.get("status") == "queued":
+                    submit(render_clip_row, c["id"], prio=3)
+            except Exception:
+                traceback.print_exc()
+        for u in db.q("SELECT id FROM users"):
+            db.set_setting(u["id"], "hooks_version", want)
+    except Exception:
+        traceback.print_exc()
 
 
 def backfill_captions():
