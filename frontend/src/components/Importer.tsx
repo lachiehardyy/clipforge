@@ -23,7 +23,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
   const [deadAir, setDeadAir] = useState(true);
   const [brief, setBrief] = useState('');
   const [from, setFrom] = useState(''), [to, setTo] = useState('');
-  const [campaign, setCampaign] = useState(''), [profile, setProfile] = useState(''), [clipProfile, setClipProfile] = useState('');
+  const [campaign, setCampaign] = useState(''), [clipProfile, setClipProfile] = useState('');
   const [err, setErr] = useState('');
   const [prog, setProg] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,11 +48,11 @@ export default function Importer({ compact }: { compact?: boolean }) {
       let r: { id: number };
       if (file) {
         const fd = new FormData(); fd.append('file', file); fd.append('options', JSON.stringify(o));
-        fd.append('campaign_id', campaign); fd.append('profile_id', profile);
+        fd.append('campaign_id', campaign);
         setProg(0);
         r = await upload('/api/projects/upload', fd, setProg, ctl.current);
       } else {
-        r = await api('/api/projects/url', { method: 'POST', body: { url: url.trim(), options: o, campaign_id: campaign, profile_id: profile } });
+        r = await api('/api/projects/url', { method: 'POST', body: { url: url.trim(), options: o, campaign_id: campaign } });
       }
       nav('/p/' + r.id);
     } catch (ex) { setErr((ex as Error).message); setProg(null); } finally { setBusy(false); }
@@ -81,10 +81,9 @@ export default function Importer({ compact }: { compact?: boolean }) {
           return <ProfileSelect value={clipProfile} onChange={setClipProfile} profiles={L.clipProfiles} hint="(what kind of video this is)"
             inherit={inh ? `Same as the campaign (${inh.name})` : 'All profiles: each clip’s best fit (default)'} />;
         })()}
-        {!compact && L && (L.campaigns.length > 0 || L.profiles.length > 0) && (
+        {!compact && L && L.campaigns.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Campaign"><Select value={campaign} onChange={e => { setCampaign(e.target.value); const k = L.campaigns.find(x => String(x.id) === e.target.value); if (k?.profile_id && !profile) setProfile(String(k.profile_id)); }} options={[['', 'No campaign'], ...L.campaigns.filter(x => x.active).map(x => [x.id, x.name] as [number, string])]} /></Field>
-            {L.profiles.length > 0 && <Field label="Old instruction profile"><Select value={profile} onChange={e => setProfile(e.target.value)} options={[['', 'None'], ...L.profiles.map(x => [x.id, x.name] as [number, string])]} /></Field>}
+            <Field label="Campaign"><Select value={campaign} onChange={e => { setCampaign(e.target.value); }} options={[['', 'No campaign'], ...L.campaigns.filter(x => x.active).map(x => [x.id, x.name] as [number, string])]} /></Field>
           </div>
         )}
         {!compact && <Field label="What are you looking for?" hint="(optional)"><Textarea rows={2} maxLength={1500} value={brief} onChange={e => setBrief(e.target.value)} placeholder='e.g. "reactions to fans, loud funny moments, anything with money or a big loss. Skip donation reading."' /></Field>}
