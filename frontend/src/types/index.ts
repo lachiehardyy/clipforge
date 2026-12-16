@@ -22,7 +22,8 @@ export interface Creator {
   processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
 }
 
-export interface Caption { main: string; alts: string[]; tags: string[]; title: string; attribution?: string }
+export interface CaptionOption { text: string; kind?: string; top?: boolean; best?: boolean }
+export interface Caption { main: string; alts: string[]; tags: string[]; title: string; attribution?: string; options?: CaptionOption[]; writer?: string }
 export interface Check { label: string; ok: boolean; detail: string; kind: 'auto' | 'manual' }
 export interface TextCard { text: string; start: number; end: number }
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { copyText, fmt, when } from '../services/format';
-import type { Caption, Clip, TextCard, Watermark } from '../types';
+import type { Caption, CaptionOption, Clip, TextCard, Watermark } from '../types';
 import { STYLE_LABEL } from './JudgePanel';
 import { Button, Check, Chip, Field, Input, Muted, Select, Textarea } from './ui';
 
@@ -21,7 +21,15 @@ export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => 
   const [tags, setTags] = useState((cap0.tags || []).join(' ')), [title, setTitle] = useState(cap0.title || '');
   const [busy, setBusy] = useState(false);
   const t = useRef<number>(undefined);
+  const [options, setOptions] = useState<CaptionOption[]>(cap0.options || []);
   const current = (tx = texts, tg = tags, ti = title): Caption => ({ main: tx[0], alts: [tx[1], tx[2]], tags: tg.split(/\s+/).filter(Boolean), title: ti, attribution: cap0.attribution });
+  const putOnScreen = async (text: string) => {
+    setTitle(text); save(current(texts, tags, text));
+    const cards = (c.cards || []).map(x => ({ ...x }));
+    if (cards.length) cards[0].text = text; else cards.push({ text, start: 0.3, end: 4 });
+    try { await api(`/api/clips/${c.id}/render`, { method: 'POST', body: { start: c.start, end: c.end, layout: c.layout, captions: c.captions, cards } }); toast('Re-rendering with the new text on screen.'); }
+    catch (ex) { toast((ex as Error).message, true); }
+  };
   const save = (cap: Caption) => { onCap?.(cap); window.clearTimeout(t.current); t.current = window.setTimeout(() => api(`/api/clips/${c.id}`, { method: 'PATCH', body: { cap } }).catch(e => toast(e.message, true)), 400); };
   const tagText = () => current().tags.map(x => (x.startsWith('#') ? x : '#' + x)).join(' ');
   const labels = ['Main caption (recommended)', 'Funny option', 'Curiosity option'];
@@ -33,6 +41,20 @@ export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => 
           <Textarea rows={2} value={tx} onChange={e => { const n = [...texts]; n[i] = e.target.value; setTexts(n); save(current(n)); }} />
         </div>
       ))}
+      {options.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[13px] font-medium text-zinc-300">AI caption options <span className="font-normal text-zinc-500">(best first, then its top 3)</span></div>
+          {options.map((o, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2 rounded-md bg-ink-800 px-2.5 py-1.5">
+              <span className="min-w-[160px] flex-1 text-[13px] text-zinc-100">{o.text}</span>
+              {o.best ? <Chip tone="brand">Best</Chip> : o.top ? <Chip tone="ok">Top 3</Chip> : null}
+              {o.kind && <Chip>{o.kind}</Chip>}
+              <Button size="sm" variant="quiet" onClick={() => { const n = [o.text, texts[1], texts[2]]; setTexts(n); save(current(n)); toast('Caption swapped'); }}>Use as caption</Button>
+              <Button size="sm" variant="quiet" disabled={title === o.text} onClick={() => putOnScreen(o.text)}>Put on screen</Button>
+            </div>
+          ))}
+        </div>
+      )}
       <Field label="Hashtags"><Input value={tags} onChange={e => { setTags(e.target.value); save(current(texts, e.target.value)); }} /></Field>
       <Field label="On-screen title"><Input value={title} maxLength={120} onChange={e => { setTitle(e.target.value); save(current(texts, tags, e.target.value)); }} /></Field>
       <div className="flex flex-wrap gap-2">
@@ -41,7 +63,7 @@ export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => 
         <Button size="sm" variant="primary" onClick={async () => toast((await copyText((texts[pick] + '\n\n' + tagText()).trim())) ? 'Caption and hashtags copied' : 'Could not copy')}>Copy everything</Button>
         <Button size="sm" variant="quiet" busy={busy} onClick={async () => {
           setBusy(true);
-          try { const r = await api(`/api/clips/${c.id}/captions`, { method: 'POST' }); if (r.cap) { setTexts([r.cap.main, r.cap.alts[0], r.cap.alts[1]]); setTags(r.cap.tags.join(' ')); setTitle(r.cap.title); onCap?.(r.cap); } }
+          try { const r = await api(`/api/clips/${c.id}/captions`, { method: 'POST' }); if (r.cap) { setTexts([r.cap.main, r.cap.alts[0], r.cap.alts[1]]); setTags(r.cap.tags.join(' ')); setTitle(r.cap.title); setOptions(r.cap.options || []); onCap?.(r.cap); } }
           catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); }
         }}>Write new ones</Button>
       </div>

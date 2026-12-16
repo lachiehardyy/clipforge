@@ -1,3 +1,11 @@
+2026-12-16 18 - Your caption brief now writes the hooks and captions.
+- The AI now follows your "Viral caption generator" brief word for word. For every clip it writes 10 different captions (funny, curiosity, relatable, reaction, shocking, drama), picks its top 3 and the single best one.
+- The best one goes on screen at the start of the clip and is the post caption (and what the automatic posting check looks at). The next two are the other caption options.
+- In the clip editor, under Caption & hashtags, you can see all the options with "Best" and "Top 3" marked. "Use as caption" swaps the caption; "Put on screen" swaps the text on the video and re-renders it.
+- Any option that names people, numbers or events that aren't in the clip, copies a line word for word, or is written as "I/my" is dropped. Your hashtags (the 8 standard ones, the niche tag and campaign tags) are unchanged.
+- Editing a caption no longer forgets that the AI wrote it.
+- Clips waiting in your Review Queue get the new captions automatically after this update (stream work pauses while that runs, as before).
+
 2026-12-16 17 - Top clips now go up on your YouTube Shorts by themselves.
 - When a new clip scores 85 or more, ClipForge checks its hook and caption before posting. The built-in AI looks at the clip (what's on screen), reads what's said, and scores how well the hook and caption match both and how engaging they are. It does this twice and goes by the lowest score. It must be at least 85% sure. As a trick question it also scores a made-up hook that has nothing to do with the clip: if it likes that one too, it isn't paying attention and nothing is posted.
 - The hook must also follow your rules: written by the AI, about the streamer and chat (not "I"), nothing made up, an emoji, every one of your hashtags, at least 20 seconds long.
