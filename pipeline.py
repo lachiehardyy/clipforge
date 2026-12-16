@@ -1124,6 +1124,8 @@ def render_clip_row(cid):
     p = db.get_project(c["project_id"])
     pdir = project_dir(p["id"])
     db.update("clips", cid, status="rendering", error=None)
+    if c.get("auto_posted"):        # you're fixing a clip that went up by itself: don't delete it after 2 hours
+        db.update("clips", cid, auto_keep=1)
     try:
         off = 0.0
         if p["src_path"]:

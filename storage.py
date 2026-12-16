@@ -240,6 +240,16 @@ def tidy(force=False):
                 if (c["last_posted"] or now) < now - days * 86400:
                     freed += _clear_clip(c, "posted")
                     removed["posted"] += 1
+        # 3b. clips posted to YouTube by themselves: kept 2 hours so you can take the post down and post it yourself,
+        #     then deleted from ClipForge (unless you pressed "Keep in ClipForge" or are posting it again)
+        try:
+            import autopost
+            removed["auto_posted"] = 0
+            for c in autopost.expired(now):
+                freed += _clear_clip(c, "auto_posted")
+                removed["auto_posted"] += 1
+        except Exception:
+            traceback.print_exc()
         # 4. the size limit
         cap = _num(st, "storage_cap_gb", 0, 10000) * 1e9
         if cap > 0:

@@ -748,6 +748,11 @@ def tick():
         publishing.auto_sweep(notify)
     except Exception:
         traceback.print_exc()
+    try:
+        import autopost
+        autopost.sweep()          # 85+ clips with a caption the AI is sure about go to YouTube Shorts by themselves
+    except Exception:
+        traceback.print_exc()
     threading.Thread(target=_scan_due, daemon=True).start()
     try:
         import livewatch

@@ -296,6 +296,21 @@ def register(app, current_user, data_dir):
                                                         "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
                                                         "post_from", "post_until")}}
 
+    # ------------------------------------------------------------------ top clips posted to YouTube by themselves
+    @app.get("/api/autopost")
+    def autopost_state(user=Depends(current_user)):
+        import autopost
+        return {**autopost.status(user["id"]), "recent": autopost.recent(user["id"])}
+
+    @app.post("/api/clips/{cid}/autopost-keep")
+    async def autopost_keep(cid: int, request: Request, user=Depends(current_user)):
+        c = db.get_clip(cid, user["id"])
+        if not c:
+            raise HTTPException(404, "Clip not found.")
+        b = await request.json()
+        db.update("clips", cid, auto_keep=1 if b.get("keep", True) else 0)
+        return {"ok": True}
+
     # ------------------------------------------------------------------ post by hand (TikTok / Instagram)
     @app.get("/api/handpost")
     def handpost_list(done: int = 0, user=Depends(current_user)):

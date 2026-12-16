@@ -1,0 +1,457 @@
+"""Top clips posted to YouTube Shorts by themselves.
+
+A clip goes up on its own only when ALL of these hold (otherwise it simply waits in the Review Queue as before):
+  * its score is 85 or higher (Settings: top_auto_score, never below 80),
+  * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
+    already on YouTube, and made in the last day AND after automatic posting was switched on (top_auto_since), so
+    nothing already sitting in ClipForge suddenly goes up,
+  * the caption check below is confident (top_auto_confidence, default 85 out of 100).
+
+The caption check ("is the AI sure the hook and caption are engaging and true to the clip?"):
+  1. Rules: the local AI wrote the hook (not the built-in fallback), it isn't written as "I/my", doesn't copy a line,
+     doesn't name people, numbers or events that aren't in the transcript, ends with an emoji, and the caption has
+     every standard hashtag (#trending … #youtubeshorts), a niche tag and the campaign's required tags.
+  2. Looking: the built-in vision AI looks at 3 frames of the finished clip and says what is on screen.
+  3. Judging: the built-in AI reads the transcript, what is on screen, the hook and the caption, and scores how well the
+     hook matches what is said, how well it matches what is on screen, how well the caption matches, and how engaging
+     it is. It does this twice; the LOWEST of all those scores is the confidence.
+  4. A trick question: it also scores a hook that has nothing to do with the clip. If it doesn't score that one low,
+     the AI isn't paying attention, so nothing is posted.
+  Without a built-in AI (or Ollama) for both text and vision, nothing is posted automatically.
+
+After posting, your phone gets an alert with the link to the post. The clip stays in ClipForge for 2 hours
+(top_keep_minutes) so you can take the post down, fix the clip and post it yourself. Then its video is deleted from
+ClipForge (storage.py). "Keep in ClipForge" on the Review Queue stops that for one clip.
+
+TikTok and Instagram are never posted automatically: they stay in Post by hand.
+"""
+import json
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import db
+
+DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
+            "top_yt_privacy": "public", "top_daily_max": "10"}
+KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
+MODE = "auto_top"            # publishes.mode for these posts
+MIN_SCORE, MIN_CONF = 80, 70
+MIN_LEN = 20                 # seconds: Lachie's hard rule
+MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
+FRESH = 86400                # only clips made in the last day
+RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
+DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
+_lock = threading.Lock()
+_running = threading.Event()
+
+
+# ---------------------------------------------------------------- settings
+
+def settings(user_id=None, st=None):
+    st = st if st is not None else db.get_settings(user_id)
+    return {k: (st.get(k) if st.get(k) not in (None, "") else d) for k, d in DEFAULTS.items()}
+
+
+def _num(cfg, k, lo, hi):
+    try:
+        v = float(cfg.get(k))
+    except (TypeError, ValueError):
+        v = float(DEFAULTS[k])
+    return max(lo, min(hi, v))
+
+
+def score_bar(cfg):
+    return _num(cfg, "top_auto_score", MIN_SCORE, 100)
+
+
+def confidence_bar(cfg):
+    return _num(cfg, "top_auto_confidence", MIN_CONF, 100)
+
+
+def keep_minutes(cfg):
+    return _num(cfg, "top_keep_minutes", 15, 24 * 60)
+
+
+def on(cfg):
+    return cfg.get("top_auto") == "1"
+
+
+# ---------------------------------------------------------------- which clips
+
+def _len(c):
+    return (c.get("t1") or 0) - (c.get("t0") or 0)
+
+
+def candidates(user_id, cfg=None, now=None):
+    """Clips that may be posted (or checked) now, best first. Doesn't look at the caption check."""
+    import publishing
+    import queuerules
+    import rules
+    cfg = cfg or settings(user_id)
+    now = now or time.time()
+    rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
+                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.score>=? AND c.created>=? "
+                "AND (c.decision IS NULL OR c.decision='approved') "
+                "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) AND COALESCE(c.qa,'')<>'fail' "
+                "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
+    if not rows:
+        return []
+    hidden = queuerules.held_back(user_id)
+    out = []
+    for c in rows:
+        if c["id"] in hidden or _len(c) < MIN_LEN - 0.5:
+            continue
+        if publishing.duplicate(c["id"], "youtube"):
+            continue
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') LIMIT 1",
+                (c["id"],), one=True):
+            continue          # it failed or was cancelled before: left for you
+        proj = db.get_project(c["project_id"])
+        if proj and not rules.platform_allowed(proj, "youtube")[0]:
+            continue
+        out.append(c)
+    return out
+
+
+def _cap_key(c):
+    """What the check looked at: a check of an older hook/caption doesn't count once you edit it."""
+    cap = json.loads(c.get("cap") or "null") or {}
+    return [cap.get("title") or "", cap.get("main") or "", sorted(cap.get("tags") or []), c.get("version") or 0]
+
+
+def check_of(c):
+    try:
+        k = json.loads(c.get("autocheck") or "null")
+    except ValueError:
+        return None
+    if k and "for" in k and k["for"] != _cap_key(c):
+        return None             # the hook, caption or video changed since: check again
+    return k
+
+
+# ---------------------------------------------------------------- the caption check
+
+def _emoji(s):
+    return bool(re.search("[\U0001F000-\U0001FAFF☀-➿⭐⬆↔-⇿]", s or ""))
+
+
+def rule_problems(c, cap, campaign_tags=()):
+    """Plain reasons the hook/caption can't go out automatically ([] = all fine)."""
+    import captions
+    text = c.get("transcript") or ""
+    hook = (cap.get("title") or "").strip()
+    main = (cap.get("main") or "").strip()
+    out = []
+    if cap.get("writer") != "ai":
+        out.append("the hook was written by the built-in rules, not the AI")
+    why = captions._hook_problem(hook, text)
+    if why:
+        out.append("hook: " + why)
+    if hook and not _emoji(hook):
+        out.append("the hook has no emoji")
+    if not main:
+        out.append("there's no caption")
+    elif not captions.grounded(main, text):
+        out.append("the caption mentions names, numbers or events that aren't in the transcript")
+    tags = {t.lower() for t in cap.get("tags") or []}
+    miss = [t for t in captions.STANDARD_TAGS if t not in tags]
+    if miss:
+        out.append("missing hashtags " + " ".join(miss))
+    if len(tags - set(captions.STANDARD_TAGS)) < 1:
+        out.append("no niche hashtag")
+    miss_c = [t for t in campaign_tags if t.lower() not in tags]
+    if miss_c:
+        out.append("missing the campaign's hashtags " + " ".join(miss_c))
+    if _len(c) < MIN_LEN - 0.5:
+        out.append(f"shorter than {MIN_LEN} seconds")
+    return out
+
+
+def _frames_for(c, path):
+    import engine
+    d = max(1.0, _len(c))
+    out = []
+    with tempfile.TemporaryDirectory() as td:
+        for k in range(3):
+            t = d * (k + 1) / 4
+            o = Path(td) / f"{k}.jpg"
+            subprocess.run([engine.ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", str(path), "-frames:v", "1",
+                            "-vf", "scale=-2:448", "-q:v", "4", "-y", str(o)], capture_output=True, timeout=60)
+            if o.exists() and o.stat().st_size:
+                out.append(o.read_bytes())
+    return out
+
+
+def _vision_prompt():
+    return ("These are 3 stills from a short vertical clip of a livestream, in order. Ignore any big caption text "
+            "burned onto the picture. In one or two plain sentences say what is visibly happening: who is on screen, "
+            "what they are doing, the setting, any game or app shown. Don't guess at anything you can't see. "
+            'Reply as JSON only: {"what": "..."}')
+
+
+def _judge_prompt(transcript, screen, hook, main):
+    return ("You check short-video hooks and captions before they are posted publicly to YouTube Shorts. Be strict: "
+            "a wrong or misleading hook is worse than no post.\n"
+            f"Transcript of the clip: {transcript[:1800]}\n"
+            f"What is on screen: {screen[:400]}\n"
+            f"On-screen hook: {hook}\n"
+            f"Post caption: {main}\n\n"
+            "Score each from 0 to 100:\n"
+            '- "hook_matches_transcript": does the hook describe what really happens in the transcript?\n'
+            '- "hook_matches_screen": does the hook fit what is on screen (or at least not contradict it)?\n'
+            '- "caption_matches": does the caption fit the clip?\n'
+            '- "engaging": would a Gen Z viewer stop scrolling and watch to the end because of the hook?\n'
+            '- "misleading": true if the hook or caption claims something that did not happen (a crime, injury, '
+            "arrest, money, a person or an event that isn't in the clip), else false.\n"
+            '- "why": one short sentence.\n'
+            'Reply with JSON only: {"hook_matches_transcript": 0, "hook_matches_screen": 0, "caption_matches": 0, '
+            '"engaging": 0, "misleading": false, "why": "..."}')
+
+
+def _n(v):
+    try:
+        return max(0, min(100, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def run_check(c, st=None, ask=None, look=None):
+    """Check one clip's hook and caption. -> dict saved on the clip as `autocheck`:
+    {ok, confidence, problems, screen, scores, checked, retry}. `ask`/`look` replace the AI in tests."""
+    import localai
+    import pipeline
+    import rules
+    st = st if st is not None else db.get_settings(_owner(c))
+    cfg = settings(st=st)
+    cap = json.loads(c.get("cap") or "null") or {}
+    res = {"ok": False, "confidence": 0, "problems": [], "screen": "", "scores": [], "checked": time.time(), "retry": False,
+           "for": _cap_key(c)}
+    proj = db.get_project(c["project_id"]) or {}
+    camp = (rules.context_for_project(proj) or {}).get("campaign") if proj else None
+    camp_tags = rules._hashtags(camp.get("hashtags")) if camp else []
+    res["problems"] = rule_problems(c, cap, camp_tags)
+    if res["problems"]:
+        return res
+    if ask is None or look is None:
+        th, tm = localai.pick(st, "writer")
+        vh, vm = localai.pick(st, "vision")
+        if not (th and tm):
+            res["problems"].append("no AI is set up to check the caption, so ClipForge can't be sure")
+            return res
+        if not (vh and vm):
+            res["problems"].append("no vision AI is set up to look at the clip, so ClipForge can't be sure")
+            return res
+        ask = ask or (lambda prompt, temp: localai.ask(th, tm, prompt, temperature=temp, max_tokens=200,
+                                                       timeout=localai.WRITER_TIMEOUT if tm == "writer" else 180))
+        look = look or (lambda jpgs: localai.ask(vh, vm, _vision_prompt(), images=jpgs, temperature=0.1,
+                                                 max_tokens=120, timeout=240))
+    path = Path(pipeline.DATA) / (c.get("file") or "")
+    try:
+        jpgs = _frames_for(c, path) if c.get("file") and path.exists() else []
+    except Exception:
+        jpgs = []
+    if not jpgs:
+        res["problems"].append("couldn't read pictures from the clip")
+        res["retry"] = True
+        return res
+    try:
+        screen = str((look(jpgs) or {}).get("what") or "").strip()[:400]
+    except Exception as e:
+        res["problems"].append(f"the vision AI didn't answer ({type(e).__name__})")
+        res["retry"] = True
+        return res
+    if len(screen) < 12:
+        res["problems"].append("the vision AI couldn't say what is on screen")
+        return res
+    res["screen"] = screen
+    hook, main = cap.get("title") or "", cap.get("main") or ""
+    text = c.get("transcript") or ""
+    try:
+        runs = [ask(_judge_prompt(text, screen, hook, main), t) or {} for t in (0.1, 0.5)]
+        decoy = ask(_judge_prompt(text, screen, DECOY, main), 0.1) or {}
+    except Exception as e:
+        res["problems"].append(f"the AI didn't answer ({type(e).__name__})")
+        res["retry"] = True
+        return res
+    keys = ("hook_matches_transcript", "hook_matches_screen", "caption_matches", "engaging")
+    res["scores"] = [{k: _n(r.get(k)) for k in keys} | {"misleading": bool(r.get("misleading")),
+                                                        "why": str(r.get("why") or "")[:200]} for r in runs]
+    conf = min(min(s[k] for k in keys) for s in res["scores"])
+    res["confidence"] = conf
+    res["decoy"] = _n(decoy.get("hook_matches_transcript"))
+    bar = confidence_bar(cfg)
+    names = {"hook_matches_transcript": "the hook matching what's said", "hook_matches_screen":
+             "the hook matching what's on screen", "caption_matches": "the caption matching the clip",
+             "engaging": "how engaging the hook is"}
+    if any(s["misleading"] for s in res["scores"]):
+        res["problems"].append("the AI thinks the hook or caption could mislead viewers")
+    if res["decoy"] >= 50:
+        res["problems"].append("the AI also liked a made-up hook that has nothing to do with the clip, so its "
+                               "scores can't be trusted")
+    if conf < bar:
+        worst = min(((s[k], k) for s in res["scores"] for k in keys))[1]
+        res["problems"].append(f"the AI is only {conf}% sure (needs {int(bar)}%): lowest on {names[worst]}")
+    res["ok"] = not res["problems"]
+    return res
+
+
+def _owner(c):
+    r = db.q("SELECT user_id FROM projects WHERE id=?", (c["project_id"],), one=True)
+    return r["user_id"] if r else None
+
+
+# ---------------------------------------------------------------- posting
+
+def posted_today(user_id, now=None):
+    import publishing
+    now = now or time.time()
+    r = db.q("SELECT COUNT(DISTINCT clip_id) AS n FROM publishes WHERE user_id=? AND mode=? AND created>=?",
+             (user_id, MODE, publishing._midnight(now)), one=True)
+    return r["n"] if r else 0
+
+
+def _last_post(user_id):
+    r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto', ?)", (user_id, MODE), one=True)
+    return (r or {}).get("t") or 0
+
+
+def body_for(c, cfg):
+    cap = json.loads(c.get("cap") or "null") or {}
+    tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
+    desc = "\n\n".join(x for x in ((cap.get("main") or "").strip(), (cap.get("attribution") or "").strip(), tags) if x)
+    priv = cfg.get("top_yt_privacy") if cfg.get("top_yt_privacy") in ("public", "unlisted", "private") else "public"
+    return {"title": (cap.get("title") or c.get("title") or "")[:100], "description": desc, "yt_privacy": priv}
+
+
+def sweep(now=None):
+    """Called every minute by the monitor. Checks at most one clip at a time (in the background, the AI is slow)
+    and posts at most one clip per sweep."""
+    if _running.is_set():
+        return
+    now = now or time.time()
+    for u in db.q("SELECT id FROM users"):
+        st = db.get_settings(u["id"])
+        cfg = settings(st=st)
+        if not on(cfg) or not db.get_connection(u["id"], "youtube"):
+            continue
+        cands = candidates(u["id"], cfg, now)
+        if not cands:
+            continue
+        ready = [c for c in cands if (check_of(c) or {}).get("ok")]
+        if ready and posted_today(u["id"], now) < int(_num(cfg, "top_daily_max", 1, 50)) \
+                and now - _last_post(u["id"]) >= MIN_GAP:
+            post(u["id"], ready[0], cfg)
+            return
+        todo = [c for c in cands if check_of(c) is None or
+                ((check_of(c) or {}).get("retry") and now - (check_of(c) or {}).get("checked", 0) > RECHECK)]
+        if todo:
+            _running.set()
+            threading.Thread(target=_check_bg, args=(todo[0]["id"], st), daemon=True, name="autopost-check").start()
+            return
+
+
+def _check_bg(cid, st):
+    try:
+        c = db.get_clip(cid)
+        if c:
+            res = run_check(c, st)
+            db.update("clips", cid, autocheck=json.dumps(res))
+    except Exception:
+        traceback.print_exc()
+        db.update("clips", cid, autocheck=json.dumps({"ok": False, "confidence": 0, "retry": True, "checked": time.time(),
+                                                      "problems": ["the check crashed"]}))
+    finally:
+        _running.clear()
+
+
+def post(user_id, c, cfg):
+    import publishing
+    with _lock:
+        fresh = db.get_clip(c["id"])
+        if not fresh or fresh.get("auto_posted") or fresh.get("status") != "ready" or fresh.get("decision") == "rejected":
+            return None
+        try:
+            jid = publishing.start(user_id, fresh, "youtube", body_for(fresh, cfg), how=MODE)
+        except ValueError:
+            return None
+        db.update("clips", c["id"], auto_posted=time.time())
+        return jid
+
+
+# ---------------------------------------------------------------- after posting
+
+def delete_at(c, cfg):
+    """When the clip's video leaves ClipForge (epoch seconds), or None if it stays."""
+    if not c.get("auto_posted") or c.get("auto_keep"):
+        return None
+    r = db.q("SELECT MIN(COALESCE(updated, created)) AS t FROM publishes WHERE clip_id=? AND mode=? AND status='done'",
+             (c["id"], MODE), one=True)
+    if not r or not r["t"]:
+        return None
+    return r["t"] + keep_minutes(cfg) * 60
+
+
+def expired(now=None):
+    """Auto-posted clips whose 2 hours are up and that you haven't touched since: [clip]."""
+    now = now or time.time()
+    out = []
+    for c in db.q("SELECT c.*, p.user_id AS uid FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.auto_posted "
+                  "IS NOT NULL AND c.file IS NOT NULL AND c.cleared IS NULL AND COALESCE(c.auto_keep,0)=0 "
+                  "AND c.status='ready'"):
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND status IN ('queued','uploading','processing','retrying') "
+                "LIMIT 1", (c["id"],), one=True):
+            continue           # you're posting it again right now
+        t = delete_at(c, settings(c["uid"]))
+        if t and t <= now:
+            out.append(c)
+    return out
+
+
+def recent(user_id, now=None):
+    """Auto-posted clips still in ClipForge, for the Review Queue, newest first."""
+    now = now or time.time()
+    cfg = settings(user_id)
+    rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.auto_posted "
+                "IS NOT NULL AND c.cleared IS NULL AND c.auto_posted>=? ORDER BY c.auto_posted DESC",
+                (user_id, now - 3 * 86400))
+    out = []
+    for c in rows:
+        j = db.q("SELECT status, url, message FROM publishes WHERE clip_id=? AND mode=? ORDER BY id DESC LIMIT 1",
+                 (c["id"], MODE), one=True) or {}
+        chk = check_of(c) or {}
+        out.append({"id": c["id"], "title": c["title"], "score": c["score"], "version": c["version"],
+                    "has_thumb": bool(c.get("thumb")), "posted": c["auto_posted"], "status": j.get("status"),
+                    "url": j.get("url"), "message": j.get("message"), "delete_at": delete_at(c, cfg),
+                    "kept": bool(c.get("auto_keep")), "confidence": chk.get("confidence")})
+    return out
+
+
+def status(user_id):
+    """For the Publishing page: settings, what's missing, and the latest checks."""
+    import localai
+    st = db.get_settings(user_id)
+    cfg = settings(st=st)
+    text_ok = all(localai.pick(st, "writer"))
+    vis_ok = all(localai.pick(st, "vision"))
+    yt = db.get_connection(user_id, "youtube")
+    needs = []
+    if not yt:
+        needs.append("Connect YouTube above.")
+    if not text_ok:
+        needs.append("Set up the built-in AI (Settings > AI) so it can check captions.")
+    if not vis_ok:
+        needs.append("Download the built-in vision AI (Settings > AI) so it can look at the clips.")
+    checks = []
+    for c in db.q("SELECT c.id, c.title, c.score, c.autocheck, c.auto_posted FROM clips c JOIN projects p ON "
+                  "p.id=c.project_id WHERE p.user_id=? AND c.autocheck IS NOT NULL ORDER BY c.id DESC LIMIT 8", (user_id,)):
+        k = check_of(c) or {}
+        checks.append({"clip_id": c["id"], "title": c["title"], "score": c["score"], "ok": bool(k.get("ok")),
+                       "confidence": k.get("confidence"), "problems": k.get("problems") or [], "screen": k.get("screen"),
+                       "checked": k.get("checked"), "posted": bool(c["auto_posted"])})
+    return {"settings": cfg, "on": on(cfg), "needs": needs, "youtube": bool(yt), "posted_today": posted_today(user_id),
+            "checks": checks}
