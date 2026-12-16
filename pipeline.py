@@ -30,6 +30,12 @@ def init(data_dir):
     DATA = Path(data_dir)
     (DATA / "projects").mkdir(parents=True, exist_ok=True)
     rules.init(DATA)
+    # cancelled before the app closed: finish throwing it away (and mark its stream skipped) instead of retrying it
+    for p in db.q("SELECT id FROM projects WHERE status='cancelling'"):
+        try:
+            _discard(p["id"])
+        except Exception:
+            traceback.print_exc()
     # anything that was mid-flight when the app closed can't resume
     for p in db.q("SELECT id FROM projects WHERE status NOT IN ('done','error')"):
         db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",

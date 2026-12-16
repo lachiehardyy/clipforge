@@ -127,7 +127,7 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
 
 function General({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'scan_every', 'keep_awake', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret', 'kick_client_id', 'kick_client_secret', 'yt_api_key', 'live_watch', 'live_buffer_min'], { trends_geo: 'US', scan_hour: '6', scan_every: '30', keep_awake: '1', min_stream_minutes: '20', live_watch: '1', live_buffer_min: '4' });
+  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'scan_every', 'keep_awake', 'min_stream_minutes', 'clip_since', 'twitch_client_id', 'twitch_client_secret', 'kick_client_id', 'kick_client_secret', 'yt_api_key', 'live_watch', 'live_buffer_min'], { trends_geo: 'US', scan_hour: '6', scan_every: '30', keep_awake: '1', min_stream_minutes: '20', clip_since: '2026-12-16', live_watch: '1', live_buffer_min: '4' });
   const save = async (keys: string[]) => { await api('/api/settings', { method: 'PUT', body: Object.fromEntries(keys.map(k => [k, f[k]])) }); toast('Saved'); reload(); };
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -141,10 +141,12 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
         <Muted>Only while your Mac is plugged in: on battery it sleeps as normal. The screen still turns off. Leave the lid open, because closing it always puts a MacBook to sleep. If the Mac does sleep, ClipForge clips every stream it missed as soon as it wakes.</Muted>
         <Field label="Daily check time (Perth)"><Select value={f.scan_hour} onChange={set('scan_hour')} options={Array.from({ length: 24 }, (_, i) => [String(i), `${i % 12 || 12}:00 ${i < 12 ? 'am' : 'pm'}`] as [string, string])} /></Field>
         <Field label="Ignore videos shorter than (minutes)"><Input type="number" min={1} max={600} value={f.min_stream_minutes} onChange={set('min_stream_minutes')} /></Field>
+        <Field label="Only clip streams from (Perth date)"><Input type="date" value={f.clip_since} onChange={set('clip_since')} /></Field>
+        <Muted>Replays that streamed before this day are never clipped automatically, including ones missed while the Mac was asleep. Clear it to allow older replays again.</Muted>
         <Muted>Twitch’s official Helix API lists broadcasts reliably. Make a free app at dev.twitch.tv/console and paste its Client ID and Secret.</Muted>
         <Field label="Twitch Client ID"><Input value={f.twitch_client_id} onChange={set('twitch_client_id')} autoComplete="off" /></Field>
         <Field label="Twitch Client Secret"><Input type="password" value={f.twitch_client_secret} onChange={set('twitch_client_secret')} placeholder={s.secrets_set.twitch_client_secret ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
-        <div><Button variant="primary" onClick={() => save(['scan_hour', 'scan_every', 'keep_awake', 'live_watch', 'live_buffer_min', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
+        <div><Button variant="primary" onClick={() => save(['scan_hour', 'scan_every', 'keep_awake', 'live_watch', 'live_buffer_min', 'min_stream_minutes', 'clip_since', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Official APIs for YouTube and Kick</h2>
         <Muted>YouTube: if you connected YouTube on the Publishing page, ClipForge already uses the official YouTube Data API to find streams (about 3 of your 10,000 free daily quota units per check). Or paste a YouTube Data API key from console.cloud.google.com.</Muted>
         <Field label="YouTube Data API key" hint="(optional)"><Input type="password" value={f.yt_api_key} onChange={set('yt_api_key')} placeholder={s.secrets_set.yt_api_key ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>

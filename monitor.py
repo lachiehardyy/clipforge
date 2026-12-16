@@ -405,6 +405,26 @@ def _watch_live(c, st):
         return False
 
 
+DEFAULT_CLIP_SINCE = "2026-12-16"   # nothing that streamed before this Perth day is clipped automatically
+
+
+def clip_since(st):
+    """Unix time of 00:00 Perth on Settings > "Only clip streams from" (YYYY-MM-DD). Blank turns the cut-off off."""
+    v = st.get("clip_since")
+    v = DEFAULT_CLIP_SINCE if v is None else str(v).strip()
+    if not v:
+        return 0
+    try:
+        return datetime.strptime(v[:10], "%Y-%m-%d").replace(tzinfo=PERTH).timestamp()
+    except ValueError:
+        return datetime.strptime(DEFAULT_CLIP_SINCE, "%Y-%m-%d").replace(tzinfo=PERTH).timestamp()
+
+
+def too_old(stream, st):
+    """True for a replay that streamed before the cut-off day. Ones with no known start time are kept."""
+    return bool(stream.get("started") and stream["started"] < clip_since(st))
+
+
 def eligible(stream, st):
     return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
             and stream["status"] in ("found", "waiting_permission", "import_off"))
@@ -420,7 +440,7 @@ def to_clip(creator, rows, st):
     since = (creator.get("created") or 0) - CATCHUP_GRACE_SEC
     newest = replays[0]
     pick = [r for r in replays if r["id"] == newest["id"] or (r["started"] and r["started"] >= since)]
-    pick = [r for r in pick if eligible(r, st)]
+    pick = [r for r in pick if eligible(r, st) and not too_old(r, st)]
     pick.sort(key=lambda r: r["started"] or 0)
     return pick
 
@@ -563,7 +583,7 @@ def queue_found(user_id=None):
         if s["user_id"] in full:
             continue
         st = _settings(s["user_id"])
-        if (s["duration"] or 0) < _min_seconds(st):
+        if (s["duration"] or 0) < _min_seconds(st) or too_old(s, st):
             continue
         if not daily_room(s["user_id"], st):
             full.add(s["user_id"])
@@ -605,7 +625,9 @@ def _reconcile():
                 notify(s["user_id"], f"Gave up on a stream from {who} after {att} tries: {(p['error'] or '')[:120]}",
                        f"#/p/{p['id']}")
         elif s["status"] == "error" and s["next_try"] and s["next_try"] <= now() and (s["attempts"] or 0) < MAX_ATTEMPTS:
-            if p["status"] == "error":
+            if too_old(s, _settings(s["user_id"])):       # streamed before the cut-off day: not tried again
+                db.update("streams", s["id"], next_try=None)
+            elif p["status"] == "error":
                 db.update("projects", p["id"], status="queued", progress=0, message="Trying again…", error=None)
                 db.update("streams", s["id"], status="processing", next_try=None)
                 pipeline.submit(pipeline.run_project, p["id"], prio=5)
