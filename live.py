@@ -7,8 +7,8 @@ How it works
 - Each new piece is transcribed and scored with the same clip finder used for recordings. When a strong moment is
   found, ClipForge waits until 15 seconds after its peak have been recorded, then cuts from 20 seconds before the
   peak to 15 seconds after, and makes a normal clip (captions, Viral Judge, quality check, Review Queue).
-- Only feeds you record yourself, or a creator's feed you have a permission record for, can be used. ClipForge
-  never pulls a playback address out of a platform's web page.
+- Feeds you set up by hand here are your own (OBS, a recording file, or a stream address). Watching a creator you
+  follow is done by livewatch.py, which builds on this class.
 """
 import json
 import shutil
@@ -44,6 +44,11 @@ class Session:
         self.clips = []           # (peak_t, clip_id)
         self.pending = None       # a moment waiting for its 15 s after the peak
         self.state, self.message = "starting", "Connecting to the feed…"
+        self.keep = KEEP          # pieces kept in the rolling buffer
+        self.before, self.after = BEFORE, AFTER
+        self.run = 0              # a feed that drops (e.g. a stream address that expires) is reopened as a new run
+        self.offsets = {0: 0.0}   # run -> session time its pieces start at
+        self.wall0 = time.time()  # session time ~ seconds since this moment (chat messages are placed with it)
 
     # ---------------------------------------------------------------- recording
     def input_args(self):
@@ -54,37 +59,63 @@ class Session:
         return ["-i", self.source]
 
     def start(self):
-        cmd = [engine.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *self.input_args(),
-               "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-f", "segment", "-segment_time", str(SEG),
-               "-reset_timestamps", "1", "-segment_list", str(self.dir / "pieces.csv"), "-segment_list_type", "csv",
-               str(self.dir / "seg_%05d.ts")]
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         threading.Thread(target=self.loop, daemon=True).start()
+
+    def open_feed(self, args):
+        cmd = [engine.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *args,
+               "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-f", "segment", "-segment_time", str(SEG),
+               "-reset_timestamps", "1", "-segment_list", str(self.dir / f"pieces_{self.run:03d}.csv"), "-segment_list_type", "csv",
+               str(self.dir / f"seg_{self.run:03d}_%05d.ts")]
+        self.log = self.dir / f"ffmpeg_{self.run:03d}.log"      # a file, not a pipe: hours of warnings must never block ffmpeg
+        with open(self.log, "w") as fh:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=fh)
+
+    def next_feed(self):
+        """Input args to carry on after the feed stopped, or None when it has really ended. Plain feeds just end."""
+        return None
+
+    def on_tick(self):
+        """Called every couple of seconds while the session runs (subclasses keep their own status here)."""
 
     def segs(self):
         return sorted(self.dir.glob("seg_*.ts"))
 
     def loop(self):
         try:
+            self.open_feed(self.input_args())
             while not self.stop_flag.is_set():
                 finished = self.proc.poll() is not None
+                if finished:
+                    self.read_times()
+                    for p in [p for p in self.segs() if p.name in self.times and p.name not in self.done_segs]:
+                        self.analyse(p)
+                        self.done_segs.add(p.name)
+                    nxt = None if self.stop_flag.is_set() else self.next_feed()
+                    if nxt:
+                        self.run += 1
+                        self.offsets[self.run] = max(time.time() - self.wall0, self.last_end())
+                        self.open_feed(nxt)
+                        continue
                 self.read_times()
                 ready = [p for p in self.segs() if p.name in self.times]      # listed = finished writing
                 for p in ready:
                     if p.name not in self.done_segs:
                         self.analyse(p)
                         self.done_segs.add(p.name)
-                self.update(state="live" if not finished else "ended",
-                            message=f"Listening. {len(self.done_segs)} pieces analysed, {len(self.clips)} clips made.")
+                self.update(state="live" if not finished else "ended", message=self.status_text())
+                self.on_tick()
                 self.cleanup()
                 if finished:
                     if self.pending:
                         self.make_clip(*self.pending, force=True)
-                    err = (self.proc.stderr.read() or "").strip() if self.proc.stderr else ""
+                    try:
+                        err = self.log.read_text(errors="replace").strip()
+                    except OSError:
+                        err = ""
                     if self.proc.returncode not in (0, None) and not self.done_segs:
                         self.update(state="error", message="Couldn't read the feed: " + (err[-200:] or "no data"))
                     else:
-                        self.update(state="ended", message=f"Feed ended. {len(self.clips)} clips made.")
+                        self.update(state="ended", message=self.end_text())
                     break
                 time.sleep(2)
         except Exception as e:
@@ -93,19 +124,36 @@ class Session:
         finally:
             self.shutdown()
 
+    def end_text(self):
+        return f"Feed ended. {len(self.clips)} clips made."
+
+    def status_text(self):
+        return f"Listening. {len(self.done_segs)} pieces analysed, {len(self.clips)} clips made."
+
     def seg_index(self, p):
-        return int(p.stem.split("_")[1])
+        return int(p.stem.split("_")[-1])
+
+    def seg_run(self, p):
+        parts = p.stem.split("_")
+        return int(parts[1]) if len(parts) > 2 else 0
+
+    def last_end(self):
+        return max([b for _, b in self.times.values()] or [0.0])
 
     def read_times(self):
-        try:
-            for line in (self.dir / "pieces.csv").read_text().splitlines():
-                name, a, b = line.split(",")[:3]
-                self.times[name] = (float(a), float(b))
-        except (FileNotFoundError, ValueError):
-            pass
+        for csv in sorted(self.dir.glob("pieces_*.csv")):
+            run = int(csv.stem.split("_")[1])
+            off = self.offsets.get(run, 0.0)
+            try:
+                for line in csv.read_text().splitlines():
+                    name, a, b = line.split(",")[:3]
+                    self.times[name] = (off + float(a), off + float(b))
+            except (FileNotFoundError, ValueError):
+                pass
 
     def span(self, p):
-        return self.times.get(p.name) or (self.seg_index(p) * SEG, (self.seg_index(p) + 1) * SEG)
+        off = self.offsets.get(self.seg_run(p), 0.0)
+        return self.times.get(p.name) or (off + self.seg_index(p) * SEG, off + (self.seg_index(p) + 1) * SEG)
 
     def analyse(self, p):
         """Transcribe one finished piece and look for a moment worth clipping."""
@@ -119,18 +167,20 @@ class Session:
             if len(dbs) < i0:
                 dbs.extend([-60.0] * (i0 - len(dbs)))
             dbs[i0:i0 + len(got)] = got
-            st = db.get_settings(self.user_id)
-            words, _ = engine.transcribe(wav, st.get("whisper_model") or None, offset=t0)
-            self.words += words
+            self.words += self.transcribe_piece(wav, t0, end)
         except Exception:
             traceback.print_exc()
         finally:
             wav.unlink(missing_ok=True)
-        if self.pending and end >= self.pending[0] + AFTER:
+        if self.pending and end >= self.pending[0] + self.after:
             self.make_clip(*self.pending)
             self.pending = None
         if not self.pending:
             self.pending = self.find_moment(end)
+
+    def transcribe_piece(self, wav, t0, end):
+        st = db.get_settings(self.user_id)
+        return engine.transcribe(wav, st.get("whisper_model") or None, offset=t0)[0]
 
     def find_moment(self, now):
         """The best new moment in the last ~90 s, if it is strong enough. -> (peak_t, cand) or None"""
@@ -195,8 +245,8 @@ class Session:
     def cleanup(self):
         """Keep only the newest pieces (minus any a waiting moment still needs)."""
         segs = self.segs()
-        need = (self.pending[0] - BEFORE) if self.pending else None
-        for p in segs[:-KEEP]:
+        need = (self.pending[0] - self.before) if self.pending else None
+        for p in segs[:-self.keep]:
             if need is not None and self.span(p)[1] > need:
                 continue
             p.unlink(missing_ok=True)

@@ -106,6 +106,13 @@ def _m9_stricter():
     db.x("UPDATE settings SET value='72' WHERE key='quality_threshold' AND value IN ('55', '')")
 
 
+def _m10_live_watch():
+    """Watching creators live: which project came from which live session, and what each session covered."""
+    _add_cols("projects", (("live_session", "INTEGER"),))
+    _add_cols("live_sessions", (("stream_started", "REAL"), ("title", "TEXT"), ("watched", "REAL"), ("ended", "REAL"),
+                                ("cuts", "INTEGER DEFAULT 0")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -113,7 +120,7 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (5, "live clipping sessions", _m5_live), (6, "clip profiles per creator and campaign", _m6_clip_profiles),
               (7, "remember when each creator was last live", _m7_live_seen),
               (8, "your own instructions per clip profile", _m8_clip_profile_notes),
-              (9, "stricter quality bar", _m9_stricter)]
+              (9, "stricter quality bar", _m9_stricter), (10, "watch creators live", _m10_live_watch)]
 
 
 def migrate():

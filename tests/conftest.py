@@ -20,6 +20,8 @@ def app_module():
     import monitor
     monitor.identify = lambda plat, handle, url, st: ({"name": handle, "channel_id": "x-" + handle}, None)
     monitor.scan_creator = lambda cid, manual=False: {"skipped": "test"}
+    import livewatch
+    livewatch.resolve_live = lambda url, max_height=1080: None      # nobody is ever live in tests (no network)
     return app
 
 

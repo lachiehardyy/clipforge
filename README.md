@@ -70,7 +70,7 @@ Four styles: **Bold** (white, purple highlight), **Gaming** (big, yellow highlig
 - **Submissions & earnings**: track each clip you post for a campaign. Mark it posted and a 30-minute submit timer starts (or the campaign's own window); you get a reminder at 10 minutes left. Record views and what you were paid. Estimates (views × CPM) are always labelled as estimates.
 - ClipForge never joins a campaign, accepts terms or submits anything for you. "I joined this campaign" is a box you tick after doing it yourself.
 - **Social Intelligence**: trends with where they came from and when they stop counting (Google Trends searches last 2 days; add your own), the humour types in your clips and how often you keep each, and the learned ranker.
-- **Live clipping** (Live Creators page): clip your stream while it is live. In OBS → Settings → Stream pick Custom and paste the server ClipForge shows, or point ClipForge at the file OBS is recording. Strong moments are cut from 20 s before to 15 s after the peak and land in the Review Queue.
+- **Live clipping** (Live Creators page): when a creator you follow goes live, ClipForge watches along by itself. It keeps only the last few minutes, listens and reads chat, and when something stands out it cuts just that part and sends it to the Viral Judge (72+, at most 3 per stream, 20 s minimum). The stream is never saved and its replay isn't clipped again. You can also clip your own stream from OBS: in OBS → Settings → Stream pick Custom and paste the server ClipForge shows, or point ClipForge at the file OBS is recording.
 - **Clip → Results**: record views, likes, watch time and earnings after posting. These real numbers are compared with the Viral Judge score.
 
 ## Publish to YouTube and TikTok

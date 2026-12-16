@@ -127,13 +127,16 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
 
 function General({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'scan_every', 'keep_awake', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret', 'kick_client_id', 'kick_client_secret', 'yt_api_key'], { trends_geo: 'US', scan_hour: '6', scan_every: '30', keep_awake: '1', min_stream_minutes: '20' });
+  const { f, set } = useForm(s, ['trends_geo', 'public_url', 'scan_hour', 'scan_every', 'keep_awake', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret', 'kick_client_id', 'kick_client_secret', 'yt_api_key', 'live_watch', 'live_buffer_min'], { trends_geo: 'US', scan_hour: '6', scan_every: '30', keep_awake: '1', min_stream_minutes: '20', live_watch: '1', live_buffer_min: '4' });
   const save = async (keys: string[]) => { await api('/api/settings', { method: 'PUT', body: Object.fromEntries(keys.map(k => [k, f[k]])) }); toast('Saved'); reload(); };
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Monitoring</h2>
         <Field label="Check creators for new streams"><Select value={f.scan_every} onChange={set('scan_every')} options={[['10', 'Every 10 minutes'], ['15', 'Every 15 minutes'], ['30', 'Every 30 minutes (recommended)'], ['60', 'Every hour'], ['120', 'Every 2 hours'], ['240', 'Every 4 hours'], ['0', 'Once a day only']]} /></Field>
-        <Muted>While a creator is live, and for 3 hours after, ClipForge checks them every 10 minutes so their replay is clipped soon after the stream ends.</Muted>
+        <Check checked={f.live_watch !== '0'} onChange={v => set('live_watch')(v ? '1' : '0')}>Clip creators while they are live</Check>
+        <Muted>ClipForge looks every 3 minutes for creators going live, then watches along: it keeps only the last few minutes, listens and reads chat, and when something stands out it clips just that part. Nothing else is saved, and the replay isn’t clipped again afterwards. Turn it off to clip from the replay after the stream instead.</Muted>
+        {f.live_watch !== '0' && <Field label="Rolling buffer while watching"><Select value={f.live_buffer_min} onChange={set('live_buffer_min')} options={[['2', 'Last 2 minutes (about 120 MB)'], ['4', 'Last 4 minutes (about 250 MB, recommended)'], ['8', 'Last 8 minutes (about 500 MB)']]} /></Field>}
+        <Muted>While a creator is live, and for 3 hours after, ClipForge also checks them every 10 minutes so their replay is picked up soon after the stream ends.</Muted>
         <Check checked={f.keep_awake !== '0'} onChange={v => set('keep_awake')(v ? '1' : '0')}>Stay awake on the charger so creators are clipped overnight</Check>
         <Muted>Only while your Mac is plugged in: on battery it sleeps as normal. The screen still turns off. Leave the lid open, because closing it always puts a MacBook to sleep. If the Mac does sleep, ClipForge clips every stream it missed as soon as it wakes.</Muted>
         <Field label="Daily check time (Perth)"><Select value={f.scan_hour} onChange={set('scan_hour')} options={Array.from({ length: 24 }, (_, i) => [String(i), `${i % 12 || 12}:00 ${i < 12 ? 'am' : 'pm'}`] as [string, string])} /></Field>
@@ -141,7 +144,7 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
         <Muted>Twitch’s official Helix API lists broadcasts reliably. Make a free app at dev.twitch.tv/console and paste its Client ID and Secret.</Muted>
         <Field label="Twitch Client ID"><Input value={f.twitch_client_id} onChange={set('twitch_client_id')} autoComplete="off" /></Field>
         <Field label="Twitch Client Secret"><Input type="password" value={f.twitch_client_secret} onChange={set('twitch_client_secret')} placeholder={s.secrets_set.twitch_client_secret ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>
-        <div><Button variant="primary" onClick={() => save(['scan_hour', 'scan_every', 'keep_awake', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
+        <div><Button variant="primary" onClick={() => save(['scan_hour', 'scan_every', 'keep_awake', 'live_watch', 'live_buffer_min', 'min_stream_minutes', 'twitch_client_id', 'twitch_client_secret'])}>Save</Button></div></Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Official APIs for YouTube and Kick</h2>
         <Muted>YouTube: if you connected YouTube on the Publishing page, ClipForge already uses the official YouTube Data API to find streams (about 3 of your 10,000 free daily quota units per check). Or paste a YouTube Data API key from console.cloud.google.com.</Muted>
         <Field label="YouTube Data API key" hint="(optional)"><Input type="password" value={f.yt_api_key} onChange={set('yt_api_key')} placeholder={s.secrets_set.yt_api_key ? 'Saved and encrypted. Type to replace.' : ''} autoComplete="off" /></Field>

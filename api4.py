@@ -380,8 +380,12 @@ def register_live(app, current_user, data_dir):
     PLATFORM_PAGE = re.compile(r"(youtube\.com|youtu\.be|twitch\.tv|kick\.com|tiktok\.com|instagram\.com)/", re.I)
 
     def sess_json(r):
-        return {**{k: r[k] for k in ("id", "kind", "source", "creator_id", "threshold", "state", "message", "clips", "created", "updated")},
-                "running": live.running(r["id"])}
+        out = {**{k: r.get(k) for k in ("id", "kind", "source", "creator_id", "threshold", "state", "message", "clips", "created",
+                                         "updated", "title", "watched", "cuts")}, "running": live.running(r["id"])}
+        if r.get("creator_id"):
+            c = db.q("SELECT name, handle FROM creators WHERE id=?", (r["creator_id"],), one=True)
+            out["creator"] = (c or {}).get("name") or (c or {}).get("handle")
+        return out
 
     @app.get("/api/live")
     def live_list(user=Depends(current_user)):
@@ -397,6 +401,17 @@ def register_live(app, current_user, data_dir):
             cr = db.q("SELECT * FROM creators WHERE id=? AND user_id=?", (int(cid), user["id"]), one=True)
             if not cr:
                 raise HTTPException(404, "Creator not found.")
+        if kind == "creator":            # watch a creator's live stream (livewatch.py): only short pieces are kept
+            if not cid:
+                raise HTTPException(400, "Pick whose stream to watch.")
+            import livewatch
+            livewatch._paused.discard(int(cid))
+            st = db.get_settings(user["id"])
+            sid = livewatch.ensure({**cr, "status": "active", "auto": 1}, {**st, "live_watch": "1"}, force=True)
+            if not sid:
+                raise HTTPException(400, f"{cr['name'] or cr['handle']} isn't live right now. ClipForge starts watching by "
+                                         "itself as soon as they go live.")
+            return sess_json(db.q("SELECT * FROM live_sessions WHERE id=?", (sid,), one=True))
         if kind == "file":
             p = Path(source).expanduser()
             if not p.is_file():
@@ -427,6 +442,8 @@ def register_live(app, current_user, data_dir):
         r = db.q("SELECT * FROM live_sessions WHERE id=? AND user_id=?", (sid, user["id"]), one=True)
         if not r:
             raise HTTPException(404, "Session not found.")
+        import livewatch
+        livewatch.stop_by_you(sid)
         if not live.stop(sid):
             db.update("live_sessions", sid, state="stopped")
         return {"ok": True}
