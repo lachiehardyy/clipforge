@@ -729,7 +729,14 @@ def ollama_available(host):
 def _judge(host, model, text, brief="", profile=None):
     """Ask the local AI for a second opinion, with the prompt of the clip profile in use (Viral Moments if none)."""
     import clip_profiles
+    try:          # a few clips you approved and rejected, so its opinion leans towards your taste
+        import trimlearn
+        ex = trimlearn.examples_text()
+    except Exception:
+        ex = ""
     prompt = clip_profiles.ai_prompt(profile or clip_profiles.DEFAULT, text, brief)
+    if ex:
+        prompt = prompt.replace("Reply with JSON only:", ex.strip() + "\nReply with JSON only:", 1)
     return localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
 
 
