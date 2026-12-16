@@ -173,7 +173,58 @@ def submission_json(r, camp=None, now=None):
     return {**{k: r[k] for k in ("id", "campaign_id", "clip_id", "platform", "post_url", "status", "posted_at", "submit_by",
                                  "submitted_at", "views", "earnings", "paid_at", "note", "created")},
             "seconds_left": int(left) if left is not None else None, "overdue": left is not None and left < 0,
-            "estimated_earnings": est}
+            "estimated_earnings": est, "submit_page": submit_page(camp) if camp else None}
+
+
+def submit_page(camp):
+    """Where "Submit to Content Rewards" takes you: the campaign's submit page, or else its campaign link."""
+    for k in ("submit_url", "url"):
+        u = ((camp.get(k) if hasattr(camp, "get") else None) or "").strip()
+        if u.startswith(("http://", "https://")):
+            return u
+    return None
+
+
+def on_posted(user_id, clip_id, platform, url=None, when=None):
+    """A clip went up (uploaded by ClipForge, or you pressed "I posted it"). If its video came from a campaign, track it
+    as a submission waiting to be sent in, with the post link and the submit-within timer running.
+    Returns the submission id, or None when the clip has no campaign. Never submits anything anywhere itself."""
+    r = db.q("SELECT p.campaign_id FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.id=? AND p.user_id=?",
+             (clip_id, user_id), one=True)
+    camp = db.q("SELECT * FROM campaigns WHERE id=? AND user_id=?", (r["campaign_id"], user_id), one=True) \
+        if r and r["campaign_id"] else None
+    if not camp:
+        return None
+    url = (url or "").strip()[:500] or None
+    if url and not url.startswith(("http://", "https://")):
+        url = None
+    s = db.q("SELECT * FROM submissions WHERE campaign_id=? AND clip_id=? AND (platform=? OR platform IS NULL) "
+             "ORDER BY platform IS NULL, id LIMIT 1", (camp["id"], clip_id, platform), one=True)
+    if s and s["status"] not in ("planned", "posted"):
+        if url and not s["post_url"]:
+            db.update("submissions", s["id"], post_url=url)
+        return s["id"]                      # already submitted (or further along): leave it be
+    if not s:
+        sid = db.x("INSERT INTO submissions(user_id, campaign_id, clip_id, platform, post_url, status, created) "
+                   "VALUES(?,?,?,?,?,?,?)", (user_id, camp["id"], clip_id, platform, url, "planned", time.time()))
+        s = db.q("SELECT * FROM submissions WHERE id=?", (sid,), one=True)
+    f = {"platform": platform}
+    if url:
+        f["post_url"] = url
+    db.update("submissions", s["id"], **f)
+    if s["status"] == "planned":
+        mark_posted(s["id"], camp, when)
+    return s["id"]
+
+
+def waiting_for_clip(user_id, clip_id):
+    """Submissions for this clip that are posted but not sent in yet, with where to send them."""
+    out = []
+    for r in db.q("SELECT s.*, c.name AS cname, c.submit_url, c.url, c.submit_minutes FROM submissions s "
+                  "JOIN campaigns c ON c.id=s.campaign_id WHERE s.user_id=? AND s.clip_id=? AND s.status='posted' "
+                  "ORDER BY s.id", (user_id, clip_id)):
+        out.append({**submission_json(r, None), "campaign": r["cname"], "submit_page": submit_page(r)})
+    return out
 
 
 def mark_posted(sub_id, camp, when=None):
@@ -189,11 +240,11 @@ def reminder_sweep(notify, now=None):
                   "WHERE s.status='posted' AND s.submit_by IS NOT NULL"):
         left = r["submit_by"] - now
         if r["reminded"] < 1 and 0 < left <= 600:
-            notify(r["user_id"], f"Submit your clip to '{r['cname']}' within {max(1, int(left // 60))} minutes.", "#/campaigns")
+            notify(r["user_id"], f"Submit your clip to '{r['cname']}' within {max(1, int(left // 60))} minutes.", "#/handpost")
             db.update("submissions", r["id"], reminded=1)
         elif r["reminded"] < 2 and left <= 0:
             notify(r["user_id"], f"The submit window for your clip in '{r['cname']}' has closed. Submit as soon as you can.",
-                   "#/campaigns")
+                   "#/handpost")
             db.update("submissions", r["id"], reminded=2)
 
 

@@ -1,3 +1,11 @@
+2026-12-16 03 - One tap to submit your clips to Content Rewards.
+- Content Rewards doesn't let apps submit clips for you, so you still send each one in yourself. ClipForge now makes that one tap.
+- As soon as a clip from a campaign's creator is posted (uploaded by ClipForge, or you press "I posted it"), it's lined up for that campaign with its post link, and the submit timer starts.
+- On the Post by hand page (and in the Publish window right after "I posted it") the clip shows a "Submit to Content Rewards" button. It copies the post link and opens the campaign's submit page. Paste the link there, press submit, then press "I submitted it" back in ClipForge.
+- Tell ClipForge which page to open: in Campaign Manager, open your campaign and paste the page with the Submit button into the new "Submit page" box. If it's empty, the campaign link is used.
+- When ClipForge posts a campaign clip by itself, the phone alert does the same: tap it to open the submit page. On iPhone (Bark) the post link is copied for you; if it isn't, long-press the alert and pick Copy.
+- Reminders about the submit window now take you to the Post by hand page, where the button is.
+
 2026-12-16 02 - A stronger AI writes your hooks and captions.
 - Hooks and captions are now written by a bigger AI model, picked automatically for how much memory your Mac has (Qwen3 8B on a 16 GB Mac, Qwen3 14B with 24 GB or more, Qwen3 4B on 8 GB). It downloads by itself the first time ClipForge starts after this update. Everything else keeps using the smaller, faster model.
 - If the bigger model is ever too slow or fails, the smaller one takes over for a while, so clips never get stuck.

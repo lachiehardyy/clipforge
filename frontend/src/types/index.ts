@@ -56,7 +56,7 @@ export interface Campaign {
   editing: string; restrictions: string; instructions: string; active: number;
   creators: { id: number; name: string; platform: string }[]; clips: number;
   payout_type?: string | null; cpm?: number | null; flat_fee?: number | null; budget?: number | null; currency?: string | null;
-  approval_required?: number | null; brief?: string | null; joined?: number | null; joined_at?: number | null; auto_publish_ok?: number | null;
+  approval_required?: number | null; brief?: string | null; submit_url?: string | null; joined?: number | null; joined_at?: number | null; auto_publish_ok?: number | null;
   submit_minutes?: number | null; analysis?: BriefAnalysis | null; money?: { text: string; can_estimate: boolean };
 }
 
@@ -108,4 +108,4 @@ export interface QC { ok: boolean | null; checks: QCCheck[]; version?: string; a
 export interface BriefAnalysis { found: Record<string, unknown>; evidence: Record<string, string>; dos: string[]; donts: string[]; summary: string; note: string }
 export interface Submission { id: number; campaign_id: number; clip_id: number | null; platform: string | null; post_url: string | null; status: string; posted_at: number | null; submit_by: number | null;
   submitted_at: number | null; views: number | null; earnings: number | null; paid_at: number | null; note: string | null; created: number; seconds_left: number | null; overdue: boolean;
-  estimated_earnings: number | null; clip_title?: string | null; campaign?: string | null }
+  estimated_earnings: number | null; clip_title?: string | null; campaign?: string | null; submit_page?: string | null }

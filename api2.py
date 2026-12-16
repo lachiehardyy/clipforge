@@ -278,7 +278,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                                  "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
                                  "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
                                  "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes",
-                                 "clip_profile")}
+                                 "clip_profile", "submit_url")}
         out["analysis"] = rules._j(c["analysis"], None)
         import campaigns as _cm
         out["money"] = _cm.money(c)
@@ -292,6 +292,11 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                        ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
             if k in b or not partial:
                 f[k] = str(b.get(k) or "").strip()[:lim]
+        if "submit_url" in b or not partial:
+            su = str(b.get("submit_url") or "").strip()[:400]
+            if su and not su.startswith(("http://", "https://")):
+                raise HTTPException(400, "The submit page link should start with https://")
+            f["submit_url"] = su
         if "brief" in b or not partial:
             f["brief"] = str(b.get("brief") or "").strip()[:8000]
         if "payout_type" in b or not partial:

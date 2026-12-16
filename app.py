@@ -743,7 +743,9 @@ async def manual_publish(cid: int, request: Request, user=Depends(current_user))
         raise HTTPException(400, "The post link should start with https://")
     db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, message, created, mode, updated) VALUES(?,?,?,?,?,?,?,?,?)",
          (cid, user["id"], plat, "done", url or None, "Posted by hand", time.time(), "by_hand", time.time()))
-    return {"ok": True}
+    import campaigns
+    campaigns.on_posted(user["id"], cid, plat, url)
+    return {"ok": True, "to_submit": campaigns.waiting_for_clip(user["id"], cid)}
 
 
 @app.post("/api/clips/{cid}/publish")
