@@ -37,6 +37,26 @@ MODELS = {
     "vision": {"repo": "mlx-community/Qwen2-VL-2B-Instruct-4bit", "label": "Qwen2-VL 2B", "size_gb": 1.3, "ram_gb": 2,
                "does": "describes what is on screen in a moment"},
 }
+# The writer: a bigger model just for the on-screen hook and the post caption, where quality matters most.
+# The strongest one this Mac's memory can hold comfortably next to ClipForge and a browser (needs ~2x its size free).
+WRITERS = [  # (needs at least this much RAM in GB, repo, label, download GB)
+    (23, "mlx-community/Qwen3-14B-4bit", "Qwen3 14B", 8.3),
+    (15, "mlx-community/Qwen3-8B-4bit", "Qwen3 8B", 4.6),
+    (0, "mlx-community/Qwen3-4B-Instruct-2507-4bit", "Qwen3 4B", 2.3),
+]
+WRITER_TIMEOUT = 150          # seconds for one hook+caption; slower than this and the small model takes over for a while
+_writer_slow_until = [0.0]
+
+
+def writer_choice(ram_gb=None):
+    ram = _ram_gb() if ram_gb is None else ram_gb
+    for need, repo, label, gb in WRITERS:
+        if ram >= need:
+            return {"repo": repo, "label": label, "size_gb": gb, "ram_gb": round(gb * 1.4, 1),
+                    "does": "the on-screen hook and the post caption"}
+    return None
+
+
 ENGINE_PACKAGES = ["mlx-lm>=0.32.2,<0.33", "mlx-vlm>=0.8.4,<0.9", "huggingface_hub"]
 ENGINE_GB = 0.7
 IDLE_SECONDS = 180            # give the memory back after this long without a request
@@ -92,7 +112,55 @@ def engine_ready():
 
 
 def model_ready(kind):
-    return engine_ready() and _marker(kind).exists()
+    if not (engine_ready() and _marker(kind).exists()):
+        return False
+    if kind == "writer":         # downloaded, and still the model this Mac should use
+        try:
+            return _marker(kind).read_text().strip() == MODELS["writer"]["repo"]
+        except OSError:
+            return False
+    return True
+
+
+def writer_usable():
+    return model_ready("writer") and time.time() >= _writer_slow_until[0]
+
+
+def writer_was_slow(minutes=30):
+    """The writer timed out or failed: let the small model write hooks for a while."""
+    _writer_slow_until[0] = time.time() + minutes * 60
+
+
+def ensure_writer(wait=False, timeout=3600):
+    """Download the writer model in the background if the built-in AI is set up but the writer isn't there yet
+    (no button: it just appears). With wait=True, block until it's ready, failed or `timeout` passes. -> ready?"""
+    if model_ready("writer"):
+        return True
+    if unsupported_reason() or not model_ready("text"):
+        return False
+    with _job_lock:
+        busy = _job.get("state") == "running"
+        if not busy:
+            _job.update(state="running", step="writer", message="Downloading a stronger AI for hooks and captions…",
+                        progress=0.0, detail=None)
+    if not busy:
+        def run():
+            try:
+                download_model("writer", 0.0, 0.99)
+                _set(state="done", step="done", progress=1.0,
+                     message="Ready. Hooks and captions are now written by " + MODELS["writer"]["label"] + ".")
+            except Exception as e:
+                _set(state="error", message="The stronger AI for hooks didn't download: " + str(e)[-200:] +
+                     " ClipForge keeps using the smaller one.", detail=str(e)[-300:])
+        threading.Thread(target=run, daemon=True, name="localai-writer").start()
+    t0 = time.time()
+    while wait and time.time() - t0 < timeout:
+        if model_ready("writer"):
+            return True
+        if _job.get("state") in ("error", "done") and not model_ready("writer"):
+            return False
+        time.sleep(5)
+    return model_ready("writer")
 
 
 def _dir_bytes(p):
@@ -226,7 +294,8 @@ def start_install():
         try:
             install_engine()
             download_model("text", 0.15, 0.6)
-            download_model("vision", 0.6, 0.97)
+            download_model("vision", 0.6, 0.8)
+            download_model("writer", 0.8, 0.97)
             _set(state="done", step="done", progress=1.0,
                  message="Ready. Titles, captions, second opinions and on-screen descriptions now use the built-in AI.")
         except Exception as e:   # say what went wrong in plain words, keep ClipForge running
@@ -351,6 +420,10 @@ def ollama_available(host=OLLAMA):
 def pick(st, kind="text"):
     """(host, model) to use for `kind` ("text" or "vision"), or (None, None) to use the built-in rules.
     The built-in models win when they're downloaded; Ollama is the fallback."""
+    if kind == "writer":         # hooks and captions: the bigger model when it's there, else the normal text model
+        if (st or {}).get("builtin_ai") != "off" and writer_usable():
+            return BUILTIN, "writer"
+        kind = "text"
     if (st or {}).get("builtin_ai") != "off" and model_ready(kind):
         return BUILTIN, kind
     model = (st or {}).get("ollama_model" if kind == "text" else "vision_model")
@@ -396,6 +469,7 @@ def ask(host, model, prompt, images=None, json_reply=True, temperature=0.2, max_
     """Ask a local model. `images` are JPEG bytes. Returns the parsed JSON (json_reply) or the reply text."""
     if host == BUILTIN:
         kind = "vision" if images or model == "vision" else "text"
+        repo = MODELS["writer"]["repo"] if model == "writer" and kind == "text" else MODELS[kind]["repo"]
         if json_reply:
             prompt += "\nReply with the JSON object only, no other words."
         with tempfile.TemporaryDirectory() as td:
@@ -404,8 +478,9 @@ def ask(host, model, prompt, images=None, json_reply=True, temperature=0.2, max_
                 p = Path(td) / f"{k}.jpg"
                 p.write_bytes(b)
                 paths.append(str(p))
-            text = _worker.ask({"kind": kind, "repo": MODELS[kind]["repo"], "prompt": prompt, "images": paths,
+            text = _worker.ask({"kind": kind, "repo": repo, "prompt": prompt, "images": paths, "no_think": True,
                                 "max_tokens": max_tokens, "temperature": temperature}, timeout)
+        text = re.sub(r"(?s)<think>.*?</think>", "", text or "").strip()
         return parse_json(text) if json_reply else text.strip()
     body = {"model": model, "prompt": prompt, "stream": False, "options": {"temperature": temperature, "num_predict": max_tokens}}
     if json_reply:
@@ -416,3 +491,6 @@ def ask(host, model, prompt, images=None, json_reply=True, temperature=0.2, max_
     with urllib.request.urlopen(req, timeout=timeout) as r:
         text = json.load(r).get("response", "")
     return parse_json(text) if json_reply else text.strip()
+
+
+MODELS["writer"] = writer_choice()        # picked once, from this Mac's memory

@@ -22,13 +22,13 @@ def download(repo):
 class Models:
     def __init__(self, one_model):
         self.one_model = one_model
-        self.loaded = {}          # kind -> (repo, model, tokenizer_or_processor)
+        self.loaded = {}          # repo -> (repo, model, tokenizer_or_processor)
 
     def get(self, kind, repo):
-        have = self.loaded.get(kind)
-        if have and have[0] == repo:
+        have = self.loaded.get(repo)
+        if have:
             return have
-        if self.one_model or have:
+        if self.one_model or len(self.loaded) >= 2:      # low memory: one model at a time; otherwise at most two
             self.loaded.clear()
             gc.collect()
             import mlx.core as mx
@@ -39,15 +39,22 @@ class Models:
         else:
             from mlx_vlm import load
             model, tok = load(repo)
-        self.loaded[kind] = (repo, model, tok)
-        return self.loaded[kind]
+        self.loaded[repo] = (repo, model, tok)
+        return self.loaded[repo]
 
     def text(self, req):
         from mlx_lm import generate
         from mlx_lm.sample_utils import make_sampler
         _, model, tok = self.get("text", req["repo"])
         msgs = [{"role": "user", "content": req["prompt"]}]
-        prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False) if getattr(tok, "chat_template", None) else req["prompt"]
+        if getattr(tok, "chat_template", None):
+            try:      # Qwen3 thinks out loud first unless told not to; other templates ignore the flag
+                prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False,
+                                                 enable_thinking=not req.get("no_think"))
+            except TypeError:
+                prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+        else:
+            prompt = req["prompt"]
         return generate(model, tok, prompt=prompt, max_tokens=int(req.get("max_tokens") or 400),
                         sampler=make_sampler(temp=float(req.get("temperature") or 0.0)))
 
