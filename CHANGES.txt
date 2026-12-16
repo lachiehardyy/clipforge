@@ -1,3 +1,12 @@
+2026-12-16 01 - Clips while the stream is still live, without saving the stream.
+- When a creator you follow goes live, ClipForge now starts watching by itself, within about 3 minutes. Nothing to press.
+- It works like two helpers. One watches along like a viewer: it listens to everything that is said, notices when it gets loud, and reads chat. When chat suddenly floods ("KEKW", "CLIP IT", 💀) or something big is said, it flags that moment. The other cuts just that part (about 90 seconds) and hands it to the Viral Judge.
+- The same strict rules as before: only clips scoring 72 or more, at most 3 per stream, never shorter than 20 seconds, with the AI hook, caption and hashtags. Clips usually reach your Review Queue a few minutes after the moment happens.
+- The stream is never saved. Only the last 4 minutes are kept while watching (about 250 MB), and older parts are deleted as new ones arrive. Everything is deleted when the stream ends. Moments the judge turns down leave nothing behind.
+- The replay isn't clipped a second time. If ClipForge watched most of the stream live, the replay is marked "Clipped live". If it only caught part of it, the replay just fills in what was missed, still 3 clips at most in total.
+- On battery, watching switches to a light mode: it only listens closely when chat or the volume jumps.
+- You can turn this off, or change how much is kept, under Settings > Monitoring. You can also start or stop watching someone by hand on the Live Creators page.
+
 2026-12-15 16 - No more clips shorter than your minimum length.
 - Your minimum clip length (20 s, under Settings and on your campaigns) is now a hard rule. Before, a moment could come out much shorter (some were about 6 s) when ClipForge couldn't find a natural place to extend it, and taking out the pauses could shorten a clip further.
 - A moment that is too short is now widened to your minimum, mostly by keeping more of what comes after it (the reaction), and it always starts and ends on a whole word.

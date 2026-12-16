@@ -18,7 +18,7 @@ export function streamStatus(s: Stream) {
   const m: Record<string, [string, 'ok' | 'warn' | 'bad' | undefined]> = {
     found: [s.state === 'replay' ? 'Up next' : 'Found', undefined], waiting_permission: ['Up next', undefined], import_off: ['Up next', undefined],
     live_wait: ['Live now', 'warn'], upcoming: ['Upcoming', undefined], queued: ['Queued', 'warn'], processing: ['Processing', 'warn'],
-    done: ['Done', 'ok'], skipped: ['Clips deleted', undefined], error: [s.attempts >= 3 ? 'Failed' : 'Retrying soon', 'bad'],
+    done: ['Done', 'ok'], live_done: ['Clipped live', 'ok'], skipped: ['Clips deleted', undefined], error: [s.attempts >= 3 ? 'Failed' : 'Retrying soon', 'bad'],
   };
   const [t, k] = m[s.status] || [s.status, undefined];
   return <Chip tone={k} title={s.error || undefined}>{t}</Chip>;

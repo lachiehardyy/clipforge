@@ -395,6 +395,16 @@ def _upsert(creator, it):
     return db.q("SELECT * FROM streams WHERE id=?", (sid,), one=True)
 
 
+def _watch_live(c, st):
+    """Start watching a live creator (livewatch.py) unless that is switched off. -> True if a watch is running."""
+    try:
+        import livewatch
+        return bool(livewatch.ensure(c, st, force=True))
+    except Exception:
+        traceback.print_exc()
+        return False
+
+
 def eligible(stream, st):
     return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
             and stream["status"] in ("found", "waiting_permission", "import_off"))
@@ -455,9 +465,11 @@ def scan_creator(cid, manual=False):
                   "last_status": "live" if live else "ok", "verified": 1}
         if live:
             fields["last_live"] = now()
+            watch = _watch_live(c, st)
             if c["last_status"] != "live" and now() - (c["last_live"] or 0) > JUST_ENDED_SEC:
-                notify(c["user_id"], f"{c['name'] or c['handle']} just went live. ClipForge will clip the stream as soon "
-                       "as the replay is up.", "#/creators")
+                notify(c["user_id"], f"{c['name'] or c['handle']} just went live. " +
+                       ("ClipForge is watching and will clip standout moments as they happen." if watch else
+                        "ClipForge will clip the stream as soon as the replay is up."), "#/creators")
         if info.get("channel_id") and not c["channel_id"]:
             fields["channel_id"] = str(info["channel_id"])
         if info.get("name") and (not c["name"] or c["name"] == c["handle"]):
@@ -518,6 +530,17 @@ def queue_stream(sid, force_rights=False, manual=False):
             return None
         ctx = rules.context_for_creator(c)
         opts = rules.project_options(c["user_id"], ctx)
+        try:
+            import livewatch
+            plan = livewatch.replay_plan(s, _settings(c["user_id"]))
+        except Exception:
+            traceback.print_exc()
+            plan = None
+        if plan and plan["skip"]:          # clipped while it was live: the replay isn't clipped a second time
+            db.update("streams", sid, status="live_done", error=None)
+            return None
+        if plan:                           # partly watched live: the replay only fills in what was missed
+            opts.update(cap_left=plan["cap_left"], skip_ranges=plan["skip_ranges"])
         pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
                    "creator_id, stream_id, campaign_id, profile_id, creator_name, platform) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
@@ -698,6 +721,11 @@ def tick():
     except Exception:
         traceback.print_exc()
     threading.Thread(target=_scan_due, daemon=True).start()
+    try:
+        import livewatch
+        threading.Thread(target=livewatch.poll, daemon=True, name="live-poll").start()   # creators who just went live
+    except Exception:
+        traceback.print_exc()
     try:
         reconcile()
     except Exception:

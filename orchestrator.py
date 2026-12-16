@@ -210,7 +210,7 @@ def run_stream(pid, setp, cancel):
                                                                                          "quality_threshold", "ctx_before", "ctx_after")},
                formats={k: ({"id": v["id"], "protocol": v["protocol"], "height": v.get("height")} if v else None)
                         for k, v in src.info["fmts"].items()}, fallback=None)
-    if src.info.get("title"):
+    if src.info.get("title") and not opts.get("live"):       # a live cut keeps its "Creator live, 21:04" title
         db.update("projects", pid, title=src.info["title"])
     db.update("projects", pid, duration=src.duration, creator_name=p.get("creator_name") or src.info.get("uploader"))
     try:        # card picture from one small piece of the recording
@@ -301,6 +301,7 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     t = time.time()
     setp("analyzing", 0.45, "Picking the promising moments…")
     cands, tl, brief, lo, hi = pipeline.score_pool(pid, run.words, run.energy, opts, run.st, r0, r1)
+    exclude = list(exclude) + [tuple(r) for r in opts.get("skip_ranges") or []]    # parts already clipped while live
     if exclude:
         cands = [c for c in cands if all(c["end"] + 2 <= a or c["start"] >= b + 2 for a, b in exclude)]
     if not cands:
@@ -363,6 +364,8 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     cap = n or scoring.auto_count(r1 - r0)
     if not n and cfg["max_per_stream"]:
         cap = min(cap, cfg["max_per_stream"])        # only the very best of each stream (Settings > Clip production)
+    if opts.get("cap_left") is not None:
+        cap = min(cap, int(opts["cap_left"]))        # what is left of this stream's limit after clipping it live
     stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 10)
     for it in items:
         row, sel, board = it["row"], it["sel"], it["board"]

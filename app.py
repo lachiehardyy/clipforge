@@ -62,6 +62,8 @@ db.init(DATA / "clipforge.db")
 storage.init(DATA)
 storage.be_gentle()          # low priority before any worker starts, so every helper inherits it
 pipeline.init(DATA)
+import livewatch  # noqa: E402
+livewatch.init(DATA)
 
 def _refresh_downloader():
     """YouTube changes often; keep the downloader current (at most once a day, in the background)."""
@@ -100,6 +102,8 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",
                 "vision_model", "max_height", "project_workers", "stage2_pool", "section_workers", "stage2_workers", "max_clips_per_stream",
+                # watching creators live (see livewatch.py)
+                "live_watch", "live_buffer_min", "live_watch_bar",
                 # storage and speed (see storage.py)
                 *storage.KEYS}
 
