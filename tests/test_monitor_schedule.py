@@ -62,6 +62,7 @@ def test_every_missed_replay_is_clipped_after_sleep(client, monkeypatch):
     """The Mac slept through two streams: both replays are clipped when it wakes, but nothing from before the creator
     was added (apart from the newest replay) is back-filled."""
     uid = me(client)
+    db.set_setting(uid, "clip_since", "")       # the "only clip streams from" cut-off is tested in test_clip_since
     ts = time.time()
     cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, auto, created) VALUES(?,?,?,?,?,?,?,?)",
                (uid, "tj", "kick", "tj", "https://kick.com/tj", "active", 1, ts - 5 * 86400))
@@ -76,6 +77,7 @@ def test_every_missed_replay_is_clipped_after_sleep(client, monkeypatch):
     out = REAL_SCAN(cid)
     titles = [db.q("SELECT title FROM streams WHERE id=?", (s,), one=True)["title"] for s in queued]
     assert titles == ["Stream 2", "Stream 1"] and out["queued_all"] == queued      # oldest first, old archive skipped
+    db.x("DELETE FROM settings WHERE user_id=? AND key='clip_since'", (uid,))
     db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
     db.x("DELETE FROM creators WHERE id=?", (cid,))
 

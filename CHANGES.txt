@@ -1,3 +1,8 @@
+2026-12-16 16 - Only streams from 16 December onwards are clipped.
+- ClipForge no longer clips replays that streamed before 16 December (Perth), even ones it finds later or ones it missed while the Mac was asleep. Today's streams and live catches carry on as normal.
+- You can change the date under Settings > Monitoring > "Only clip streams from". Clear it to allow older replays again.
+- A job you cancelled is now thrown away properly if ClipForge restarts before it finishes cancelling, instead of being tried again.
+
 2026-12-16 15 - Split screen picks the streamer's face cam, not a face on screen.
 - When a streamer reacts to a photo or video with faces in it, the bottom half of split screen sometimes showed one of those faces instead of the streamer's own face cam. ClipForge now ignores faces that don't move at all (a photo, a poster) and picks the face cam near the edge of the screen, where face cams sit.
 - Review Queue clips with split screen are framed again once after this update. Their old version stays under Versions.
