@@ -532,6 +532,154 @@ def card_text(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+# ---------------------------------------------------------------- on-screen text cards with emoji
+# The caption font (through ffmpeg's subtitle renderer) can't draw colour emoji, so text cards are drawn as pictures
+# with Pillow, which can: the words in a bold font, each emoji from the system's colour emoji font.
+
+_TEXT_FONTS = ["/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/Library/Fonts/Arial Bold.ttf",
+               "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/arialbd.ttf",
+               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"]
+# (path, the pixel size its colour bitmaps come in)
+_EMOJI_FONTS = [("/System/Library/Fonts/Apple Color Emoji.ttc", 160), ("C:/Windows/Fonts/seguiemj.ttf", 109),
+                ("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", 109),
+                ("/usr/share/fonts/noto/NotoColorEmoji.ttf", 109)]
+_font_cache = {}
+
+
+def _card_fonts(size):
+    from PIL import ImageFont
+    key = ("t", size)
+    if key not in _font_cache:
+        f = None
+        for path in _TEXT_FONTS:
+            if Path(path).exists():
+                try:
+                    f = ImageFont.truetype(path, size)
+                    break
+                except OSError:
+                    continue
+        _font_cache[key] = f
+    if "e" not in _font_cache:
+        e = None
+        for path, strike in _EMOJI_FONTS:
+            if Path(path).exists():
+                try:
+                    e = (ImageFont.truetype(path, strike), strike)
+                    break
+                except OSError:
+                    continue
+        _font_cache["e"] = e
+    return _font_cache[key], _font_cache["e"]
+
+
+_EMOJI_RUN = re.compile("((?:[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF]"
+                        "[\U0001F3FB-\U0001F3FF\uFE0F\u20E3]*(?:\u200D[\U0001F000-\U0001FAFF\u2600-\u27BF]"
+                        "[\U0001F3FB-\U0001F3FF\uFE0F]*)*)+)")
+
+
+def card_png_text(s):
+    """Text for a card picture: emoji kept, ASS braces and stray control characters removed."""
+    s = re.sub(r"[{}\\]", "", str(s or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def card_png(text, path, width=1080):
+    """Draw one on-screen card (white box, dark bold words, colour emoji) to a transparent PNG. Returns its size,
+    or None when Pillow or a font isn't there (the caller then falls back to the plain text card)."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    fs = int(width * 0.064)
+    font, emo = _card_fonts(fs)
+    if font is None:
+        return None
+    text = card_png_text(text)
+    if not emo:
+        text = _EMOJI.sub("", text).strip()
+    if not text:
+        return None
+    esz = int(fs * 1.12)
+    emoji_cache = {}
+
+    def emoji_img(run):
+        if run not in emoji_cache:
+            ef, strike = emo
+            im = Image.new("RGBA", (strike * (len(run) + 1) + 20, int(strike * 1.4)), (0, 0, 0, 0))
+            ImageDraw.Draw(im).text((10, int(strike * 0.1)), run, font=ef, embedded_color=True)
+            bb = im.getbbox()
+            if not bb:
+                emoji_cache[run] = None
+            else:
+                im = im.crop(bb)
+                emoji_cache[run] = im.resize((max(1, int(im.width * esz / im.height)), esz), Image.LANCZOS)
+        return emoji_cache[run]
+
+    def pieces(word):
+        out = []
+        for i, part in enumerate(_EMOJI_RUN.split(word)):
+            if not part:
+                continue
+            if i % 2 and emo:
+                im = emoji_img(part)
+                if im is not None:
+                    out.append(("e", im))
+            elif not (i % 2):
+                out.append(("t", part))
+        return out
+
+    def width_of(ps):
+        return sum(int(font.getlength(v)) if k == "t" else v.width + 4 for k, v in ps)
+
+    space = int(font.getlength(" "))
+    maxw = width - 2 * int(width * 0.11)
+    lines, cur, curw = [], [], 0
+    words_in = []
+    for word in text.split(" "):          # an emoji on its own stays on the line of the word before it
+        if words_in and not _EMOJI_RUN.sub("", word).strip():
+            words_in[-1] += "\u00a0" + word
+        else:
+            words_in.append(word)
+    for word in words_in:
+        ps = pieces(word)
+        if not ps:
+            continue
+        w = width_of(ps)
+        if cur and curw + space + w > maxw:
+            lines.append((cur, curw))
+            cur, curw = [], 0
+        cur.append(ps)
+        curw += (space if len(cur) > 1 else 0) + w
+    if cur:
+        lines.append((cur, curw))
+    if not lines:
+        return None
+    asc, desc = font.getmetrics()
+    lh = max(asc + desc, esz) + int(fs * 0.12)
+    pad_x, pad_y = int(fs * 0.5), int(fs * 0.38)
+    bw = max(w for _, w in lines) + 2 * pad_x
+    bh = lh * len(lines) + 2 * pad_y
+    img = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=int(fs * 0.3), fill=(255, 255, 255, 255))
+    for li, (words, lw) in enumerate(lines):
+        x = (bw - lw) // 2
+        top = pad_y + li * lh
+        base = top + (lh - (asc + desc)) // 2
+        for wi, ps in enumerate(words):
+            if wi:
+                x += space
+            for k, v in ps:
+                if k == "t":
+                    d.text((x, base), v, font=font, fill=(17, 17, 17, 255))
+                    x += int(font.getlength(v))
+                else:
+                    img.alpha_composite(v, (x + 2, top + (lh - v.height) // 2))
+                    x += v.width + 4
+    img.save(path)
+    return img.size
+
+
 # Caption looks. Colours are ASS &HBBGGRR. "hi" is the colour of the word being spoken (None = no karaoke highlight).
 CAPTION_STYLES = {
     "bold":     {"scale": 1.00, "upper": True,  "hi": "&H7B4FFF&", "outline": 14, "shadow": 2, "chunk": 3, "pop": False},
@@ -879,24 +1027,51 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         base = vertical_graph(layout, fx, info["fps"] > 31, cam, (info["w"], info["h"]))
         cap_start = cut_start
 
-    cards = [c for c in (cards or []) if card_text(c.get("text", ""))]
-    use_caps = bool(has_filter("ass") and ((captions and words) or cards))
+    cards = [c for c in (cards or []) if card_png_text(c.get("text", ""))]
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
+        # cards are drawn as pictures so emoji show; any that can't be drawn fall back to the subtitle renderer
+        card_pics, ass_cards = [], []
+        for k, cd in enumerate(cards):
+            s0, s1 = float(cd.get("start", 0)), float(cd.get("end", 0))
+            if s1 <= s0:
+                continue
+            size = None
+            try:
+                size = card_png(cd.get("text", ""), td / f"card{k}.png", OUT_W)
+            except Exception:
+                size = None
+            if size:
+                card_pics.append((td / f"card{k}.png", s0, s1))
+            elif card_text(cd.get("text", "")):
+                ass_cards.append(cd)
+        use_caps = bool(has_filter("ass") and ((captions and words) or ass_cards))
         if use_caps:
             # with a face camera below, the captions sit on the line between the game and the face
             mv = int(SPLIT_BOT * 0.4) if layout == "split" else None
             if cap_pct is not None:
                 mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
             build_ass(words if captions else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
-                      margin_v=mv, cards=cards, card_y=SPLIT_TOP if layout == "split" else None,
+                      margin_v=mv, cards=ass_cards, card_y=SPLIT_TOP if layout == "split" else None,
                       style=cap_style or "bold", size_pct=cap_size)
-            graph = base + ";[base]ass=subs.ass[v0]"
+            graph = base + ";[base]ass=subs.ass[vc0]"
         else:
-            graph = base + ";[base]null[v0]"
+            graph = base + ";[base]null[vc0]"
         wm_in = []
         if watermark and Path(watermark["path"]).exists():
             wm_in = ["-loop", "1", "-i", str(Path(watermark["path"]).resolve())]
+        card_in = []
+        cy = SPLIT_TOP if layout == "split" else OUT_H // 2
+        for k, (png, s0, s1) in enumerate(card_pics):
+            idx = 1 + (1 if wm_in else 0) + k
+            card_in += ["-loop", "1", "-t", f"{dur + 1:.2f}", "-i", str(png)]
+            fo = max(s0, s1 - 0.12)
+            graph += (f";[{idx}:v]format=rgba,fade=t=in:st={s0:.2f}:d=0.12:alpha=1,"
+                      f"fade=t=out:st={fo:.2f}:d=0.12:alpha=1[cp{k}];"
+                      f"[vc{k}][cp{k}]overlay=x=(W-w)/2:y={cy}-h/2:enable='between(t,{s0:.2f},{s1:.2f})'"
+                      f":eof_action=pass:format=auto[vc{k + 1}]")
+        graph += f";[vc{len(card_pics)}]null[v0]"
+        if wm_in:
             graph += ";" + watermark_filter(watermark, out_len)
         else:
             graph += ";[v0]null[v]"
@@ -907,7 +1082,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             af = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if has_filter("loudnorm") else []
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
-            cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in,
+            cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in, *card_in,
                    "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
