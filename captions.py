@@ -61,7 +61,7 @@ def entities(text, n=2):
     found = {}
     skip = {"haha", "hahaha", "chat", "bro", "bruh", "yeah", "okay", "what", "this", "that", "wait", "nope", "dude", "wow", "yooo",
             "ayo", "nah", "lol", "lmao", "stop", "listen", "look", "man", "guys", "yes", "hold", "come", "oh", "bro,",
-            "alright", "anyway", "honestly", "seriously", "hey", "hello", "sorry", "please", "thanks", "maybe", "imagine", "bruh"}
+            "alright", "anyway", "honestly", "let", "lets", "let's", "god", "jesus", "christ", "seriously", "hey", "hello", "sorry", "please", "thanks", "maybe", "imagine", "bruh"}
     for m in re.finditer(r"\b([A-Z][a-z]{2,}|[A-Z]{2,6})\b", text):
         w = m.group(1)
         if w.lower() in STOP or w.lower() in skip or re.fullmatch(r"(ha)+h?", w.lower()):
@@ -122,9 +122,24 @@ _PROFILE_NICHE = {"gaming": "gaming", "podcast": "podcast", "genz_comedy": "come
                   "challenges": "challenge", "wholesome": "vlog"}
 
 
-def niche_tag(text, profile_key=None, suggested=None):
-    """One hashtag for what kind of clip this is: what the AI suggested (from a fixed list), else what the transcript
-    is clearly about (trading, gaming…), else the clip's profile, else #vlog."""
+def niche_of_text(text, min_hits=5, min_per_1000=4.0, lead=3.0):
+    """The niche a body of text is clearly about (lots of trading words, say), or None. Used on all of a creator's
+    clips together, so a trader's clips are #trading even when one clip is about something else."""
+    low = (text or "").lower()
+    words = max(1, len(low.split()))
+    counts = sorted(((len(re.findall(rx, low)), tag) for tag, rx in NICHES), reverse=True)
+    (top, tag), (second, _) = counts[0], counts[1]
+    if top >= min_hits and top * 1000 / words >= min_per_1000 and top >= lead * max(second, 1):
+        return tag
+    return None
+
+
+def niche_tag(text, profile_key=None, suggested=None, creator_niche=None):
+    """One hashtag for what kind of clip this is: the creator's niche when their clips are clearly about one thing
+    (TJR -> #trading), else what the AI suggested (from a fixed list), else what the transcript is clearly about
+    (trading, gaming…), else the clip's profile, else #vlog."""
+    if creator_niche:
+        return "#" + re.sub(r"[^a-z]", "", str(creator_niche).lower())
     sug = re.sub(r"[^a-z]", "", str(suggested or "").lower())
     if sug in NICHE_WORDS:
         return "#" + sug
@@ -139,8 +154,8 @@ def niche_tag(text, profile_key=None, suggested=None):
     return "#" + _PROFILE_NICHE.get(profile_key or "", "vlog")
 
 
-def hashtags(text, ents=(), profile_key=None, suggested=None):
-    niche = niche_tag(text, profile_key, suggested)
+def hashtags(text, ents=(), profile_key=None, suggested=None, creator_niche=None):
+    niche = niche_tag(text, profile_key, suggested, creator_niche)
     return [niche] + [t for t in STANDARD_TAGS if t != niche]
 
 
@@ -172,7 +187,7 @@ def _hook_from_rules(text, sents, ents, money, seed):
     return _pick(opts, seed)
 
 
-def heuristic(text, title="", peak_t=None, start=0.0, profile_key=None):
+def heuristic(text, title="", peak_t=None, start=0.0, profile_key=None, creator_niche=None):
     """Captions with no AI: a summary-style hook and teaser built from what happens in the clip (laughing, arguing,
     names, money), plus its punchiest line as a quote. Always about this clip; a local AI in Settings writes better ones."""
     import scoring
@@ -206,7 +221,7 @@ def heuristic(text, title="", peak_t=None, start=0.0, profile_key=None):
     else:
         kw = keywords(text, 1)
         curious = f"The way the {kw[0]} thing played out 👀" if kw else "You have to see how this ends 👀"
-    return {"main": main, "alts": [funny, curious], "tags": hashtags(text, ents, profile_key), "title": f"{_title_case(hook)} {emoji}",
+    return {"main": main, "alts": [funny, curious], "tags": hashtags(text, ents, profile_key, creator_niche=creator_niche), "title": f"{_title_case(hook)} {emoji}",
             "writer": "rules"}
 
 
@@ -332,12 +347,12 @@ def _hook_problem(hook, text):
     return ""
 
 
-def llm(text, title, host, model, brief="", style="", profile_key=None):
-    base = heuristic(text, title, profile_key=profile_key)
+def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None):
+    base = heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
     hook, d, note = "", {}, ""
     for attempt in range(2):            # one retry when the hook copies a line, talks as "I" or makes something up
         d = localai.ask(host, model, _prompt(text, brief, style, note), temperature=0.8 if attempt == 0 else 0.9,
-                        max_tokens=350, timeout=90)
+                        max_tokens=350, timeout=localai.WRITER_TIMEOUT if model == "writer" else 90)
         hook = _clean_hook(d.get("hook") or d.get("title"))
         why = _hook_problem(hook, text)
         if not why:
@@ -355,20 +370,25 @@ def llm(text, title, host, model, brief="", style="", profile_key=None):
         raise ValueError("The AI's hook and caption didn't match the clip.")
     return {"main": main if ok(main) else base["main"],
             "alts": [funny if ok(funny) else base["alts"][0], curious if ok(curious) else base["alts"][1]],
-            "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche")),
+            "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche"), creator_niche=creator_niche),
             "title": _title_case(hook) if hook else base["title"], "summary": _clean_line(d.get("what_happens"), 200),
             "writer": "ai" if hook else "mixed"}
 
 
-def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None):
-    """Hook text + captions for one clip. The local AI writes them when one is set up; otherwise (or if its reply
-    is unusable) the built-in writer does."""
+def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None):
+    """Hook text + captions for one clip. The local AI writes them when one is set up (the bigger "writer" model
+    when it's downloaded, the smaller one if the writer is too slow or fails); otherwise the built-in writer does."""
     if host and model and (text or "").strip():
-        try:
-            return llm(text, title, host, model, brief, style, profile_key)
-        except Exception:
-            pass
-    return heuristic(text, title, profile_key=profile_key)
+        tries = [(host, model)] + ([(host, "text")] if model == "writer" else [])
+        for h, m in tries:
+            try:
+                return {**llm(text, title, h, m, brief, style, profile_key, creator_niche), "model": m}
+            except (TimeoutError, RuntimeError, OSError):
+                if m == "writer":         # too slow or crashed: the small model writes hooks for the next while
+                    localai.writer_was_slow()
+            except Exception:
+                pass
+    return heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
 
 
 def clean(c):

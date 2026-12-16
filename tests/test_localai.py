@@ -82,9 +82,29 @@ def test_worker_round_trip_and_bad_replies(monkeypatch, tmp_path):
 def test_ai_status_reports_builtin(client):
     r = client.get("/api/ai/status").json()
     b = r["builtin"]
-    assert set(b["models"]) == {"text", "vision"} and b["download_gb"] > 1
+    assert set(b["models"]) == {"text", "vision", "writer"} and b["download_gb"] > 1
     assert b["models"]["text"]["ready"] is False and b["enabled"] is True
     t = client.post("/api/ai/test", json={"model": "builtin:text"}).json()
     assert t["ok"] is False and "Download" in t["error"]
     assert client.post("/api/ai/builtin/remove").json() == {"ok": True}
     json.dumps(r)
+
+
+def test_writer_is_picked_by_memory_and_used_when_downloaded(monkeypatch, tmp_path):
+    assert localai.writer_choice(8)["label"] == "Qwen3 4B"
+    assert localai.writer_choice(16)["label"] == "Qwen3 8B"
+    assert localai.writer_choice(24)["label"] == "Qwen3 14B"
+    monkeypatch.setattr(localai, "DATA", tmp_path)
+    monkeypatch.setattr(localai, "ollama_available", lambda host=localai.OLLAMA: False)
+    (tmp_path / "ai" / "venv" / "bin").mkdir(parents=True)
+    (tmp_path / "ai" / "venv" / "bin" / "python").write_text("")
+    for m in ("engine", "text"):
+        (tmp_path / "ai" / f"{m}.ok").write_text("x")
+    assert localai.pick({}, "writer") == (localai.BUILTIN, "text")          # writer not downloaded: small model
+    (tmp_path / "ai" / "writer.ok").write_text("some/other-model")
+    assert localai.pick({}, "writer") == (localai.BUILTIN, "text")          # a different Mac's choice doesn't count
+    (tmp_path / "ai" / "writer.ok").write_text(localai.MODELS["writer"]["repo"])
+    monkeypatch.setattr(localai, "_writer_slow_until", [0.0])
+    assert localai.pick({}, "writer") == (localai.BUILTIN, "writer")
+    localai.writer_was_slow()
+    assert localai.pick({}, "writer") == (localai.BUILTIN, "text")

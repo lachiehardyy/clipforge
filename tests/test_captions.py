@@ -81,3 +81,26 @@ def test_every_caption_has_the_standard_tags_a_niche_and_campaign_tags():
     cap = rules.apply_campaign_to_caps(cap, {"campaign": {"hashtags": "#TJR #fyp"}})
     assert cap["tags"][0].lower() == "#tjr" and cap["tags"].count("#fyp") == 1 and set(captions.STANDARD_TAGS) <= set(cap["tags"])
     assert len(captions.clean(cap)["tags"]) == len(cap["tags"])
+
+
+def test_writer_model_is_used_and_small_model_takes_over_when_it_is_slow(monkeypatch):
+    calls = []
+
+    def fake(host, model, prompt, **k):
+        calls.append(model)
+        if model == "writer":
+            raise TimeoutError("too slow")
+        return {"hook": "Chat said bro was cooked 💀", "main": "Chat said he was cooked 💀", "niche": "trading"}
+    monkeypatch.setattr(localai, "ask", fake)
+    monkeypatch.setattr(localai, "_writer_slow_until", [0.0])
+    cap = captions.generate(T, "x", localai.BUILTIN, "writer")
+    assert calls[0] == "writer" and "text" in calls and cap["model"] == "text" and cap["writer"] == "ai"
+    assert localai._writer_slow_until[0] > 0
+
+
+def test_creator_niche_wins_for_a_trader():
+    trader = " ".join(["we're long here, stop loss under the low, take profit at the high, the chart looks good"] * 5)
+    assert captions.niche_of_text(trader) == "trading"
+    assert captions.niche_of_text("we went to the shops then played a game and went to the gym") is None
+    cap = captions.generate("this slot machine is trash bro", "x", creator_niche="trading")
+    assert cap["tags"][0] == "#trading"

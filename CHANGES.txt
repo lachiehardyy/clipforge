@@ -1,3 +1,9 @@
+2026-12-16 02 - A stronger AI writes your hooks and captions.
+- Hooks and captions are now written by a bigger AI model, picked automatically for how much memory your Mac has (Qwen3 8B on a 16 GB Mac, Qwen3 14B with 24 GB or more, Qwen3 4B on 8 GB). It downloads by itself the first time ClipForge starts after this update. Everything else keeps using the smaller, faster model.
+- If the bigger model is ever too slow or fails, the smaller one takes over for a while, so clips never get stuck.
+- Clips from a creator who's clearly about one thing get that tag: all of TJR's clips are now #trading.
+- Clips waiting in your Review Queue are redone with the stronger AI, best clips first. While that runs, ClipForge holds off checking creators and starting new streams, then carries on by itself. If ClipForge is closed partway through, it picks up where it stopped instead of starting over.
+
 2026-12-16 01 - Clips while the stream is still live, without saving the stream.
 - When a creator you follow goes live, ClipForge now starts watching by itself, within about 3 minutes. Nothing to press.
 - It works like two helpers. One watches along like a viewer: it listens to everything that is said, notices when it gets loud, and reads chat. When chat suddenly floods ("KEKW", "CLIP IT", 💀) or something big is said, it flags that moment. The other cuts just that part (about 90 seconds) and hands it to the Viral Judge.
