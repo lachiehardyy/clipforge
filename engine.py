@@ -350,13 +350,34 @@ def _load_model(size, device, progress):
     return m
 
 
+# Scripts written without spaces between words. Whisper hands these back one piece at a time, and that is right for them.
+_NOSPACE_RE = re.compile(r"[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3100-\u312F\u3400-\u4DBF"
+                         r"\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F]")
+
+
+def join_pieces(pieces):
+    """Whisper's words as written, (text, start, end) with their leading space kept, made into whole words.
+    For some languages (Chinese, Japanese, Thai...) Whisper gives one piece per token instead of one per word, and when
+    such a stream has English in it the pieces are bits of words: "W", "he", "re", "'s". A piece with no space in
+    front of it belongs to the word before it, unless either side is in a script that has no spaces at all."""
+    out = []
+    for raw, s, e in pieces:
+        raw = str(raw or "")
+        t = raw.strip()
+        if not t:
+            continue
+        if out and raw[:1] not in (" ", "\t", "\n") and not _NOSPACE_RE.search(t[0]) \
+                and not _NOSPACE_RE.search(out[-1][0][-1]):
+            out[-1] = (out[-1][0] + t, out[-1][1], float(e))
+        else:
+            out.append((t, float(s), float(e)))
+    return out
+
+
 def _collect(segments, length_s, on_frac):
     out = []
-    for seg in segments:
-        for w in seg.words or []:
-            t = w.word.strip()
-            if t:
-                out.append((t, float(w.start), float(w.end)))
+    for seg in segments:          # pieces only join up inside one segment
+        out += join_pieces([(w.word, w.start, w.end) for w in seg.words or []])
         on_frac(min(seg.end / max(length_s, 1.0), 1.0))
     return out
 
@@ -405,10 +426,8 @@ def _transcribe_mlx(wav, model_size, language, offset, progress):
                                word_timestamps=True, language=language or None)
     words = []
     for seg in r.get("segments") or []:
-        for w in seg.get("words") or []:
-            t = str(w.get("word", "")).strip()
-            if t:
-                words.append({"w": t, "s": round(float(w["start"]) + offset, 2), "e": round(float(w["end"]) + offset, 2)})
+        for t, s, e in join_pieces([(w.get("word", ""), w["start"], w["end"]) for w in seg.get("words") or []]):
+            words.append({"w": t, "s": round(s + offset, 2), "e": round(e + offset, 2)})
     if progress:
         progress(1.0, "Transcribing… 100%")
     return words, r.get("language") or language

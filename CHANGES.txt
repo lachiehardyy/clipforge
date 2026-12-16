@@ -1,3 +1,8 @@
+2026-12-16 14 - Hooks and captions no longer come out broken up like "W he re 's t he b ri de ?".
+- On streams that mix Chinese (or Japanese, Thai and similar) with English, the speech-to-text gave English words back in small pieces, and those pieces ended up in the hook, the caption and the words burned onto the clip. The pieces are now joined back into whole words.
+- Clips already in your Review Queue that had this problem are listened to again, get a new hook and caption, and are made again once, automatically. Right now that's one clip (the China wedding IRL stream).
+- Any later clip from a stream that was already analysed this way is fixed the same way just before it's made.
+
 2026-12-16 13 - The old "Old instruction profile" box is gone.
 - Adding or editing a creator now shows just Campaign and Watermark (plus the Clip Profile choice, which stays on "All profiles" by default). The leftover "Old instruction profile" box between them has been removed.
 - The same old box is also gone from the campaign form and from the "Make clips from a video" form.
