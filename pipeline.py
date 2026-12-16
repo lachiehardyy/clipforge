@@ -578,7 +578,7 @@ def clip_min_len(p, st=None):
 
 
 LENGTH_FIX_KEY = "length_fix_done"
-_length_fixed = set()          # clips the length fix changed: if their new render fails they go back to the old one
+_length_fixed = set()          # clips the length fix or reframe changed: if their new render fails they go back to the old one
 
 
 def fix_short_review_clips(render=True):
@@ -624,12 +624,45 @@ def fix_short_review_clips(render=True):
     return ids
 
 
+FRAMING_KEY = "framing_version"
+FRAMING_VERSION = "2"      # bump when auto framing changes: Review Queue clips on auto are framed again
+
+
+def reframe_review_clips():
+    """Review Queue clips on auto framing, to be rendered again so the new picker frames them (once per version)."""
+    users = db.q("SELECT id FROM users")
+    if users and all(db.get_settings(u["id"]).get(FRAMING_KEY) == FRAMING_VERSION for u in users):
+        return []
+    rows = db.q("SELECT id FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
+                "AND cleared IS NULL AND (layout IS NULL OR layout='auto') ORDER BY score DESC, id DESC")
+    ids = []
+    for r in rows:
+        try:
+            snapshot_current(r["id"])      # the old framing stays in Versions
+            _length_fixed.add(r["id"])     # if the new render fails, the clip keeps the one it had
+            ids.append(r["id"])
+        except Exception:
+            traceback.print_exc()
+    return ids
+
+
 def run_length_fix_once():
-    """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats)."""
+    """Startup: the one-time Review Queue length fix (remembered per user in Settings so it never repeats), and the
+    reframe after an auto framing change. Both hand their clips to the hook refresh so each clip renders once."""
     users = db.q("SELECT id FROM users")
     done = bool(users) and all(db.get_settings(u["id"]).get(LENGTH_FIX_KEY) for u in users)
     hooks = globals().get("refresh_review_hooks")
     ids = [] if done else fix_short_review_clips(render=hooks is None)
+    try:
+        reframe = reframe_review_clips()
+    except Exception:
+        traceback.print_exc()
+        reframe = []
+    ids = list(dict.fromkeys(list(ids) + reframe))
+    if hooks is None:
+        for cid in reframe:
+            db.update("clips", cid, status="queued")
+            submit(render_clip_row, cid, prio=3)
     if hooks is not None:            # the hook refresh (once per hook version) renders these with the rest: one render each
         try:
             hooks(render_ids=ids)
@@ -637,6 +670,7 @@ def run_length_fix_once():
             traceback.print_exc()
     for u in users:
         db.set_setting(u["id"], LENGTH_FIX_KEY, "1")
+        db.set_setting(u["id"], FRAMING_KEY, FRAMING_VERSION)
     return ids
 
 
@@ -821,13 +855,19 @@ def render_clip_row(cid):
             traceback.print_exc()
             min_len = 0.0
         cut = {}
+        try:
+            import framing
+            hint = framing.hint_for(json.loads(p.get("options") or "{}").get("clip_profile"), p.get("title"),
+                                    p.get("creator_name"))
+        except Exception:
+            hint = None
         def do_render():
             cut.clear()
             return engine.render_clip(src, c["t0"] - off, c["t1"] - off, words, out, c["layout"], bool(c["captions"]),
                                       cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                       cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
                                       cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut,
-                                      min_len=min_len)
+                                      min_len=min_len, hint=hint)
         used = do_render()
         qres = _quality_check(out, c, words, off)
         if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render

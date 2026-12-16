@@ -1,0 +1,129 @@
+"""Auto framing: split screen only for a face cam over content (or people far apart), follow face for people on
+camera, blur fill when there's no clear face."""
+import subprocess
+
+import numpy as np
+import pytest
+
+import engine
+import framing
+
+
+def _look(faces, boxes=(), lines=0, t=0.0):
+    return {"faces": list(faces), "boxes": list(boxes), "lines": lines, "t": t}
+
+
+def test_face_cam_box_over_content_is_split():
+    face = (0.15, 0.8, 0.06, 0.1)
+    box = (0.0, 0.62, 0.3, 1.0)
+    looks = [_look([face], [(face, box)], lines=4, t=i) for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "split" and detail["kind"] == "cam"
+    assert detail["box"] == pytest.approx(box)
+
+
+def test_one_person_vlog_is_follow_face_not_split():
+    # the old rule split any mid-sized face; a single person on camera must be followed instead
+    looks = [_look([(0.4 + 0.02 * i, 0.4, 0.1, 0.18)], t=i) for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "crop"
+    assert len(detail["track"]) == 8 and detail["track"][0][1] == pytest.approx(0.4)
+
+
+def test_two_people_far_apart_get_one_half_each():
+    looks = [_look([(0.2 + 0.01 * (i % 2), 0.5, 0.1, 0.18), (0.8, 0.5 + 0.01 * (i % 2), 0.1, 0.18)], t=i)
+             for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "split" and detail["kind"] == "duo"
+    assert detail["a"][0] < detail["b"][0]
+
+
+def test_two_people_side_by_side_share_one_crop():
+    looks = [_look([(0.45 + 0.005 * (i % 2), 0.5, 0.08, 0.15), (0.58, 0.5 + 0.01 * (i % 2), 0.08, 0.15)], t=i)
+             for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "crop" and detail["cx"] == pytest.approx(0.515, abs=0.01)
+
+
+def test_a_face_that_never_moves_is_not_a_person():
+    # a poster or a figure on a shelf stays put to the pixel; it must not make a two-person split
+    looks = [_look([(0.25 + 0.01 * (i % 3), 0.5, 0.1, 0.18), (0.85, 0.3, 0.07, 0.12)], t=i) for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "crop"
+
+
+def test_no_face_or_tiny_faces_is_blur_fill():
+    assert framing.decide([_look([], t=i) for i in range(8)])[0] == "blur"
+    assert framing.decide([_look([(0.5, 0.5, 0.035, 0.06)], t=i) for i in range(8)])[0] == "blur"
+
+
+def test_screen_with_a_steady_small_face_is_split_even_without_a_clear_border():
+    looks = [_look([(0.86, 0.18, 0.055, 0.1)], lines=5, t=i) for i in range(8)]
+    layout, detail, _ = framing.decide(looks)
+    assert layout == "split" and detail["kind"] == "cam" and detail["box"] is None
+
+
+def _noise(h, w, lo, hi, seed):
+    return np.random.default_rng(seed).integers(lo, hi, (h, w)).astype(np.uint8)
+
+
+def test_finds_the_face_cam_box_border():
+    gray = _noise(540, 960, 0, 6, 1)                       # a dark page
+    gray[340:540, 0:300] = _noise(200, 300, 60, 110, 2)     # a camera picture in the bottom-left corner
+    face = (150 / 960, 430 / 540, 60 / 960, 70 / 540)
+    box = framing.find_cam_box(gray, face)
+    assert box is not None
+    assert box[0] == pytest.approx(0.0, abs=0.01) and box[1] == pytest.approx(340 / 540, abs=0.01)
+    assert box[2] == pytest.approx(300 / 960, abs=0.01) and box[3] == pytest.approx(1.0, abs=0.01)
+
+
+def test_texture_is_not_a_box():
+    gray = (np.indices((540, 960)).sum(axis=0) % 6 * 40).astype(np.uint8)   # stripes everywhere, like a jumper
+    assert framing.find_cam_box(gray, (0.5, 0.5, 0.08, 0.14)) is None
+
+
+def test_hint_from_the_stream():
+    assert framing.hint_for(None, "LIVE TRADING MARKET OPEN WITH TJR") == "screen"
+    assert framing.hint_for(None, "CORE SNOW TRIP DAY 1") == "camera"
+    assert framing.hint_for(None, "hello") is None
+
+
+def test_follow_face_track_lands_on_the_clip_clock():
+    fx = {"cx": 0.5, "track": [(10.0, 0.3), (14.0, 0.6), (20.0, 0.7)]}
+    assert engine._out_track(fx, 9.0, None)["track"] == [(1.0, 0.3), (5.0, 0.6), (11.0, 0.7)]
+    # with jump cuts: 10-12 and 13-21 kept; 14 s is 1 s into the second piece, after 2 s of the first
+    got = engine._out_track(fx, 9.0, [(10.0, 12.0), (13.0, 21.0)])["track"]
+    assert got == [(0.0, 0.3), (3.0, 0.6), (9.0, 0.7)]
+
+
+@pytest.mark.parametrize("layout,fx,cam", [
+    ("crop", {"cx": 0.5, "track": [(0.0, 0.2), (0.5, 0.25), (1.0, 0.8)]}, None),
+    ("split", None, {"kind": "duo", "a": (0.2, 0.5, 0.1, 0.18), "b": (0.8, 0.5, 0.1, 0.18)}),
+    ("split", None, {"kind": "cam", "face": (0.15, 0.8, 0.06, 0.1), "box": (0.0, 0.62, 0.3, 1.0)}),
+    ("split", None, {"kind": "cam", "face": (0.86, 0.18, 0.055, 0.1), "box": None}),
+])
+def test_every_framing_makes_a_9_16_picture(tmp_path, layout, fx, cam):
+    graph = engine.vertical_graph(layout, fx, False, cam, (1920, 1080))
+    out = tmp_path / "o.mp4"
+    subprocess.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "testsrc2=s=1920x1080:d=1.2:r=30", "-filter_complex", graph, "-map", "[base]",
+                    "-c:v", "libx264", "-preset", "ultrafast", str(out)], check=True)
+    w, h, _ = engine.probe(out)
+    assert (w, h) == (engine.OUT_W, engine.OUT_H)
+
+
+def test_review_queue_clips_on_auto_are_reframed_once(client):
+    import db
+    import pipeline
+    from helpers import clip, me, project
+    uid = me(client)
+    pid = project(uid)
+    auto = clip(pid)
+    picked = clip(pid)
+    db.update("clips", picked, layout="blur")          # framing picked by hand: left alone
+    done = clip(pid, decision="approved")
+    ids = pipeline.reframe_review_clips()
+    assert auto in ids and picked not in ids and done not in ids
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], pipeline.FRAMING_KEY, pipeline.FRAMING_VERSION)
+    assert pipeline.reframe_review_clips() == []
