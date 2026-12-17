@@ -1,3 +1,11 @@
+2026-12-17 02 - A campaign can now be about one specific video, and just part of it.
+- In Campaign Manager, each campaign has a new switch: "Every new video from its creators" (as before) or "One specific video".
+- Pick "One specific video", paste the video's link (YouTube, Twitch VOD or Kick), and optionally a From and To time (like 1:02:30). Leave them empty for the whole video. A link copied "at current time" fills in From by itself.
+- The video is clipped as soon as you save, with the campaign's hashtags, length limits and rules. It is clipped even if it came out before 16 December, because you chose it. The 16 December cut-off still applies to automatic tracking.
+- Only the part between From and To is looked at and fetched, never the whole video. The usual quality bar (76) and limit (3 clips per video, plus 2 if rated 90+) still apply.
+- While a campaign is set to one video, its creators' other streams and uploads aren't clipped for it. Switch back to "Every new video" to track them again.
+- Changing the video or the times clips the new part. Saving without changing them doesn't redo it.
+
 2026-12-17 01 - Podcasters' uploaded videos are now clipped, not just live streams.
 - Before this, ClipForge only looked at a YouTube channel's live streams. Channels that never stream and just upload (Theo Von, Joe Rogan, Bad Friends) were checked but nothing was ever found.
 - Every check now reads both the channel's live streams and its uploaded videos, and clips whichever it finds. You don't need to set anything per channel.

@@ -148,6 +148,13 @@ def _m14_uploads():
     _add_cols("creators", (("posts", "TEXT"),))
 
 
+def _m15_campaign_video():
+    """A campaign about one chosen video: its link, the stretch of it to clip (seconds, 0 = start / end) and the
+    project that clips it."""
+    _add_cols("campaigns", (("video_url", "TEXT"), ("video_from", "REAL"), ("video_to", "REAL"),
+                            ("video_project_id", "INTEGER")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -159,7 +166,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (11, "submit page per campaign", _m11_submit_page),
               (12, "hand trims and wide previews", _m12_trims),
               (13, "top clips posted to YouTube Shorts by themselves", _m13_top_autopost),
-              (14, "clip uploaded videos as well as streams", _m14_uploads)]
+              (14, "clip uploaded videos as well as streams", _m14_uploads),
+              (15, "campaigns about one chosen video", _m15_campaign_video)]
 
 
 def migrate():

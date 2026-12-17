@@ -62,6 +62,8 @@ export interface Campaign {
   creators: { id: number; name: string; platform: string }[]; clips: number;
   payout_type?: string | null; cpm?: number | null; flat_fee?: number | null; budget?: number | null; currency?: string | null;
   approval_required?: number | null; brief?: string | null; submit_url?: string | null; joined?: number | null; joined_at?: number | null; auto_publish_ok?: number | null;
+  video_url?: string | null; video_from?: number | null; video_to?: number | null;
+  video_project?: { id: number; status: string; message: string; title: string } | null;
   submit_minutes?: number | null; analysis?: BriefAnalysis | null; money?: { text: string; can_estimate: boolean };
 }
 

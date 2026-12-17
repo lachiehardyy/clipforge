@@ -571,6 +571,11 @@ def scan_creator(cid, manual=False):
         c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
         rows = [_upsert(c, it) for it in items]
         queued = []
+        import campaigns
+        if campaigns.one_video(c["campaign_id"], c["user_id"]):
+            # the creator's campaign is about one chosen video (clipped from the campaign itself): their other
+            # streams and uploads are listed but not clipped for it
+            return {"found": len(rows), "live": bool(live), "queued": None, "queued_all": [], "one_video": True}
         for cand in to_clip(c, rows, st):
             allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
             linkable = permissions.link_import_ok(c)[0]
@@ -651,12 +656,16 @@ def queue_found(user_id=None):
          "AND s.project_id IS NULL AND s.status IN ('found','waiting_permission','import_off')")
     rows = db.q(q + (" AND s.user_id=?" if user_id else "") + " ORDER BY COALESCE(s.started, s.found)",
                 (user_id,) if user_id else ())
+    import campaigns
     started, full = [], set()
     for s in rows:
         if s["user_id"] in full:
             continue
         st = _settings(s["user_id"])
         if (s["duration"] or 0) < _min_seconds(st) or too_old(s, st):
+            continue
+        cr = db.q("SELECT campaign_id FROM creators WHERE id=?", (s["creator_id"],), one=True) or {}
+        if campaigns.one_video(cr.get("campaign_id"), s["user_id"]):
             continue
         if not daily_room(s["user_id"], st):
             full.add(s["user_id"])

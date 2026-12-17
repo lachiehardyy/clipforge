@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { fmt } from '../services/format';
 import { PosPicker } from '../components/clipPanels';
 import { AUTO_LABEL, ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Check, Chip, Collapse, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Seg, Tabs, Textarea } from '../components/ui';
@@ -20,6 +22,8 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
       'payout_type', 'cpm', 'flat_fee', 'budget', 'currency', 'submit_minutes', 'brief', 'submit_url']
       .map(k => [k, x[k] == null || x[k] === 0 ? '' : String(x[k])]));
   });
+  const [vid, setVid] = useState(() => ({ video_url: c?.video_url || '', video_from: c?.video_from ? fmt(c.video_from) : '', video_to: c?.video_to ? fmt(c.video_to) : '' }));
+  const [oneVideo, setOneVideo] = useState(!!c?.video_url);
   const [mine, setMine] = useState<number[]>((c?.creators || []).map(x => x.id));
   const [pauseOthers, setPauseOthers] = useState(false), [err, setErr] = useState('');
   const [joined, setJoined] = useState(!!c?.joined), [autoOk, setAutoOk] = useState(!!c?.auto_publish_ok), [needsOk, setNeedsOk] = useState(c ? c.approval_required !== 0 : true);
@@ -39,15 +43,29 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   async function save() {
     setErr('');
     try {
-      const saved = await api<Campaign>(isNew ? '/api/campaigns' : '/api/campaigns/' + c!.id, { method: isNew ? 'POST' : 'PATCH', body: { ...f, payout_type: f.payout_type || 'none', joined, auto_publish_ok: joined && autoOk, approval_required: needsOk } });
+      const saved = await api<Campaign>(isNew ? '/api/campaigns' : '/api/campaigns/' + c!.id, { method: isNew ? 'POST' : 'PATCH', body: { ...f, ...(oneVideo ? vid : { video_url: '', video_from: '', video_to: '' }), payout_type: f.payout_type || 'none', joined, auto_publish_ok: joined && autoOk, approval_required: needsOk } });
       if (creators.length && (mine.length || !isNew)) await api(`/api/campaigns/${saved.id}/creators`, { method: 'POST', body: { creator_ids: mine, pause_others: pauseOthers } });
-      toast('Saved'); reload();
+      const vp = saved.video_project;
+      toast(oneVideo && vp && vp.id !== c?.video_project?.id ? 'Saved. Clipping that video now: the clips land in your Review Queue.' : 'Saved'); reload();
     } catch (ex) { setErr((ex as Error).message); }
   }
+  const vp = c?.video_project;
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 md:grid-cols-2"><Field label="Campaign name"><Input value={f.name} maxLength={120} onChange={set('name')} placeholder="e.g. Creator X – Content Rewards" /></Field><Field label="Campaign link"><Input type="url" value={f.url} onChange={set('url')} placeholder="Link to the campaign page" /></Field></div>
       <Field label="Submit page" hint="(where you paste your post link, e.g. the campaign on Whop. Empty = the campaign link)"><Input type="url" value={f.submit_url} onChange={set('submit_url')} placeholder="https://whop.com/… (the page with the Submit button)" /></Field>
+      <div className="rounded-xl border border-ink-700 bg-ink-850/60 p-3">
+        <Seg value={oneVideo ? 'one' : 'all'} onChange={v => setOneVideo(v === 'one')} options={[['all', 'Every new video from its creators'], ['one', 'One specific video']]} />
+        {oneVideo ? <div className="mt-3 flex flex-col gap-3">
+          <div className="grid gap-3 md:grid-cols-[1fr_140px_140px]">
+            <Field label="Video link" hint="(the video the campaign wants clips from)"><Input type="url" value={vid.video_url} onChange={e => setVid({ ...vid, video_url: e.target.value })} placeholder="https://www.youtube.com/watch?v=…  or a Twitch / Kick video" /></Field>
+            <Field label="From" hint="(h:mm:ss)"><Input value={vid.video_from} onChange={e => setVid({ ...vid, video_from: e.target.value })} placeholder="start" /></Field>
+            <Field label="To" hint="(h:mm:ss)"><Input value={vid.video_to} onChange={e => setVid({ ...vid, video_to: e.target.value })} placeholder="end" /></Field>
+          </div>
+          <Muted>Only this video is clipped for the campaign, and only between From and To (leave them empty for the whole video). It's clipped as soon as you save, even if it came out before 16 December. Only that part is fetched, never the whole video, and the usual quality bar and clips-per-video limit apply. The creators below aren't auto-clipped for this campaign while it's set to one video.</Muted>
+          {vp && <div className="flex flex-wrap items-center gap-2 text-[13px]"><Chip tone={vp.status === 'done' ? 'ok' : vp.status === 'error' ? 'bad' : 'warn'}>{vp.status === 'done' ? 'Clipped' : vp.status === 'error' ? 'Failed' : 'Clipping'}</Chip><span className="truncate text-zinc-400">{vp.message}</span><Link to={'/p/' + vp.id} className="text-brand-300 hover:underline">Open clips</Link></div>}
+        </div> : <Muted className="mt-2">ClipForge clips every new stream or upload from the creators you tick below.</Muted>}
+      </div>
       <div className="grid gap-3 md:grid-cols-4"><Field label="Starts"><Input type="date" value={f.start_date} onChange={set('start_date')} /></Field><Field label="Deadline / ends"><Input type="date" value={f.end_date} onChange={set('end_date')} /></Field>
         <Field label="Eligible platforms"><Input value={f.platforms} onChange={set('platforms')} placeholder="TikTok, YouTube Shorts (empty = any)" /></Field>
         <Field label="Clip length (s)"><div className="flex items-center gap-2"><Input type="number" min={0} max={600} value={f.min_len} onChange={set('min_len')} placeholder="min" /><Input type="number" min={0} max={600} value={f.max_len} onChange={set('max_len')} placeholder="max" /></div></Field></div>
@@ -143,7 +161,7 @@ export default function Campaigns() {
       {tab === 'submissions' && <Submissions campaigns={L.data.campaigns} />}
       {tab === 'campaigns' && <div className="flex flex-col gap-3">
         <Card><Collapse open={!L.data.campaigns.length} title="New campaign"><CampaignEditor c={null} L={L.data} creators={creators.data} reload={reload} /></Collapse></Card>
-        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip>{c.money?.can_estimate && <Chip tone="ok">{c.money.text}</Chip>}{c.joined ? <Chip tone="brand">joined</Chip> : null}{(() => { const p = L.data!.clipProfiles.find(x => x.key === c.clip_profile); return p ? <ProfileChip name={p.name} color={p.color} icon={p.icon} /> : null; })()}</span>}>
+        {L.data.campaigns.map(c => <Card key={c.id}><Collapse title={<span className="flex flex-wrap items-center gap-2"><span className="text-[15px] text-white">{c.name}</span>{!c.active && <Chip>inactive</Chip>}{c.end_date && <Chip tone="warn">ends {c.end_date}</Chip>}{c.video_url ? <Chip tone="brand">one video{c.video_from || c.video_to ? ` · ${fmt(c.video_from || 0)}–${c.video_to ? fmt(c.video_to) : 'end'}` : ''}</Chip> : null}{(c.min_len || c.max_len) ? <Chip>{c.min_len || 0}–{c.max_len || 'any'} s</Chip> : null}<Chip>{c.creators.length} creators</Chip><Chip>{c.clips} clips</Chip>{c.money?.can_estimate && <Chip tone="ok">{c.money.text}</Chip>}{c.joined ? <Chip tone="brand">joined</Chip> : null}{(() => { const p = L.data!.clipProfiles.find(x => x.key === c.clip_profile); return p ? <ProfileChip name={p.name} color={p.color} icon={p.icon} /> : null; })()}</span>}>
           <CampaignEditor c={c} L={L.data!} creators={creators.data!} reload={reload} />
           <div className="mt-5 border-t border-ink-700 pt-4"><Matches campaign={c} /></div></Collapse></Card>)}
       </div>}

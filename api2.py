@@ -283,7 +283,10 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                                  "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
                                  "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
                                  "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes",
-                                 "clip_profile", "submit_url")}
+                                 "clip_profile", "submit_url", "video_url", "video_from", "video_to")}
+        vp = db.get_project(c["video_project_id"]) if c.get("video_project_id") else None
+        out["video_project"] = {"id": vp["id"], "status": vp["status"], "message": vp["message"],
+                                "title": vp["title"]} if vp else None
         out["analysis"] = rules._j(c["analysis"], None)
         import campaigns as _cm
         out["money"] = _cm.money(c)
@@ -291,7 +294,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         out["clips"] = n
         return out
 
-    def _campaign_fields(b, user, partial):
+    def _campaign_fields(b, user, partial, cur=None):
         f = {}
         for k, lim in (("name", 120), ("url", 400), ("platforms", 120), ("attribution", 400), ("hashtags", 300),
                        ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
@@ -339,7 +342,23 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
         if "clip_profile" in b or not partial:
             f["clip_profile"] = _clip_profile(b.get("clip_profile"))
+        import campaigns as _cm
+        try:
+            f.update(_cm.video_fields(b, cur))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         return f
+
+    def _video_changed(before, after):
+        return (after.get("video_url") or "") and any(
+            (before or {}).get(k) != after.get(k) for k in ("video_url", "video_from", "video_to"))
+
+    def _start_campaign_video(before, cid):
+        """Saving a campaign with a (new or changed) video, or video window, starts clipping that video."""
+        import campaigns as _cm
+        c = db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True)
+        if _video_changed(before, c) or (c.get("video_url") and not c.get("video_project_id")):
+            _cm.start_video(c)
 
     @app.get("/api/campaigns")
     def list_campaigns(user=Depends(current_user)):
@@ -354,12 +373,13 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             raise HTTPException(400, "The minimum length is longer than the maximum.")
         cid = db.x("INSERT INTO campaigns(user_id, " + ", ".join(f) + ", created) VALUES(?," + ",".join("?" * len(f)) + ",?)",
                    (user["id"], *f.values(), time.time()))
+        _start_campaign_video(None, cid)
         return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
 
     @app.patch("/api/campaigns/{cid}")
     async def patch_campaign(cid: int, request: Request, user=Depends(current_user)):
         c = _own("campaigns", cid, user)
-        f = _campaign_fields(await request.json(), user, True)
+        f = _campaign_fields(await request.json(), user, True, c)
         lo, hi = f.get("min_len", c["min_len"]), f.get("max_len", c["max_len"])
         if lo and hi and lo > hi:
             raise HTTPException(400, "The minimum length is longer than the maximum.")
@@ -367,6 +387,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             raise HTTPException(400, "Give the campaign a name.")
         if f:
             db.update("campaigns", cid, **f)
+        _start_campaign_video(c, cid)
         return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
 
     @app.delete("/api/campaigns/{cid}")

@@ -268,3 +268,131 @@ def _j(s):
         return json.loads(s) if s else None
     except Exception:
         return None
+
+
+# ------------------------------------------------------------------ campaigns about one video
+
+_CLOCK = re.compile(r"^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$")
+_HMS = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$", re.I)
+MIN_WINDOW = 30          # seconds: room for at least one 20 s clip with a little lead-in
+
+
+def parse_clock(v):
+    """A time inside a video -> seconds. Takes "1:02:03", "62:03", "95", "1h2m3s", "2m". Blank -> None.
+    Raises ValueError for anything else."""
+    s = str(v if v is not None else "").strip().lower().replace(" ", "")
+    if not s:
+        return None
+    if _CLOCK.match(s):
+        out = 0.0
+        for part in s.split(":"):
+            out = out * 60 + float(part)
+        return out
+    m = _HMS.match(s)
+    if m and any(m.groups()):
+        h, mi, se = m.groups()
+        return int(h or 0) * 3600 + int(mi or 0) * 60 + float(se or 0)
+    raise ValueError(v)
+
+
+def url_start(url):
+    """The start time written into a video link (?t=1h2m3s, &t=754, &start=754, #t=754), or None."""
+    m = re.search(r"[?&#](?:t|start|time_continue)=([0-9hms:.]+)", url or "", re.I)
+    if not m:
+        return None
+    try:
+        return parse_clock(m.group(1))
+    except ValueError:
+        return None
+
+
+def video_fields(b, cur=None):
+    """Clean the "one video" part of a campaign form. -> dict of the fields given (video_url, video_from, video_to).
+    Raises ValueError with a message for the person."""
+    import monitor
+    cur = cur or {}
+    out = {}
+    if "video_url" in b:
+        url = str(b.get("video_url") or "").strip()[:400]
+        if url and not url.startswith(("http://", "https://")):
+            raise ValueError("The video link should start with https://")
+        if url and not monitor.video_key(url):
+            raise ValueError("That link isn't one video. Paste the link of the video itself "
+                             "(a YouTube video, a Twitch VOD or a Kick video), not the channel.")
+        out["video_url"] = url
+    for k in ("video_from", "video_to"):
+        if k in b:
+            try:
+                out[k] = parse_clock(b.get(k))
+            except ValueError:
+                raise ValueError("Write times like 1:02:30 (hours:minutes:seconds) or 45:10.")
+    url = out.get("video_url", cur.get("video_url")) or ""
+    if url and "video_url" in out:
+        given = out["video_from"] if "video_from" in out else cur.get("video_from")
+        if given is None:
+            out["video_from"] = url_start(url)   # a link copied "at current time" sets where to start
+    t0 = out.get("video_from", cur.get("video_from"))
+    t1 = out.get("video_to", cur.get("video_to"))
+    if t0 is not None and t1 is not None and t1 - t0 < MIN_WINDOW:
+        raise ValueError(f"The time window must be at least {MIN_WINDOW} seconds long (the end comes after the start).")
+    return out
+
+
+def video_window(camp):
+    """(start, end) in seconds for the campaign's video. 0 = from the beginning / to the end."""
+    return float(camp.get("video_from") or 0), float(camp.get("video_to") or 0)
+
+
+def _same_window(p, t0, t1):
+    o = _j(p.get("options")) or {}
+    return abs(float(o.get("range_start") or 0) - t0) < 1 and abs(float(o.get("range_end") or 0) - t1) < 1
+
+
+def start_video(camp):
+    """Clip the campaign's chosen video, only between its start and end times, with the campaign's rules.
+    The release date doesn't matter here (the 16 December cut-off is for automatic tracking; this video is your pick),
+    and only the chosen window is scanned and fetched, never the whole video. Same quality bar and clips-per-video
+    limit as everything else. Runs once per video + window: saving the campaign again doesn't redo it.
+    -> {"project_id", "started": bool} or None when the campaign has no video."""
+    import monitor
+    import pipeline
+    import rules
+    url = (camp.get("video_url") or "").strip()
+    if not url or camp.get("active") == 0:
+        return None
+    t0, t1 = video_window(camp)
+    uid = camp["user_id"]
+    key = monitor.video_key(url)
+    with monitor.queue_lock:
+        for p in db.q("SELECT * FROM projects WHERE user_id=? AND kind='url' ORDER BY id DESC", (uid,)):
+            if monitor.video_key(p["source"]) != key:
+                continue
+            if p["id"] == camp.get("video_project_id") and _same_window(p, t0, t1):
+                return {"project_id": p["id"], "started": False}
+            if _same_window(p, t0, t1) and p["campaign_id"] in (None, camp["id"]):
+                # already clipped (or being clipped) with this exact window: it becomes the campaign's
+                db.update("projects", p["id"], campaign_id=camp["id"])
+                db.update("campaigns", camp["id"], video_project_id=p["id"])
+                return {"project_id": p["id"], "started": False}
+        prof = db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (camp.get("profile_id"), uid), one=True) \
+            if camp.get("profile_id") else None
+        ctx = {"user_id": uid, "creator": None, "campaign": camp, "campaign_id": camp["id"], "profile": prof,
+               "profile_id": (prof or {}).get("id"), "extra": ""}
+        opts = rules.project_options(uid, ctx, base={"range_start": t0, "range_end": t1,
+                                                     "campaign_video": True})
+        title = (camp.get("name") or "Campaign") + " video"
+        pid = db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, "
+                   "campaign_id, profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (uid, title, url, "url", "queued", 0, "Waiting to start…", json.dumps(opts), time.time(),
+                    camp["id"], ctx["profile_id"]))
+        db.update("campaigns", camp["id"], video_project_id=pid)
+    pipeline.submit(pipeline.run_project, pid, prio=1)       # your pick goes ahead of automatic finds
+    return {"project_id": pid, "started": True}
+
+
+def one_video(campaign_id, user_id):
+    """True when this campaign is about one chosen video, so its creators' other videos aren't clipped for it."""
+    if not campaign_id:
+        return False
+    c = db.q("SELECT video_url FROM campaigns WHERE id=? AND user_id=?", (campaign_id, user_id), one=True)
+    return bool(c and (c.get("video_url") or "").strip())
