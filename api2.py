@@ -72,6 +72,7 @@ def creator_json(c):
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
                              "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
     out["link_import"] = True          # footage is always fetched from the creator's link
+    out["track"] = c.get("track") if c.get("track") in monitor.TRACK else None
     out["posts"] = c.get("posts") or (None if c["platform"] == "youtube" else "streams")
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
@@ -170,6 +171,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             f["instructions"] = str(b["instructions"])[:2000]
         if "clip_profile" in b:
             f["clip_profile"] = _clip_profile(b["clip_profile"])
+        if "track" in b:
+            f["track"] = b["track"] if b["track"] in monitor.TRACK else None
         for key, table, what in (("campaign_id", "campaigns", "campaign"), ("profile_id", "profiles", "instruction profile"),
                                  ("watermark_id", "watermarks", "watermark")):
             if key in b:

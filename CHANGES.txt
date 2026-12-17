@@ -1,3 +1,8 @@
+2026-12-17 03 - Choose whether to clip a YouTube creator's streams, videos or both.
+- Each YouTube creator now has a "What to clip" picker on their card in Creator Management: "Streams + videos" (the default), "Only live streams" or "Only uploaded videos". It saves as soon as you pick.
+- With "Only live streams", their uploaded videos are ignored (and the other way round). Anything of the wrong kind that was already found but not started is left alone.
+- The chip next to the name still shows what the channel actually posts.
+
 2026-12-17 02 - A campaign can now be about one specific video, and just part of it.
 - In Campaign Manager, each campaign has a new switch: "Every new video from its creators" (as before) or "One specific video".
 - Pick "One specific video", paste the video's link (YouTube, Twitch VOD or Kick), and optionally a From and To time (like 1:02:30). Leave them empty for the whole video. A link copied "at current time" fills in From by itself.

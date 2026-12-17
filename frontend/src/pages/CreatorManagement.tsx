@@ -30,6 +30,14 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
           <Muted className="mt-1">Checked {ago(c.last_check)}{c.status === 'active' && c.next_scan ? ` · next ${when(c.next_scan)} Perth time` : ''}{c.processed ? ` · ${c.processed} processed` : ''}</Muted>
           {c.last_status === 'error' && <p className="mt-1 text-[13px] text-red-300">{c.last_error || 'The last check failed.'}{c.fails ? ` Retrying automatically (attempt ${c.fails}).` : ''}</p>}
           <p className="mt-1 text-[12px] text-zinc-500" title={c.automation.how}>{c.automation.label}: {c.automation.how}</p>
+          {c.platform === 'youtube' && (
+            <label className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-zinc-300">What to clip
+              <select className="rounded-md border border-ink-600 bg-ink-800 px-2 py-1 text-[13px] text-zinc-100" value={c.track || ''}
+                onChange={e => patch({ track: e.target.value || null }, e.target.value === 'streams' ? 'Only live streams will be clipped' : e.target.value === 'videos' ? 'Only uploaded videos will be clipped' : 'Streams and videos will be clipped')}>
+                <option value="">Streams + videos</option><option value="streams">Only live streams</option><option value="videos">Only uploaded videos</option>
+              </select>
+            </label>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" busy={busy} onClick={async () => { setBusy(true); await api(`/api/creators/${c.id}/scan`, { method: 'POST' }); toast('Checking now…'); setTimeout(() => { setBusy(false); reload(); }, 1500); }}><RefreshCw className="size-3.5" />Check now</Button>

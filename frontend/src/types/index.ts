@@ -20,7 +20,7 @@ export interface Creator {
   last_ok: number | null; last_status: string | null; last_error: string | null; fails: number; next_retry: number | null;
   verified: number; automation: { label: string; level: string; how: string }; latest: Stream | null;
   processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
-  posts: 'streams' | 'videos' | 'both' | null;
+  posts: 'streams' | 'videos' | 'both' | null; track: 'streams' | 'videos' | null;
 }
 
 export interface CaptionOption { text: string; kind?: string; top?: boolean; best?: boolean }
