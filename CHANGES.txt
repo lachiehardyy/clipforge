@@ -1,3 +1,8 @@
+2026-12-17 05 - ClipForge no longer fails to open right after an update.
+- If you open ClipForge while it is still starting (for example straight after an update) or busy with heavy AI work, it now waits for it (up to 3 minutes) and opens the page, instead of saying "ClipForge did not start".
+- Opening ClipForge again while it is already running never starts a second copy any more. Second copies used to fight over your clips database and make everything slower.
+- If the database is busy for a moment, ClipForge waits for it instead of stopping with "database is locked".
+
 2026-12-17 04 - Choose exactly which creators and campaigns get each watermark.
 - Each watermark (Campaign Manager > Watermarks) now has an "Apply to" box with a tick list of your creators and your campaigns.
 - Only clips from the creators and campaigns you tick get that watermark. Everything else stays clean. A watermark with nothing ticked isn't put on anything.
