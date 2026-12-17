@@ -109,8 +109,28 @@ function CampaignEditor({ c, L, creators, reload }: { c: Campaign | null; L: Loo
   );
 }
 
-function WatermarkEditor({ w, reload }: { w: Watermark | null; reload: () => void }) {
+function WatermarkTargets({ L, creators, w, cr, setCr, ca, setCa }: { L: Lookups; creators: Creator[]; w: Watermark | null; cr: number[]; setCr: (v: number[]) => void; ca: number[]; setCa: (v: number[]) => void }) {
+  const other = (id: number | null | undefined) => id && id !== w?.id ? L.watermarks.find(x => x.id === id)?.name : undefined;
+  const flip = (list: number[], set: (v: number[]) => void, id: number) => (on: boolean) => set(on ? [...list, id] : list.filter(x => x !== id));
+  const swap = (n?: string) => n ? <span className="text-zinc-500"> (has "{n}" now, ticking swaps it)</span> : null;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-ink-700 p-3">
+      <div className="text-[13px] font-medium text-white">Apply to</div>
+      <Muted>Only clips from the creators and campaigns ticked here get this watermark. Everything else stays clean. Leave all unticked to keep it switched off until you choose.</Muted>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="flex flex-col gap-1.5"><div className="text-[12px] uppercase tracking-wide text-zinc-500">Creators</div>
+          {creators.length ? creators.map(c => <Check key={c.id} checked={cr.includes(c.id)} onChange={flip(cr, setCr, c.id)}>{c.name}{swap(other(c.watermark_id))}</Check>) : <Muted>No creators yet.</Muted>}</div>
+        <div className="flex flex-col gap-1.5"><div className="text-[12px] uppercase tracking-wide text-zinc-500">Campaigns (every creator and video in it)</div>
+          {L.campaigns.length ? L.campaigns.map(c => <Check key={c.id} checked={ca.includes(c.id)} onChange={flip(ca, setCa, c.id)}>{c.name}{swap(other(c.watermark_id))}</Check>) : <Muted>No campaigns yet.</Muted>}</div>
+      </div>
+      <Muted>A single clip can still switch its watermark on or off in the Clip Editor.</Muted>
+    </div>
+  );
+}
+
+function WatermarkEditor({ w, L, creators, reload }: { w: Watermark | null; L: Lookups; creators: Creator[]; reload: () => void }) {
   const toast = useToast();
+  const [cr, setCr] = useState<number[]>(w?.creator_ids || []), [ca, setCa] = useState<number[]>(w?.campaign_ids || []);
   const [kind, setKind] = useState<'image' | 'text'>(w?.kind || 'image');
   const [name, setName] = useState(w?.name || ''), [text, setText] = useState(w?.text || ''), [file, setFile] = useState<File | null>(null);
   const [st, setSt] = useState({ size: w?.size ?? 0.25, opacity: w?.opacity ?? 0.8, pos: w?.pos ?? 'tr', start: w?.start ?? 0, duration: w?.duration ?? 0 });
@@ -129,6 +149,7 @@ function WatermarkEditor({ w, reload }: { w: Watermark | null; reload: () => voi
         </div>
         <div className="flex flex-col gap-3"><Field label="Position"><PosPicker value={st.pos} onPick={pos => setSt({ ...st, pos })} /></Field>{w && <img src={`/media/watermark/${w.id}?v=${w.size}${w.pos}`} alt="Watermark preview" className="max-h-24 max-w-48 rounded bg-[repeating-conic-gradient(#333_0_25%,#222_0_50%)] bg-[length:16px_16px] p-2" />}</div>
       </div>
+      <WatermarkTargets L={L} creators={creators} w={w} cr={cr} setCr={setCr} ca={ca} setCa={setCa} />
       {w && <Check checked={enabled} onChange={setEnabled}>Enabled (switch off to stop it appearing on new renders)</Check>}
       <ErrorText>{err}</ErrorText>
       <div className="flex gap-2"><Button variant="primary" onClick={async () => {
@@ -137,9 +158,10 @@ function WatermarkEditor({ w, reload }: { w: Watermark | null; reload: () => voi
           if (!w) {
             const fd = new FormData(); fd.append('name', name); fd.append('kind', kind); fd.append('text', text);
             Object.entries(st).forEach(([k, v]) => fd.append(k, String(v)));
+            fd.append('creator_ids', cr.join(',')); fd.append('campaign_ids', ca.join(','));
             if (kind === 'image') { if (!file) throw new Error('Choose a PNG file.'); fd.append('file', file); }
             const r = await fetch('/api/watermarks', { method: 'POST', body: fd }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Could not save.');
-          } else await api('/api/watermarks/' + w.id, { method: 'PATCH', body: { name, text, ...st, enabled } });
+          } else await api('/api/watermarks/' + w.id, { method: 'PATCH', body: { name, text, ...st, enabled, creator_ids: cr, campaign_ids: ca } });
           toast('Saved'); reload();
         } catch (ex) { setErr((ex as Error).message); }
       }}>{w ? 'Save watermark' : 'Add watermark'}</Button>
@@ -170,8 +192,8 @@ export default function Campaigns() {
         <ProfileLibrary embedded />
       </div>}
       {tab === 'watermarks' && <div className="flex flex-col gap-3">
-        <Card><Collapse open={!L.data.watermarks.length} title="New watermark"><WatermarkEditor w={null} reload={reload} /></Collapse></Card>
-        {L.data.watermarks.map(w => <Card key={w.id}><Collapse title={<span className="flex items-center gap-2"><span className="text-[15px] text-white">{w.name}</span><Chip>{w.kind === 'text' ? 'Text' : 'Image'}</Chip>{!w.enabled && <Chip tone="warn">disabled</Chip>}</span>}><WatermarkEditor w={w} reload={reload} /></Collapse></Card>)}
+        <Card><Collapse open={!L.data.watermarks.length} title="New watermark"><WatermarkEditor w={null} L={L.data} creators={creators.data} reload={reload} /></Collapse></Card>
+        {L.data.watermarks.map(w => <Card key={w.id}><Collapse title={<span className="flex items-center gap-2"><span className="text-[15px] text-white">{w.name}</span><Chip>{w.kind === 'text' ? 'Text' : 'Image'}</Chip>{!w.enabled && <Chip tone="warn">disabled</Chip>}<Chip tone={w.used_by ? 'brand' : undefined}>{w.used_by ? [...w.creator_ids.map(i => creators.data!.find(c => c.id === i)?.name), ...w.campaign_ids.map(i => L.data!.campaigns.find(c => c.id === i)?.name)].filter(Boolean).join(', ') : 'not applied to anyone'}</Chip></span>}><WatermarkEditor w={w} L={L.data!} creators={creators.data!} reload={reload} /></Collapse></Card>)}
       </div>}
     </>
   );

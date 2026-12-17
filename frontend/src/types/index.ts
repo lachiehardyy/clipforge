@@ -68,7 +68,7 @@ export interface Campaign {
 }
 
 export interface Profile { id: number; name: string; instructions: string; avoid: string; priorities: Record<string, number>; used_by: number }
-export interface Watermark { id: number; name: string; kind: 'image' | 'text'; text: string; size: number; pos: string; opacity: number; start: number; duration: number; enabled: number; used_by: number }
+export interface Watermark { id: number; name: string; kind: 'image' | 'text'; text: string; size: number; pos: string; opacity: number; start: number; duration: number; enabled: number; used_by: number; creator_ids: number[]; campaign_ids: number[] }
 
 export interface Lookups { campaigns: Campaign[]; profiles: Profile[]; priorityKeys: Record<string, string>; watermarks: Watermark[]; clipProfiles: ClipProfile[] }
 

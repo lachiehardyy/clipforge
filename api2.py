@@ -547,9 +547,34 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     # ------------------------------------------------------------------ watermarks
     def wm_json(w):
         out = {k: w[k] for k in ("id", "name", "kind", "text", "size", "pos", "opacity", "start", "duration", "enabled")}
-        out["used_by"] = db.q("SELECT COUNT(*) AS n FROM creators WHERE watermark_id=?", (w["id"],), one=True)["n"] + \
-            db.q("SELECT COUNT(*) AS n FROM campaigns WHERE watermark_id=?", (w["id"],), one=True)["n"]
+        out["creator_ids"] = [r["id"] for r in db.q("SELECT id FROM creators WHERE watermark_id=? ORDER BY id", (w["id"],))]
+        out["campaign_ids"] = [r["id"] for r in db.q("SELECT id FROM campaigns WHERE watermark_id=? ORDER BY id", (w["id"],))]
+        out["used_by"] = len(out["creator_ids"]) + len(out["campaign_ids"])
         return out
+
+    def _ids(v):
+        """A list of ids from a JSON list or a '1,2,3' form value. None means 'not sent' (leave as is)."""
+        if v is None:
+            return None
+        if isinstance(v, str):
+            v = [x for x in v.split(",") if x.strip()]
+        out = []
+        for x in v if isinstance(v, (list, tuple)) else []:
+            try:
+                out.append(int(x))
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    def _wm_targets(wid, user, creator_ids, campaign_ids):
+        """Put this watermark on exactly the creators and campaigns picked (each holds one watermark),
+        and take it off any others. Clips from everyone else get no watermark from it."""
+        for table, ids in (("creators", creator_ids), ("campaigns", campaign_ids)):
+            if ids is None:
+                continue
+            db.x(f"UPDATE {table} SET watermark_id=NULL WHERE watermark_id=? AND user_id=?", (wid, user["id"]))
+            for i in ids:
+                db.x(f"UPDATE {table} SET watermark_id=? WHERE id=? AND user_id=?", (wid, i, user["id"]))
 
     def _wm_fields(b):
         f = {"size": _num(b.get("size"), 0.05, 0.9, 0.25), "opacity": _num(b.get("opacity"), 0.05, 1.0, 0.8),
@@ -567,6 +592,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     async def add_watermark(name: str = Form(""), kind: str = Form("image"), text: str = Form(""),
                             size: str = Form("0.25"), pos: str = Form("tr"), opacity: str = Form("0.8"),
                             start: str = Form("0"), duration: str = Form("0"), file: UploadFile = File(None),
+                            creator_ids: str = Form(None), campaign_ids: str = Form(None),
                             user=Depends(current_user)):
         name = name.strip()[:80]
         if not name:
@@ -602,6 +628,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             rel = f"watermarks/wm_{wid}.png"
             im.save(DATA / rel)
             db.update("watermarks", wid, file=rel)
+        _wm_targets(wid, user, _ids(creator_ids), _ids(campaign_ids))
         return wm_json(db.q("SELECT * FROM watermarks WHERE id=?", (wid,), one=True))
 
     @app.patch("/api/watermarks/{wid}")
@@ -620,6 +647,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 raise HTTPException(400, "Type the watermark text.")
             f["text"] = t
         db.update("watermarks", wid, **f)
+        _wm_targets(wid, user, _ids(b.get("creator_ids")), _ids(b.get("campaign_ids")))
         return wm_json(db.q("SELECT * FROM watermarks WHERE id=?", (wid,), one=True))
 
     @app.delete("/api/watermarks/{wid}")
