@@ -155,6 +155,11 @@ def _m15_campaign_video():
                             ("video_project_id", "INTEGER")))
 
 
+def _m16_track():
+    """Per creator: clip only their live streams, only their uploaded videos, or both (blank = both, the default)."""
+    _add_cols("creators", (("track", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -167,7 +172,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (12, "hand trims and wide previews", _m12_trims),
               (13, "top clips posted to YouTube Shorts by themselves", _m13_top_autopost),
               (14, "clip uploaded videos as well as streams", _m14_uploads),
-              (15, "campaigns about one chosen video", _m15_campaign_video)]
+              (15, "campaigns about one chosen video", _m15_campaign_video),
+              (16, "pick streams, videos or both per creator", _m16_track)]
 
 
 def migrate():

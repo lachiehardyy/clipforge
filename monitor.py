@@ -387,6 +387,15 @@ def youtube_items(creator, st):
     return out, live, info or {"channel_id": creator.get("channel_id"), "name": None}
 
 
+TRACK = ("streams", "videos")        # creators.track: only that kind is clipped; blank = streams and videos
+
+
+def wanted(creator, kind):
+    """True if this creator's "What to clip" setting allows a found item of this kind ('stream' or 'video')."""
+    t = creator.get("track") or ""
+    return t not in TRACK or (kind or "stream") == t[:-1]
+
+
 def posts_kind(items, before=None):
     """What a channel puts out, from what was just listed: 'streams', 'videos' or 'both'. Kept as it was when the
     listing is empty (a quiet week says nothing new)."""
@@ -569,7 +578,7 @@ def scan_creator(cid, manual=False):
             fields["name"] = info["name"]
         db.update("creators", cid, **fields)
         c = db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True)
-        rows = [_upsert(c, it) for it in items]
+        rows = [_upsert(c, it) for it in items if wanted(c, it.get("kind"))]
         queued = []
         import campaigns
         if campaigns.one_video(c["campaign_id"], c["user_id"]):
@@ -653,7 +662,8 @@ def queue_found(user_id=None):
     for a button press. Streams you deleted the clips of ("skipped"), live/upcoming ones, short ones and ones already
     started are left alone. Oldest first; the daily clip limit (Settings) still applies. Returns the new project ids."""
     q = ("SELECT s.* FROM streams s JOIN creators c ON c.id=s.creator_id WHERE c.status='active' AND s.state='replay' "
-         "AND s.project_id IS NULL AND s.status IN ('found','waiting_permission','import_off')")
+         "AND s.project_id IS NULL AND s.status IN ('found','waiting_permission','import_off') "
+         "AND (c.track IS NULL OR c.track NOT IN ('streams','videos') OR (c.track='streams') = (COALESCE(s.kind,'stream')='stream'))")
     rows = db.q(q + (" AND s.user_id=?" if user_id else "") + " ORDER BY COALESCE(s.started, s.found)",
                 (user_id,) if user_id else ())
     import campaigns
