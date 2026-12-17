@@ -49,8 +49,10 @@ def _num(v, lo, hi, default):
 
 
 def stream_json(s):
-    return {k: s[k] for k in ("id", "title", "url", "started", "duration", "state", "status", "project_id", "error",
-                              "attempts", "next_try", "platform")}
+    out = {k: s[k] for k in ("id", "title", "url", "started", "duration", "state", "status", "project_id", "error",
+                             "attempts", "next_try", "platform")}
+    out["kind"] = s.get("kind") or "stream"
+    return out
 
 
 def _clip_profile(v):
@@ -70,6 +72,7 @@ def creator_json(c):
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
                              "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
     out["link_import"] = True          # footage is always fetched from the creator's link
+    out["posts"] = c.get("posts") or (None if c["platform"] == "youtube" else "streams")
     out["automation"] = monitor.AUTOMATION[c["platform"]]
     out["latest"] = stream_json(latest) if latest else None
     out["processed"] = n_done

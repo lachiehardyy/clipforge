@@ -69,7 +69,7 @@ def _yt_get(path, params, auth):
 
 
 def youtube(creator, st, user_id):
-    """-> (items, live_now, info) or None. Items are past and current live streams, newest first."""
+    """-> (items, live_now, info) or None. Items are past and current live streams and ordinary uploads, newest first."""
     auth = _yt_auth(user_id, st)
     if not auth:
         return None
@@ -86,10 +86,15 @@ def youtube(creator, st, user_id):
     if ids:
         vids = _yt_get("videos", {"part": "snippet,contentDetails,liveStreamingDetails", "id": ",".join(ids)}, auth)
         for v in vids.get("items") or []:
-            lsd = v.get("liveStreamingDetails")
-            if not lsd:
-                continue                       # an ordinary upload, not a stream
+            lsd = v.get("liveStreamingDetails") or {}
             state = v["snippet"].get("liveBroadcastContent")
+            if not lsd:                        # an ordinary upload (podcasts, vlogs): clipped just like a finished stream
+                items.append({"ext_id": v["id"], "url": f"https://www.youtube.com/watch?v={v['id']}",
+                              "title": v["snippet"].get("title") or "Untitled video",
+                              "started": _iso(v["snippet"].get("publishedAt")),
+                              "duration": _iso_dur(v["contentDetails"].get("duration")), "state": "replay",
+                              "kind": "video"})
+                continue
             if state == "live":
                 live = True
                 st_ = "live"
@@ -100,7 +105,8 @@ def youtube(creator, st, user_id):
             items.append({"ext_id": v["id"], "url": f"https://www.youtube.com/watch?v={v['id']}",
                           "title": v["snippet"].get("title") or "Untitled stream",
                           "started": _iso(lsd.get("actualStartTime") or lsd.get("scheduledStartTime") or v["snippet"].get("publishedAt")),
-                          "duration": _iso_dur(v["contentDetails"].get("duration")) if st_ == "replay" else None, "state": st_})
+                          "duration": _iso_dur(v["contentDetails"].get("duration")) if st_ == "replay" else None, "state": st_,
+                          "kind": "stream"})
     items.sort(key=lambda i: i["started"] or 0, reverse=True)
     return items, live, {"channel_id": ch["id"], "name": ch["snippet"].get("title"), "via": "YouTube Data API"}
 

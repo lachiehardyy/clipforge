@@ -11,8 +11,13 @@ export function creatorStatus(c: Creator) {
   if (c.busy || c.last_status === 'checking') return <Chip tone="warn">Checking…</Chip>;
   if (c.last_status === 'error') return <Chip tone="bad" title={c.last_error || ''}>Connection problem</Chip>;
   if (c.last_status === 'live') return <Chip tone="bad"><span className="size-1.5 animate-pulse rounded-full bg-red-400" />Live</Chip>;
-  if (c.last_status === 'ok') return <Chip tone="ok">Offline · monitoring</Chip>;
+  if (c.last_status === 'ok') return <Chip tone="ok">{c.posts === 'videos' ? 'Watching for new uploads' : 'Offline · monitoring'}</Chip>;
   return <Chip>Waiting for first check</Chip>;
+}
+/** What ClipForge worked out this channel posts: live streams, uploaded videos, or both. It clips whichever it is. */
+export function postsChip(c: Creator) {
+  const t = c.posts ? { streams: 'Live streams', videos: 'Uploads videos', both: 'Streams + videos' }[c.posts] : null;
+  return t ? <Chip title="ClipForge checks both live streams and uploaded videos and clips whichever this channel posts.">{t}</Chip> : null;
 }
 export function streamStatus(s: Stream) {
   const m: Record<string, [string, 'ok' | 'warn' | 'bad' | undefined]> = {
@@ -38,7 +43,7 @@ export function StreamRow({ s, onAction, showCreator }: { s: Stream; onAction: (
     <div className="flex flex-wrap items-center gap-3 py-2.5 text-[13px]">
       <div className="min-w-0 flex-1">
         <a href={s.url} target="_blank" rel="noopener" className="block truncate font-medium text-zinc-100 hover:text-brand-300">{s.title}</a>
-        <span className="text-zinc-500">{[showCreator ? s.creator : null, when(s.started), lenText(s.duration), s.state === 'live' ? 'live now' : s.state === 'upcoming' ? 'upcoming' : null].filter(Boolean).join(' · ')}</span>
+        <span className="text-zinc-500">{[showCreator ? s.creator : null, when(s.started), lenText(s.duration), s.state === 'live' ? 'live now' : s.state === 'upcoming' ? 'upcoming' : s.kind === 'video' ? 'uploaded video' : null].filter(Boolean).join(' · ')}</span>
       </div>
       {streamStatus(s)}
       {s.project_id && <Link to={'/p/' + s.project_id} className="text-brand-300 hover:underline">Open clips</Link>}

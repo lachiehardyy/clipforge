@@ -15,7 +15,7 @@ def test_no_credentials_means_fall_back():
     assert scout.kick({"handle": "x"}, {}) is None
 
 
-def test_youtube_lists_only_streams(monkeypatch):
+def test_youtube_lists_streams_and_uploads(monkeypatch):
     calls = []
 
     def get(url, params=None, headers=None, timeout=None):
@@ -35,7 +35,9 @@ def test_youtube_lists_only_streams(monkeypatch):
     monkeypatch.setattr(scout.requests, "get", get)
     items, live, info = scout.youtube({"handle": "somecreator"}, {"yt_api_key": "K"}, 1)
     assert live is True and info["channel_id"] == "UC1"
-    assert [i["ext_id"] for i in items] == ["a", "b"]
+    assert [i["ext_id"] for i in items] == ["a", "b", "c"]          # uploads count too (podcasters never stream)
+    assert [i["kind"] for i in items] == ["stream", "stream", "video"]
+    assert items[2]["state"] == "replay" and items[2]["duration"] == 30   # too short: the minimum length drops it later
     assert items[1]["state"] == "replay" and items[1]["duration"] == 2 * 3600 + 3 * 60 + 4
     assert calls == ["channels", "playlistItems", "videos"]          # about 3 quota units
 
