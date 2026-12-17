@@ -23,7 +23,7 @@ import scout
 PERTH = ZoneInfo("Australia/Perth")
 PLATFORMS = ("youtube", "twitch", "kick")
 AUTOMATION = {      # what the app can really do per platform (shown in the UI, never overstated)
-    "youtube": {"level": "auto", "label": "Automatic", "how": "Streams tab + yt-dlp download"},
+    "youtube": {"level": "auto", "label": "Automatic", "how": "Streams and Videos tabs (finds live streams and uploaded videos)"},
     "twitch": {"level": "auto", "label": "Automatic (public replays)",
                "how": "Official API lists broadcasts (needs a free Client ID/Secret); yt-dlp downloads public replays"},
     "kick": {"level": "best", "label": "Best effort",
@@ -306,16 +306,7 @@ def list_streams(creator, st):
         pl, ents = ytdlp_list(url + "/videos", 6)
         info = {"channel_id": pl.get("id") or creator.get("channel_id"), "name": pl.get("uploader") or pl.get("title")}
     else:
-        try:              # official YouTube Data API when you connected YouTube or added an API key
-            got = scout.youtube(creator, st, creator.get("user_id"))
-            if got:
-                return got
-        except Exception:
-            traceback.print_exc()
-        pl, ents = ytdlp_list(url.rstrip("/") + "/streams", 6)
-        live = None
-        info = {"channel_id": pl.get("channel_id") or pl.get("id") or creator.get("channel_id"),
-                "name": pl.get("channel") or pl.get("uploader") or pl.get("title")}
+        return youtube_items(creator, st)
     items = []
     for e in ents[:4]:                         # full details only for the newest few (timestamps, length, live state)
         link = e.get("url") or e.get("webpage_url") or ""
@@ -323,13 +314,86 @@ def list_streams(creator, st):
             items.append(_norm(ytdlp_info(link), link))
         except Exception:
             items.append(_norm(e, link))
-    if plat == "youtube":
-        live = any(i["state"] == "live" for i in items)
-    elif live and items:
+    if live and items:
         items = items[1:]                      # drop the in-progress broadcast
-    items = [i for i in items if i["ext_id"] and i["url"]]
+    items = [dict(i, kind="stream") for i in items if i["ext_id"] and i["url"]]
     items.sort(key=lambda i: i["started"] or 0, reverse=True)
     return items, live, info
+
+
+def _known(creator):
+    """ext_id -> stream row already saved for this creator, so a scan doesn't look up the same finished video again."""
+    if not creator.get("id"):
+        return {}
+    return {r["ext_id"]: r for r in db.q("SELECT ext_id, url, title, started, duration, state, kind FROM streams "
+                                         "WHERE creator_id=?", (creator["id"],))}
+
+
+def _tab(url, tab, n=6):
+    """Newest entries of one tab of a YouTube channel ('streams' or 'videos'). A channel that has never streamed has no
+    Streams tab (and one that only streams may have no Videos tab): that is an empty list, not a failed check."""
+    try:
+        return ytdlp_list(url.rstrip("/") + "/" + tab, n)
+    except Exception as e:
+        low = str(e).lower()
+        if any(k in low for k in ("does not have a", "not currently live")):
+            return {}, []
+        raise
+
+
+def youtube_items(creator, st):
+    """A YouTube channel's past live streams AND its ordinary uploads (podcasters like Theo Von never stream, they
+    upload full episodes). Both tabs are read on every check, so ClipForge works out by itself what each channel posts
+    and clips whichever it is. Shorts are left out (they live on their own tab and are far below the minimum length)."""
+    try:              # official YouTube Data API when you connected YouTube or added an API key
+        got = scout.youtube(creator, st, creator.get("user_id"))
+        if got:
+            return got
+    except Exception:
+        traceback.print_exc()
+    url = creator["url"]
+    known = _known(creator)
+    items, info, errors = [], {}, []
+    for tab, kind in (("streams", "stream"), ("videos", "video")):
+        try:
+            pl, ents = _tab(url, tab)
+        except Exception as e:
+            errors.append(e)
+            continue
+        if pl and not info:
+            info = {"channel_id": pl.get("channel_id") or pl.get("id") or creator.get("channel_id"),
+                    "name": pl.get("channel") or pl.get("uploader") or pl.get("title")}
+        for e in ents[:4]:                     # full details only for the newest few (timestamps, length, live state)
+            link = e.get("url") or e.get("webpage_url") or ""
+            k = known.get(str(e.get("id") or ""))
+            if k and k["state"] == "replay" and k["duration"] and k["started"]:
+                it = {"ext_id": k["ext_id"], "url": k["url"], "title": k["title"], "started": k["started"],
+                      "duration": k["duration"], "state": "replay"}       # finished and already known: no look-up
+            else:
+                try:
+                    it = _norm(ytdlp_info(link), link)
+                except Exception:
+                    it = _norm(e, link)
+            items.append(dict(it, kind=kind))
+    if errors and len(errors) == 2:
+        raise errors[0]
+    seen, out = set(), []
+    for i in items:                            # a finished stream can show on both tabs: keep it once, as a stream
+        if i["ext_id"] and i["url"] and i["ext_id"] not in seen:
+            seen.add(i["ext_id"])
+            out.append(i)
+    live = any(i["state"] == "live" for i in out)
+    out.sort(key=lambda i: i["started"] or 0, reverse=True)
+    return out, live, info or {"channel_id": creator.get("channel_id"), "name": None}
+
+
+def posts_kind(items, before=None):
+    """What a channel puts out, from what was just listed: 'streams', 'videos' or 'both'. Kept as it was when the
+    listing is empty (a quiet week says nothing new)."""
+    kinds = {i.get("kind") or "stream" for i in items}
+    if not kinds:
+        return before
+    return {frozenset({"stream"}): "streams", frozenset({"video"}): "videos"}.get(frozenset(kinds), "both")
 
 
 def identify(plat, handle, url, st):
@@ -339,7 +403,12 @@ def identify(plat, handle, url, st):
             got = twitch_api({"handle": handle, "platform": plat, "url": url}, st)
             if got:
                 return got[2], None
-        pl, _ = ytdlp_list(url + ("/streams" if plat == "youtube" else "/videos"), 1)
+        if plat == "youtube":
+            pl, _ = _tab(url, "videos", 1)
+            if not pl:
+                pl, _ = _tab(url, "streams", 1)
+        else:
+            pl, _ = ytdlp_list(url + "/videos", 1)
         return {"channel_id": pl.get("channel_id") or pl.get("id"),
                 "name": pl.get("channel") or pl.get("uploader") or pl.get("title")}, None
     except Exception as e:
@@ -378,16 +447,17 @@ def _upsert(creator, it):
             state = "replay"             # a Kick video with a length is a past broadcast (Kick lists no others)
         fields = {"title": it["title"] if not it["title"].startswith("kick-vod video #") else row["title"],
                   "duration": it["duration"] or row["duration"], "state": state,
-                  "started": it["started"] or row["started"], "url": clean_url(it["url"]) or row["url"]}
+                  "started": it["started"] or row["started"], "url": clean_url(it["url"]) or row["url"],
+                  "kind": it.get("kind") or row.get("kind") or "stream"}
         if row["status"] in ("live_wait", "upcoming") and it["state"] == "replay":
             fields["status"] = "found"
         db.update("streams", row["id"], **fields)
         return db.q("SELECT * FROM streams WHERE id=?", (row["id"],), one=True)
     status = {"live": "live_wait", "upcoming": "upcoming"}.get(it["state"], "found")
     sid = db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, started, duration, state, status, "
-               "found) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               "found, kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                (creator["user_id"], creator["id"], creator["platform"], it["ext_id"], it["url"], it["title"],
-                it["started"], it["duration"], it["state"], status, now()))
+                it["started"], it["duration"], it["state"], status, now(), it.get("kind") or "stream"))
     prior = _project_for(creator["user_id"], creator["platform"], it["ext_id"])
     if prior:        # already processed by hand: record the link, never queue it again
         db.update("streams", sid, project_id=prior["id"],
@@ -490,6 +560,9 @@ def scan_creator(cid, manual=False):
                 notify(c["user_id"], f"{c['name'] or c['handle']} just went live. " +
                        ("ClipForge is watching and will clip standout moments as they happen." if watch else
                         "ClipForge will clip the stream as soon as the replay is up."), "#/creators")
+        kind = posts_kind(items, c.get("posts"))
+        if kind:
+            fields["posts"] = kind
         if info.get("channel_id") and not c["channel_id"]:
             fields["channel_id"] = str(info["channel_id"])
         if info.get("name") and (not c["name"] or c["name"] == c["handle"]):

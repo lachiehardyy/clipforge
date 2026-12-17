@@ -10,7 +10,7 @@ export interface Permission {
 export interface Stream {
   id: number; creator_id?: number; creator?: string; title: string; url: string; started: number | null;
   duration: number | null; state: string; status: string; project_id: number | null; error: string | null;
-  attempts: number; next_try: number | null; platform: string; found?: number;
+  attempts: number; next_try: number | null; platform: string; found?: number; kind?: 'stream' | 'video';
 }
 
 export interface Creator {
@@ -20,6 +20,7 @@ export interface Creator {
   last_ok: number | null; last_status: string | null; last_error: string | null; fails: number; next_retry: number | null;
   verified: number; automation: { label: string; level: string; how: string }; latest: Stream | null;
   processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
+  posts: 'streams' | 'videos' | 'both' | null;
 }
 
 export interface CaptionOption { text: string; kind?: string; top?: boolean; best?: boolean }

@@ -1,3 +1,10 @@
+2026-12-17 01 - Podcasters' uploaded videos are now clipped, not just live streams.
+- Before this, ClipForge only looked at a YouTube channel's live streams. Channels that never stream and just upload (Theo Von, Joe Rogan, Bad Friends) were checked but nothing was ever found.
+- Every check now reads both the channel's live streams and its uploaded videos, and clips whichever it finds. You don't need to set anything per channel.
+- Each creator now shows what ClipForge worked out they post: "Live streams", "Uploads videos" or "Streams + videos". Uploaded videos are marked "uploaded video" in the list.
+- Same rules as streams: only videos from 16 December onwards, at least 20 minutes long (so Shorts and short clips are skipped), the same quality bar and at most 3 clips per video. Videos are never downloaded in full.
+- Twitch and Kick are unchanged (those only have stream replays).
+
 2026-12-16 18 - Your caption brief now writes the hooks and captions.
 - The AI now follows your "Viral caption generator" brief word for word. For every clip it writes 10 different captions (funny, curiosity, relatable, reaction, shocking, drama), picks its top 3 and the single best one.
 - The best one goes on screen at the start of the clip and is the post caption (and what the automatic posting check looks at). The next two are the other caption options.

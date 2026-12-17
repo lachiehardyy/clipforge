@@ -141,6 +141,13 @@ def _m13_top_autopost():
             db.set_setting(r["user_id"], "top_auto_since", now)
 
 
+def _m14_uploads():
+    """Uploaded videos as well as live streams: what each found video is ('stream' or 'video') and what each creator
+    posts ('streams', 'videos' or 'both'), worked out on every check."""
+    _add_cols("streams", (("kind", "TEXT DEFAULT 'stream'"),))
+    _add_cols("creators", (("posts", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -151,7 +158,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (9, "stricter quality bar", _m9_stricter), (10, "watch creators live", _m10_live_watch),
               (11, "submit page per campaign", _m11_submit_page),
               (12, "hand trims and wide previews", _m12_trims),
-              (13, "top clips posted to YouTube Shorts by themselves", _m13_top_autopost)]
+              (13, "top clips posted to YouTube Shorts by themselves", _m13_top_autopost),
+              (14, "clip uploaded videos as well as streams", _m14_uploads)]
 
 
 def migrate():
