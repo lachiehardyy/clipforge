@@ -317,6 +317,29 @@ def register(app, current_user, data_dir):
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @app.put("/api/schedule/{sid}")
+    async def schedule_move(sid: int, request: Request, user=Depends(current_user)):
+        """{at: epoch seconds}: change a waiting clip's posting time."""
+        import postplan
+        b = await request.json()
+        try:
+            postplan.move(user["id"], sid, b.get("at"))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/schedule/{sid}/now")
+    def schedule_now(sid: int, user=Depends(current_user)):
+        import postplan
+        try:
+            return {"ok": True, "job_id": postplan.post_now(user["id"], sid)}
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @app.delete("/api/schedule/{sid}")
     def schedule_cancel(sid: int, user=Depends(current_user)):
         import postplan

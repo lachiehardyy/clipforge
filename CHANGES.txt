@@ -1,3 +1,9 @@
+2026-12-18 02 - Post scheduled clips yourself, change their times, and a fix for sound problems at the start of clips.
+- Each clip in "Scheduled for YouTube Shorts" now has "Post now": it goes up on YouTube Shorts straight away, whatever the time.
+- "Change time" (or tap the time) lets you pick any date and time for a scheduled clip. A time you pick yourself is kept exactly, even outside your posting hours.
+- A clip whose time has come now says why it hasn't gone up yet ("Next in about 5 min (posts stay 15 min apart)", "Going up within a minute", or "Waiting for your posting hours") instead of always "Waiting for your posting hours".
+- Sound at the start of clips: the volume is now measured over the whole clip first and evened out in one steady step, so the opening no longer jumps, dips or blasts. Sound that starts a moment after the picture in a stream recording is padded with silence instead of a noise burst, and every clip fades in over 30 ms so the first frame never pops. Applies to clips rendered from now on (re-render a clip to fix an older one).
+
 2026-12-18 01 - Pick clips and have them posted to your YouTube Shorts at set times. Approved clips can go up by themselves.
 - Review Queue: press "Select clips to schedule", tap the clips you want (or "Tick all" for a stream), then "Schedule to YouTube Shorts" at the bottom. Clip Opportunities has the same button.
 - Before anything is scheduled you see the exact time each clip will go up. Each clip gets its own time from your posting plan: "Clips to post a day", "Post from" and "Post until" (the same times Campaign automation uses). When today's times are used up, the rest go tomorrow.

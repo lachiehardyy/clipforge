@@ -112,3 +112,34 @@ def test_switched_off_approving_does_not_schedule(client):
     uid, ids = _setup(client, n=1, sched_approved="0")
     client.post(f"/api/clips/{ids[0]}/decision", json={"verdict": "approved"})
     assert not db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=?", (ids[0],))
+
+
+def test_change_time_by_hand_and_post_now(client, monkeypatch):
+    launched = []
+    uid, ids = _setup(client, n=3)
+    db.x("UPDATE scheduled_posts SET status='cancelled' WHERE user_id<>?", (uid,))
+    monkeypatch.setattr(publishing, "_launch", lambda *a: launched.append(a) if a[1] == uid else None)
+    postplan.add(uid, ids, "public", _at(8))
+    rows = db.q("SELECT * FROM scheduled_posts WHERE user_id=? ORDER BY at", (uid,))
+    # a past time is refused; a later time outside posting hours is kept and goes up then
+    r = client.put(f"/api/schedule/{rows[0]['id']}", json={"at": time.time() - 3600})
+    assert r.status_code == 400 and "passed" in r.json()["detail"]
+    postplan.move(uid, rows[0]["id"], _at(23), now=_at(8))
+    postplan.sweep(_at(23, 1))
+    assert len(launched) == 1 and launched[0][3]["id"] == rows[0]["clip_id"]
+    # Post now ignores the time and the hours
+    assert client.post(f"/api/schedule/{rows[2]['id']}/now").status_code == 200
+    assert len(launched) == 2
+    assert db.q("SELECT status FROM scheduled_posts WHERE id=?", (rows[2]["id"],), one=True)["status"] == "posting"
+    r = client.post(f"/api/schedule/{rows[2]['id']}/now")
+    assert r.status_code == 400
+    assert client.put(f"/api/schedule/{rows[2]['id']}", json={"at": time.time() + 3600}).status_code == 400
+
+
+def test_waiting_reason_is_explained(client):
+    uid, ids = _setup(client, n=1)
+    postplan.add(uid, ids, "public", _at(8))
+    it = postplan.listing(uid, now=_at(22))["items"][0]
+    assert it["why"] == "Waiting for your posting hours"
+    it = postplan.listing(uid, now=_at(9, 30))["items"][0]
+    assert it["why"] == "Going up within a minute"

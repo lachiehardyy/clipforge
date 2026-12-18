@@ -169,6 +169,11 @@ def _m17_scheduled_posts():
     db.x("CREATE INDEX IF NOT EXISTS idx_sched_user ON scheduled_posts(user_id, status, at)")
 
 
+def _m18_schedule_manual():
+    """A scheduled clip whose time you set by hand goes up then, even outside your posting hours."""
+    _add_cols("scheduled_posts", (("manual", "INTEGER DEFAULT 0"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -183,7 +188,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (14, "clip uploaded videos as well as streams", _m14_uploads),
               (15, "campaigns about one chosen video", _m15_campaign_video),
               (16, "pick streams, videos or both per creator", _m16_track),
-              (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts)]
+              (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts),
+              (18, "set a scheduled clip's time by hand", _m18_schedule_manual)]
 
 
 def migrate():
