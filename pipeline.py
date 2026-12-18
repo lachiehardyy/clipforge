@@ -981,6 +981,19 @@ def creator_niche(creator_id, campaign=None):
     return niche
 
 
+def claude_key_for(ctx):
+    """The Anthropic API key when Claude is set to write hooks, else ''."""
+    try:
+        uid = (ctx or {}).get("user_id")
+        if not uid:
+            first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
+            uid = first and first["id"]
+        st = db.get_settings(uid) if uid else {}
+        return (st.get("anthropic_api_key") or "").strip() if st.get("claude_writer") != "off" else ""
+    except Exception:
+        return ""
+
+
 def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None):
     """The hook burned onto the clip and the post caption, from one read of the clip's transcript."""
     style, key = "", None
@@ -993,7 +1006,8 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     niche = creator_niche((ctx or {}).get("creator_id"), (ctx or {}).get("campaign"))
     try:
         cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key,
-                                creator_niche=niche)
+                                creator_niche=niche, creator=(ctx or {}).get("creator"),
+                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx))
     except Exception:
         traceback.print_exc()
         cap = captions.heuristic(text or "", title or "", profile_key=key, creator_niche=niche)
@@ -1320,7 +1334,7 @@ def _json(v, default=None):
         return default
 
 
-HOOKS_VERSION = "4"     # bump to rewrite the hooks and captions of clips still waiting in the Review Queue
+HOOKS_VERSION = "5"     # 5: names of the streamer/guests, teasing the payoff, Claude when there is a key. Bump to rewrite the hooks and captions of clips still waiting in the Review Queue
 
 
 # While clips already in the Review Queue are being redone (new hooks, captions, re-renders), ClipForge holds off
@@ -1334,15 +1348,29 @@ def _redo_submit(cid):
     submit(render_clip_row, cid, prio=0)
 
 
-def _hooks_want(host, model):
-    """What a finished redo is recorded as: the hook version plus who wrote them (writer model, small model, rules)."""
-    return HOOKS_VERSION + ":" + ("writer" if model == "writer" else "ai" if host else "rules")
+def _hooks_want(host, model, claude=False):
+    """What a finished redo is recorded as: the hook version plus who wrote them (Claude, writer model, small model,
+    rules)."""
+    return HOOKS_VERSION + ":" + ("claude" if claude else "writer" if model == "writer" else "ai" if host else "rules")
+
+
+def _best_hooks(want):
+    """Hook records as good as `want` or better: Claude is the best there is, then the writer model."""
+    best = {want, HOOKS_VERSION + ":claude"}
+    if not want.endswith(":claude"):
+        best.add(HOOKS_VERSION + ":writer")
+    return best
 
 
 def _hooks_done(c, want):
-    """True if this clip already got hooks of this version from this writer (or the writer, the best there is)."""
+    """True if this clip already got hooks of this version from this writer (or a better one)."""
     got = str((_json(c.get("cap"), {}) or {}).get("hooks") or "")
-    return got == want or got == HOOKS_VERSION + ":writer"
+    return got in _best_hooks(want)
+
+
+def _hooks_label(cap):
+    return HOOKS_VERSION + ":" + ("claude" if cap.get("model") == "claude" else "writer" if cap.get("model") == "writer"
+                                  else "ai" if cap.get("writer") in ("ai", "mixed") else "rules")
 
 
 def redo_status():
@@ -1398,9 +1426,9 @@ def refresh_review_hooks(render_ids=()):
             return
         st = db.get_settings(first["id"])
         host, model = localai.pick(st, "writer")
-        want = _hooks_want(host, model)
+        want = _hooks_want(host, model, bool(claude_key_for({"user_id": first["id"]})))
         have = str(st.get("hooks_version") or "")
-        if have == want or have == HOOKS_VERSION + ":writer":
+        if have in _best_hooks(want):
             for cid in render_ids:          # hooks are up to date: just render what was handed over
                 write_captions(cid, force=True)
                 c = db.get_clip(cid)
@@ -1436,9 +1464,8 @@ def refresh_review_hooks(render_ids=()):
                                             None, "", ctx)
                 if old.get("attribution") and not cap.get("attribution"):
                     cap["attribution"] = old["attribution"]
-                cap["hooks"] = HOOKS_VERSION + ":" + ("writer" if cap.get("model") == "writer" else
-                                                      "ai" if cap.get("writer") in ("ai", "mixed") else "rules")
-                if cap["hooks"] != want:
+                cap["hooks"] = _hooks_label(cap)
+                if cap["hooks"] not in _best_hooks(want):
                     all_done = False
                 upd = {"cap": json.dumps(cap)}
                 if cap.get("writer") == "ai":

@@ -65,6 +65,36 @@ function BuiltinAI({ b, s, reload, reloadSettings }: { b: any; s: Settings; relo
   );
 }
 
+function ClaudeWriter({ c, reload, reloadSettings }: { c: any; reload: () => void; reloadSettings: () => void }) {
+  const toast = useToast();
+  const [key, setKey] = useState(''), [test, setTest] = useState('');
+  const on = c.key_set && c.enabled;
+  async function save() {
+    if (!key.trim()) return toast('Paste the key first', true);
+    setTest('Checking the key…');
+    const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude', key: key.trim() } });
+    if (!r.ok) { setTest(r.error); return; }
+    await api('/api/settings', { method: 'PUT', body: { anthropic_api_key: key.trim(), claude_writer: '' } });
+    setKey(''); setTest(`Works (answered in ${r.seconds}s). Claude now writes every hook and caption. Clips waiting in the Review Queue get new ones at the next restart.`);
+    toast('Saved'); reload(); reloadSettings();
+  }
+  const chip = !c.key_set ? <Chip>Not set up</Chip> : c.error ? <Chip tone="warn">Paused</Chip> : <Chip tone={on ? 'ok' : undefined}>{on ? 'Writing hooks' : 'Turned off'}</Chip>;
+  return (
+    <Card className="flex flex-col gap-3 lg:col-span-2">
+      <div className="flex items-center gap-2"><Sparkles className="size-4 text-amber-300" /><h2 className="flex-1 font-semibold text-white">Best hook writer: Claude</h2>{chip}</div>
+      <Muted>Writes the on-screen hook and the post caption for every clip. It is far better than the AI that fits on this Mac at working out who said what to whom (“No way Kai said that to Speed 😭”) and at teasing the payoff instead of repeating a line. It runs online with your own Anthropic account, at a few cents per clip. Without it, the built-in AI keeps writing them, and it takes over by itself if Claude can’t be reached.</Muted>
+      {c.error && <p className="text-[13px] text-amber-300">{c.error}</p>}
+      <Field label="Anthropic API key" hint="(from console.anthropic.com → API keys)"><Input type="password" value={key} onChange={e => setKey(e.target.value)} placeholder={c.key_set ? 'Saved and encrypted. Paste a new one to replace it.' : 'sk-ant-…'} autoComplete="off" /></Field>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={save}>{c.key_set ? 'Replace key' : 'Save and test'}</Button>
+        {c.key_set && <Button onClick={async () => { setTest('Testing…'); const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude' } }); setTest(r.ok ? `Works: answered in ${r.seconds}s` : r.error); reload(); }}>Test</Button>}
+        {c.key_set && <Button variant="quiet" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { claude_writer: on ? 'off' : '' } }); toast(on ? 'Claude turned off: the built-in AI writes hooks' : 'Claude turned on'); reload(); reloadSettings(); }}>{on ? 'Turn off' : 'Turn on'}</Button>}
+      </div>
+      {test && <p className="text-[13px] text-zinc-300">{test}</p>}
+    </Card>
+  );
+}
+
 function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => void }) {
   const toast = useToast();
   const ai = useData<any>(() => api('/api/ai/status'), [], false);
@@ -81,6 +111,7 @@ function LocalAI({ s, reloadSettings }: { s: Settings; reloadSettings: () => voi
   }
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      {ai.data.claude && <ClaudeWriter c={ai.data.claude} reload={ai.reload} reloadSettings={reloadSettings} />}
       <BuiltinAI b={b} s={s} reload={ai.reload} reloadSettings={reloadSettings} />
       <Card className="flex flex-col gap-3">
         <h2 className="font-semibold text-white">This Mac</h2>

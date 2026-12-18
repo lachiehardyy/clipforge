@@ -224,7 +224,10 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         dm, dev = engine.default_model()
         jobs = db.q("SELECT j.kind, j.status, COUNT(*) AS n FROM jobs j JOIN projects p ON p.id=j.project_id "
                     "WHERE p.user_id=? GROUP BY j.kind, j.status", (user["id"],))
-        return {"builtin": {**localai.status(), "enabled": st.get("builtin_ai") != "off"},
+        import claudewriter
+        claude = {**claudewriter.status(), "key_set": bool(st.get("anthropic_api_key")),
+                  "enabled": st.get("claude_writer") != "off"}
+        return {"builtin": {**localai.status(), "enabled": st.get("builtin_ai") != "off"}, "claude": claude,
                 "ollama": ollama_status(), "recommended": RECOMMENDED, "system": system_info(),
                 "selected": {"text": st.get("ollama_model") or "", "vision": st.get("vision_model") or "",
                              "whisper": st.get("whisper_model") or ""},
@@ -277,6 +280,13 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         if not model:
             raise HTTPException(400, "Pick a model to test.")
         t0 = time.time()
+        if model == "claude":
+            import claudewriter
+            key = (str(request_body.get("key") or "").strip() or db.get_settings(user["id"]).get("anthropic_api_key") or "")
+            if not key:
+                return {"ok": False, "error": "Paste your Anthropic API key first."}
+            ok, msg, secs = await asyncio.to_thread(claudewriter.test, key)
+            return {"ok": True, "reply": msg, "seconds": secs} if ok else {"ok": False, "error": msg}
         if model in ("builtin:text", "builtin:vision"):
             kind = model.split(":")[1]
             if not localai.model_ready(kind):
