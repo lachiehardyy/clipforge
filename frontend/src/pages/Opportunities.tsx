@@ -1,7 +1,8 @@
-import { LayoutGrid, List } from 'lucide-react';
+import { CalendarPlus, LayoutGrid, List } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ClipTile from '../components/ClipTile';
+import { SelectBar, Tick } from '../components/Scheduled';
 import ScoreBreakdown, { hookLine } from '../components/ScoreBreakdown';
 import { Button, Chip, Empty, Field, Input, Loading, PageHeader, Seg, Select } from '../components/ui';
 import { useLive } from '../hooks/live';
@@ -28,11 +29,15 @@ export default function Opportunities() {
   const q = useClipQuery({ sort: 'score', status: '', creator_id: '', campaign_id: '', q: '' });
   const [L, setL] = useState<Lookups | null>(null), [creators, setCreators] = useState<Creator[]>([]);
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [selOn, setSelOn] = useState(false);
+  const [ids, setIds] = useState<Set<number>>(new Set());
+  const toggle = (id: number) => setIds(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const stopSel = () => { setSelOn(false); setIds(new Set()); };
   useEffect(() => { lookups().then(setL).catch(() => {}); api<Creator[]>('/api/creators').then(setCreators).catch(() => {}); }, []);
   return (
     <>
       <PageHeader title="Clip Opportunities" sub="Every clip ClipForge has made, ranked. Scores are estimates of how strong a clip is, not a prediction of views."
-        right={<Seg value={view} onChange={setView} options={[['grid', 'Grid'], ['list', 'Details']]} />} />
+        right={<div className="flex items-center gap-2"><Button size="sm" variant={selOn ? 'primary' : 'default'} aria-pressed={selOn} onClick={() => selOn ? stopSel() : (setSelOn(true), setView('grid'))}><CalendarPlus className="size-3.5" />{selOn ? 'Done selecting' : 'Select clips to schedule'}</Button><Seg value={view} onChange={setView} options={[['grid', 'Grid'], ['list', 'Details']]} /></div>} />
       <div className="mb-5 grid grid-cols-2 gap-3 rounded-2xl border border-ink-700 bg-ink-900/80 p-4 md:grid-cols-5">
         <Field label="Sort by"><Select value={q.F.sort} onChange={e => q.set('sort', e.target.value)} options={[['score', 'Highest clip score'], ['judge', 'Highest Viral Judge score'], ['newest', 'Newest'], ['creator', 'Creator'], ['campaign', 'Campaign'], ['status', 'Processing status']]} /></Field>
         <Field label="Creator"><Select value={q.F.creator_id} onChange={e => q.set('creator_id', e.target.value)} options={[['', 'All'], ...creators.map(c => [c.id, c.name || c.handle] as [number, string])]} /></Field>
@@ -41,7 +46,13 @@ export default function Opportunities() {
         <Field label="Search"><Input type="search" value={q.F.q} onChange={e => q.set('q', e.target.value)} placeholder="Titles and words" /></Field>
       </div>
       {!q.clips ? <Loading /> : !q.clips.length ? <Empty>No clips match. Import a video or process one from a creator to get started.</Empty> : view === 'grid' ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{q.clips.map(c => <ClipTile key={c.id + ':' + c.version} c={c} showSource onChange={q.reload} />)}</div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{q.clips.map(c => selOn ? (
+          <div key={c.id + ':' + c.version} className="relative">
+            <ClipTile c={c} showSource onChange={q.reload} />
+            <button type="button" aria-pressed={ids.has(c.id)} aria-label={'Select ' + c.title} onClick={() => toggle(c.id)}
+              className={'absolute inset-0 rounded-2xl border-2 transition ' + (ids.has(c.id) ? 'border-brand-400 bg-brand-500/15' : 'border-transparent hover:bg-white/5')}>
+              <span className="absolute top-2 left-2 scale-125"><Tick on={ids.has(c.id)} /></span></button>
+          </div>) : <ClipTile key={c.id + ':' + c.version} c={c} showSource onChange={q.reload} />)}</div>
       ) : (
         <div className="flex flex-col gap-3">{q.clips.map(c => (
           <div key={c.id} className="grid gap-4 rounded-2xl border border-ink-700 bg-ink-900/80 p-4 md:grid-cols-[120px_1fr_280px]">
@@ -60,6 +71,7 @@ export default function Opportunities() {
       )}
       {q.clips && q.clips.length < q.total && <div className="mt-6 flex justify-center"><Button onClick={q.more}>Show more ({q.total - q.clips.length} left)</Button></div>}
       <p className="mt-4 text-[12px] text-zinc-500"><LayoutGrid className="inline size-3" /> / <List className="inline size-3" /> {q.clips ? `${q.clips.length} of ${q.total}` : ''}</p>
+      <SelectBar ids={[...ids]} clear={stopSel} onDone={q.reload} />
     </>
   );
 }

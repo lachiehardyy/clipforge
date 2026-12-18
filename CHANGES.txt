@@ -1,3 +1,11 @@
+2026-12-18 01 - Pick clips and have them posted to your YouTube Shorts at set times. Approved clips can go up by themselves.
+- Review Queue: press "Select clips to schedule", tap the clips you want (or "Tick all" for a stream), then "Schedule to YouTube Shorts" at the bottom. Clip Opportunities has the same button.
+- Before anything is scheduled you see the exact time each clip will go up. Each clip gets its own time from your posting plan: "Clips to post a day", "Post from" and "Post until" (the same times Campaign automation uses). When today's times are used up, the rest go tomorrow.
+- New on the Publishing page: "Post approved clips by themselves" (on). Every clip you approve gets the next free time and goes up on its own. Clips you approved in the last week that aren't on YouTube yet are scheduled too.
+- Your iPhone gets a Bark alert as each one goes up, with the link to the post, and another if one fails.
+- "Scheduled for YouTube Shorts" (at the top of the Review Queue and on the Publishing page) lists what's coming up. "Take off" removes a clip before it goes up, and it isn't put back by itself.
+- Posts only go up during your posting hours, at least 15 minutes apart. If your Mac was asleep at a clip's time, it goes up at the next chance. TikTok and Instagram stay in Post by hand.
+
 2026-12-17 05 - ClipForge no longer fails to open right after an update.
 - If you open ClipForge while it is still starting (for example straight after an update) or busy with heavy AI work, it now waits for it (up to 3 minutes) and opens the page, instead of saying "ClipForge did not start".
 - Opening ClipForge again while it is already running never starts a second copy any more. Second copies used to fight over your clips database and make everything slower.

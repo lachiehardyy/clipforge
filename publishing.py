@@ -219,7 +219,8 @@ def slots(st, now=None):
 
 def _auto_jobs_today(user_id, now=None):
     now = now or time.time()
-    return db.q("SELECT clip_id, MAX(created) AS t FROM publishes WHERE user_id=? AND mode='auto' AND created>=? "
+    # clips you scheduled yourself use up the same daily times, so the two never post on top of each other
+    return db.q("SELECT clip_id, MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto','scheduled') AND created>=? "
                 "GROUP BY clip_id", (user_id, _midnight(now)))
 
 

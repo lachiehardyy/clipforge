@@ -845,6 +845,11 @@ def tick():
         autopost.sweep()          # 85+ clips with a caption the AI is sure about go to YouTube Shorts by themselves
     except Exception:
         traceback.print_exc()
+    try:
+        import postplan
+        postplan.sweep()          # clips you picked and scheduled go up at their times
+    except Exception:
+        traceback.print_exc()
     threading.Thread(target=_scan_due, daemon=True).start()
     try:
         import livewatch

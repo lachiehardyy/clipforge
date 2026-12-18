@@ -1,0 +1,267 @@
+"""Clips you picked yourself, posted to YouTube Shorts by themselves at set times.
+
+In the Review Queue (or Clip Opportunities) you tick a handful of clips and press "Schedule to YouTube Shorts".
+Each one gets its own posting time from the same daily plan as Campaign automation (Settings: post_from,
+post_until and daily_posts, shown on the Publishing page): that many evenly spaced times a day between those hours,
+your Mac's local time. Picked clips take the earliest free times from now on; when today's times run out, the rest
+go to tomorrow's, and so on.
+
+You picked them, so the automatic checks (score, caption check, campaign gates) don't apply, and picking a clip
+counts as approving it. They still never go up twice, never closer than 15 minutes to another automatic post, and
+only during your posting hours: if your Mac was asleep at a clip's time, it goes up at the next chance inside the
+hours. Your phone gets an alert for each one (alerts.scheduled_post_result).
+
+Approving a clip schedules it too (Settings: sched_approved, on by default, "Post approved clips by themselves"
+on the Publishing page). Clips approved in the last week that aren't on YouTube yet are picked up the first time.
+A clip you take off the schedule is never put back by itself.
+
+Works whatever the publishing mode is, except Full manual (which never uploads).
+"""
+import json
+import time
+
+import db
+
+MODE = "scheduled"            # publishes.mode for these posts
+LEAD = 120                    # a time must be at least this far away (seconds) to be handed out
+MIN_GAP = 15 * 60
+DAYS = 30                     # look this many days ahead for free times
+PRIVACY = ("public", "unlisted", "private")
+LIVE = ("waiting", "posting")
+APPROVED_BACK = 7 * 86400     # approved clips older than this aren't scheduled by themselves
+
+
+def approved_on(st):
+    return (st.get("sched_approved") or "1") == "1"
+
+
+def privacy_of(st):
+    v = st.get("sched_privacy") or "public"
+    return v if v in PRIVACY else "public"
+
+
+def _day_slots(st, day, now):
+    import publishing
+    return publishing.slots(st, publishing._midnight(now) + day * 86400 + 12 * 3600)
+
+
+def _taken(user_id):
+    return [r["at"] for r in db.q("SELECT at FROM scheduled_posts WHERE user_id=? AND status IN ('waiting','posting','posted')",
+                                  (user_id,))]
+
+
+def _free(st, taken, now, n):
+    """The next n posting times that nobody has yet."""
+    out = []
+    for d in range(DAYS):
+        for t in _day_slots(st, d, now):
+            if t < now + LEAD or any(abs(t - x) < 60 for x in taken + out):
+                continue
+            out.append(t)
+            if len(out) == n:
+                return out
+    return out
+
+
+def _why_not(user_id, c):
+    import publishing
+    if not c:
+        return "not found"
+    if c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
+        return "its video isn't ready (re-render it first)"
+    if publishing.duplicate(c["id"], "youtube"):
+        return "it's already on YouTube"
+    if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
+        return "it's already scheduled"
+    return None
+
+
+def plan(user_id, clip_ids, now=None):
+    """What scheduling these clips would do, without doing it: {"times": [{clip_id, title, at}], "skipped": [...]}"""
+    now = now or time.time()
+    st = db.get_settings(user_id)
+    ok, skipped, seen = [], [], set()
+    for cid in clip_ids:
+        try:
+            cid = int(cid)
+        except (TypeError, ValueError):
+            continue
+        if cid in seen:
+            continue
+        seen.add(cid)
+        c = db.get_clip(cid, user_id)
+        why = _why_not(user_id, c)
+        if why:
+            skipped.append({"clip_id": cid, "title": (c or {}).get("title") or f"Clip {cid}", "why": why})
+        else:
+            ok.append(c)
+    times = _free(st, _taken(user_id), now, len(ok))
+    out = [{"clip_id": c["id"], "title": c["title"], "score": c.get("score"), "at": t} for c, t in zip(ok, times)]
+    for c in ok[len(times):]:
+        skipped.append({"clip_id": c["id"], "title": c["title"], "why": f"no free posting time in the next {DAYS} days"})
+    return {"times": out, "skipped": skipped}
+
+
+def add(user_id, clip_ids, privacy="public", now=None):
+    """Schedule the clips (best order = the order you picked them in). Picking a clip approves it."""
+    import publishing
+    import rules
+    st = db.get_settings(user_id)
+    if publishing.mode(st) == "full_manual":
+        raise ValueError("Publishing is set to Full manual, which never uploads. Pick another mode on the Publishing page first.")
+    if not db.get_connection(user_id, "youtube"):
+        raise ValueError("Connect YouTube on the Publishing page first.")
+    privacy = privacy if privacy in PRIVACY else "public"
+    p = plan(user_id, clip_ids, now)
+    for row in p["times"]:
+        c = db.get_clip(row["clip_id"], user_id)
+        if c.get("decision") != "approved":
+            rules.record_feedback(c, user_id, "approved", "Picked to schedule")
+        db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created) VALUES(?,?,?,?,?,?,?)",
+             (user_id, c["id"], "youtube", row["at"], privacy, "waiting", time.time()))
+    return p
+
+
+def add_approved(user_id, now=None):
+    """Put approved clips on the schedule (when "Post approved clips by themselves" is on). -> plan or None."""
+    import publishing
+    now = now or time.time()
+    st = db.get_settings(user_id)
+    if not approved_on(st) or publishing.mode(st) == "full_manual" or not db.get_connection(user_id, "youtube"):
+        return None
+    rows = db.q("SELECT c.id FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.decision='approved' "
+                "AND c.status='ready' AND c.file IS NOT NULL AND c.cleared IS NULL AND COALESCE(c.decided, c.created)>=? "
+                "AND c.auto_posted IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id) "
+                "AND NOT EXISTS (SELECT 1 FROM publishes pb WHERE pb.clip_id=c.id AND pb.platform='youtube') "
+                "ORDER BY c.decided, c.id", (user_id, now - APPROVED_BACK))
+    if not rows:
+        return None
+    try:
+        return add(user_id, [r["id"] for r in rows], privacy_of(st), now)
+    except ValueError:
+        return None
+
+
+def on_decision(user_id, clip_id, verdict):
+    """Approving schedules the clip (if that's switched on); rejecting or undoing takes it off the schedule."""
+    import publishing
+    if verdict == "approved":
+        st = db.get_settings(user_id)
+        if approved_on(st) and publishing.mode(st) != "full_manual" and db.get_connection(user_id, "youtube"):
+            return add(user_id, [clip_id], privacy_of(st))
+        return None
+    db.x("UPDATE scheduled_posts SET status='cancelled', message=? WHERE user_id=? AND clip_id=? AND status='waiting'",
+         ("Taken off the schedule: no longer approved", user_id, clip_id))
+    return None
+
+
+def cancel(user_id, sid):
+    r = db.q("SELECT * FROM scheduled_posts WHERE id=? AND user_id=?", (sid, user_id), one=True)
+    if not r:
+        raise LookupError("Not found.")
+    if r["status"] != "waiting":
+        raise ValueError("It has already gone up, so it can't be taken off the schedule. Delete it on YouTube instead.")
+    db.update("scheduled_posts", sid, status="cancelled", message="Taken off the schedule")
+
+
+def _in_hours(st, now):
+    import publishing
+    a, b = publishing.window(st)
+    lt = time.localtime(now)
+    h = lt.tm_hour + lt.tm_min / 60
+    return a <= h < b
+
+
+def _last_auto_post(user_id):
+    r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto','auto_top',?)", (user_id, MODE),
+             one=True)
+    return (r or {}).get("t") or 0
+
+
+def _body(c, privacy):
+    import autopost
+    return autopost.body_for(c, {"top_yt_privacy": privacy})
+
+
+def sweep(now=None):
+    """Called every minute by the monitor: posts at most one due clip per account."""
+    import publishing
+    now = now or time.time()
+    for u in db.q("SELECT DISTINCT user_id FROM connections WHERE platform='youtube'"):
+        try:
+            add_approved(u["user_id"], now)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+    for u in db.q("SELECT DISTINCT user_id FROM scheduled_posts WHERE status='waiting' AND at<=?", (now,)):
+        uid = u["user_id"]
+        st = db.get_settings(uid)
+        if publishing.mode(st) == "full_manual" or not db.get_connection(uid, "youtube"):
+            continue
+        if not _in_hours(st, now) or now - _last_auto_post(uid) < MIN_GAP:
+            continue
+        for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=? ORDER BY at, id",
+                      (uid, now)):
+            c = db.get_clip(r["clip_id"], uid)
+            if not c or c.get("decision") == "rejected" or c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
+                db.update("scheduled_posts", r["id"], status="skipped",
+                          message="Skipped: the clip was rejected, deleted or is being re-rendered")
+                continue
+            if publishing.duplicate(c["id"], "youtube"):
+                db.update("scheduled_posts", r["id"], status="skipped", message="Skipped: it's already on YouTube")
+                continue
+            try:
+                jid = publishing.start(uid, c, "youtube", _body(c, r["privacy"] or "public"), how=MODE)
+            except ValueError as e:
+                db.update("scheduled_posts", r["id"], status="skipped", message=str(e)[:200])
+                continue
+            db.update("scheduled_posts", r["id"], status="posting", job_id=jid, posted=now, message="Uploading…")
+            break
+
+
+def job_finished(job):
+    """publishing._run calls this (through alerts) once the upload is done or has failed for good."""
+    r = db.q("SELECT * FROM scheduled_posts WHERE job_id=?", (job["id"],), one=True)
+    if not r:
+        return None
+    if job["status"] == "done":
+        db.update("scheduled_posts", r["id"], status="posted", message="Posted")
+    else:
+        db.update("scheduled_posts", r["id"], status="failed", message=(job.get("message") or "Upload failed")[:300])
+    return db.q("SELECT * FROM scheduled_posts WHERE id=?", (r["id"],), one=True)
+
+
+def left_today(user_id, now=None):
+    import publishing
+    now = now or time.time()
+    r = db.q("SELECT COUNT(*) AS n FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<?",
+             (user_id, publishing._midnight(now) + 86400), one=True)
+    return (r or {}).get("n") or 0
+
+
+def listing(user_id, now=None):
+    """For the Review Queue and Publishing page: what's coming up, and the last day of what went up."""
+    import publishing
+    now = now or time.time()
+    st = db.get_settings(user_id)
+    rows = db.q("SELECT s.*, c.title, c.score, c.version, c.thumb, pb.url, pb.status AS job_status, pb.message AS job_message "
+                "FROM scheduled_posts s LEFT JOIN clips c ON c.id=s.clip_id LEFT JOIN publishes pb ON pb.id=s.job_id "
+                "WHERE s.user_id=? AND (s.status='waiting' OR COALESCE(s.posted, s.created)>=?) ORDER BY s.at",
+                (user_id, now - 86400))
+    items = []
+    for r in rows:
+        if r["status"] == "cancelled":
+            continue
+        msg = r["message"]
+        if r["status"] == "posting" and r["job_message"]:
+            msg = r["job_message"]
+        items.append({"id": r["id"], "clip_id": r["clip_id"], "title": r["title"] or f"Clip {r['clip_id']}",
+                      "score": r["score"], "version": r["version"], "has_thumb": bool(r["thumb"]), "at": r["at"],
+                      "privacy": r["privacy"], "status": r["status"], "message": msg, "url": r["url"],
+                      "late": r["status"] == "waiting" and r["at"] < now - 120})
+    a, b = publishing.window(st)
+    return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "approved_on": approved_on(st),
+            "privacy": privacy_of(st),
+            "mode": publishing.mode(st), "youtube": bool(db.get_connection(user_id, "youtube")),
+            "waiting": sum(1 for i in items if i["status"] == "waiting")}

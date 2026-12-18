@@ -790,6 +790,11 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 intel.maybe_train(user["id"], db.get_settings(user["id"]))
             except Exception:
                 traceback.print_exc()
+        try:                      # "Post approved clips by themselves": it gets the next free posting time
+            import postplan
+            postplan.on_decision(user["id"], cid, v)
+        except Exception:
+            traceback.print_exc()
         return {"ok": True, "decision": v if v != "none" else None}
 
     @app.get("/api/learning")

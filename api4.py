@@ -296,6 +296,38 @@ def register(app, current_user, data_dir):
                                                         "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
                                                         "post_from", "post_until")}}
 
+    # ------------------------------------------------------------------ clips you picked, posted at set times
+    @app.get("/api/schedule")
+    def schedule_list(user=Depends(current_user)):
+        import postplan
+        return postplan.listing(user["id"])
+
+    @app.post("/api/schedule")
+    async def schedule_add(request: Request, user=Depends(current_user)):
+        """{clip_ids: [...], privacy, preview}: with preview, only says which times each clip would get."""
+        import postplan
+        b = await request.json()
+        ids = b.get("clip_ids") or []
+        if not isinstance(ids, list) or not ids:
+            raise HTTPException(400, "Pick at least one clip.")
+        if b.get("preview"):
+            return postplan.plan(user["id"], ids[:100])
+        try:
+            return postplan.add(user["id"], ids[:100], str(b.get("privacy") or "public"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/schedule/{sid}")
+    def schedule_cancel(sid: int, user=Depends(current_user)):
+        import postplan
+        try:
+            postplan.cancel(user["id"], sid)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
     # ------------------------------------------------------------------ top clips posted to YouTube by themselves
     @app.get("/api/autopost")
     def autopost_state(user=Depends(current_user)):

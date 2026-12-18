@@ -160,6 +160,15 @@ def _m16_track():
     _add_cols("creators", (("track", "TEXT"),))
 
 
+def _m17_scheduled_posts():
+    """Clips you picked yourself, each given a posting time on YouTube Shorts (postplan.py)."""
+    db.x("""CREATE TABLE IF NOT EXISTS scheduled_posts(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, clip_id INTEGER NOT NULL, platform TEXT DEFAULT 'youtube',
+        at REAL NOT NULL, privacy TEXT, status TEXT DEFAULT 'waiting', job_id INTEGER, message TEXT, posted REAL,
+        created REAL)""")
+    db.x("CREATE INDEX IF NOT EXISTS idx_sched_user ON scheduled_posts(user_id, status, at)")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -173,7 +182,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (13, "top clips posted to YouTube Shorts by themselves", _m13_top_autopost),
               (14, "clip uploaded videos as well as streams", _m14_uploads),
               (15, "campaigns about one chosen video", _m15_campaign_video),
-              (16, "pick streams, videos or both per creator", _m16_track)]
+              (16, "pick streams, videos or both per creator", _m16_track),
+              (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts)]
 
 
 def migrate():

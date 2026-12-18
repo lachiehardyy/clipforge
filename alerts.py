@@ -202,10 +202,12 @@ def auto_post_result(job_id):
     """After an automatic post finishes (or fails), tell the user in the app and on their phone."""
     j = db.q("SELECT pb.*, c.title AS ctitle FROM publishes pb LEFT JOIN clips c ON c.id=pb.clip_id WHERE pb.id=?",
              (job_id,), one=True)
-    if not j or j.get("mode") not in ("auto", "auto_top") or j["status"] not in ("done", "error"):
+    if not j or j.get("mode") not in ("auto", "auto_top", "scheduled") or j["status"] not in ("done", "error"):
         return
     if j["mode"] == "auto_top":
         return top_post_result(j)
+    if j["mode"] == "scheduled":
+        return scheduled_post_result(j)
     import publish
     import time
     plat = publish.PLATFORMS.get(j["platform"], {}).get("label", j["platform"])
@@ -272,6 +274,30 @@ def top_post_result(j):
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     # always sent, even if "phone alerts" were switched off: you asked to know about every automatic post
+    push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
+
+
+def scheduled_post_result(j):
+    """A clip you picked and scheduled went up on YouTube Shorts (postplan.py), or failed."""
+    import time
+    import postplan
+    postplan.job_finished(j)
+    st = db.get_settings(j["user_id"])
+    name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
+    left = postplan.left_today(j["user_id"])
+    if j["status"] == "done":
+        title = "Scheduled Short posted 🎉"
+        more = f"{left} more scheduled today." if left else "That was the last one scheduled for today."
+        msg = f"“{name}”\nTap to watch it. {more}"
+        text = f"Posted your scheduled clip '{name}' to YouTube Shorts."
+        tags, prio, click = ["tada"], 3, j.get("url") or ""
+    else:
+        title = "Scheduled YouTube post failed"
+        msg = f"“{name}”\n{(j.get('message') or '')[:300]}\nOpen ClipForge to post it yourself."
+        text = f"Your scheduled clip '{name}' didn't go up on YouTube: {(j.get('message') or '')[:160]}"
+        tags, prio, click = ["warning"], 4, ""
+    db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
+         (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
 
 

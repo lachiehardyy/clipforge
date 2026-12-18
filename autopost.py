@@ -316,7 +316,7 @@ def posted_today(user_id, now=None):
 
 
 def _last_post(user_id):
-    r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto', ?)", (user_id, MODE), one=True)
+    r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto', 'scheduled', ?)", (user_id, MODE), one=True)
     return (r or {}).get("t") or 0
 
 

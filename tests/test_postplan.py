@@ -1,0 +1,114 @@
+"""Clips you pick (or approve) get posting times in your posting hours and go up on YouTube Shorts at those times."""
+import time
+
+import alerts
+import db
+import postplan
+import publishing
+from helpers import clip, me, project
+
+
+def _at(hour, minute=0, day=0):
+    lt = time.localtime()
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + day, hour, minute, 0, 0, 0, -1))
+
+
+def _setup(client, n=3, **st):
+    uid = me(client)
+    db.save_connection(uid, "youtube", "tok", "refresh", time.time() + 3600, "Me")
+    client.put("/api/settings", json={"post_from": "9", "post_until": "21", "daily_posts": "4", "sched_approved": "0", **st})
+    pid = project(uid)
+    return uid, [clip(pid) for _ in range(n)]
+
+
+def test_picked_clips_take_the_next_free_times_and_roll_over_to_tomorrow(client):
+    uid, ids = _setup(client, n=6)
+    now = _at(13, 30)                          # slots are 9, 12, 15, 18: only 15:00 and 18:00 are left today
+    p = postplan.plan(uid, ids, now)
+    assert [t["at"] for t in p["times"]] == [_at(15), _at(18), _at(9, day=1), _at(12, day=1), _at(15, day=1), _at(18, day=1)]
+    postplan.add(uid, ids[:2], "public", now)
+    assert all(db.get_clip(c)["decision"] == "approved" for c in ids[:2])        # picking it approves it
+    p = postplan.plan(uid, ids, now)            # the first two are taken and already scheduled
+    assert {s["clip_id"] for s in p["skipped"]} == set(ids[:2])
+    assert p["times"][0]["at"] == _at(9, day=1)
+
+
+def test_api_preview_add_list_and_cancel(client):
+    uid, ids = _setup(client)
+    r = client.post("/api/schedule", json={"clip_ids": ids, "preview": True})
+    assert r.status_code == 200 and len(r.json()["times"]) == 3
+    assert not db.q("SELECT 1 FROM scheduled_posts WHERE user_id=?", (uid,))      # a preview changes nothing
+    assert client.post("/api/schedule", json={"clip_ids": ids, "privacy": "unlisted"}).status_code == 200
+    L = client.get("/api/schedule").json()
+    assert L["waiting"] == 3 and L["window"] == [9, 21] and L["per_day"] == 4
+    first = L["items"][0]
+    assert client.delete(f"/api/schedule/{first['id']}").status_code == 200
+    assert client.get("/api/schedule").json()["waiting"] == 2
+
+
+def test_full_manual_and_no_youtube_refuse(client):
+    uid, ids = _setup(client)
+    client.put("/api/settings", json={"publish_mode": "full_manual"})
+    r = client.post("/api/schedule", json={"clip_ids": ids})
+    assert r.status_code == 400 and "Full manual" in r.json()["detail"]
+    client.put("/api/settings", json={"publish_mode": "manual_review"})
+    db.x("DELETE FROM connections WHERE user_id=?", (uid,))
+    r = client.post("/api/schedule", json={"clip_ids": ids})
+    assert r.status_code == 400 and "YouTube" in r.json()["detail"]
+
+
+def test_sweep_posts_one_due_clip_in_hours_with_gap_and_alerts(client, monkeypatch):
+    launched, pushed = [], []
+    uid, ids = _setup(client)
+    db.x("UPDATE scheduled_posts SET status='cancelled' WHERE user_id<>?", (uid,))     # other tests' accounts
+    monkeypatch.setattr(publishing, "_launch", lambda *a: launched.append(a) if a[1] == uid else None)
+    monkeypatch.setattr(alerts, "push", lambda *a, **k: pushed.append((a, k)))
+    postplan.add(uid, ids, "public", _at(8))                 # 9:00, 12:00, 15:00
+    postplan.sweep(_at(8, 59))
+    assert not launched                                      # not due yet
+    postplan.sweep(_at(22))                                  # due, but outside posting hours
+    assert not launched
+    postplan.sweep(_at(12, 5))                               # two are due (Mac was asleep at 9): one at a time
+    assert len(launched) == 1
+    db.x("UPDATE publishes SET created=? WHERE user_id=?", (_at(12, 5), uid))
+    postplan.sweep(_at(12, 6))
+    assert len(launched) == 1                                # 15 minutes apart
+    job = db.q("SELECT * FROM publishes WHERE user_id=? AND mode='scheduled'", (uid,), one=True)
+    assert job["platform"] == "youtube" and '"yt_privacy": "public"' in job["opts"]
+    db.update("publishes", job["id"], status="done", url="https://youtube.com/shorts/abc", created=_at(11))
+    alerts.auto_post_result(job["id"])
+    row = db.q("SELECT * FROM scheduled_posts WHERE job_id=?", (job["id"],), one=True)
+    assert row["status"] == "posted"
+    assert pushed and pushed[-1][1]["force"] and pushed[-1][1]["click"] == "https://youtube.com/shorts/abc"
+    postplan.sweep(_at(12, 30))
+    assert len(launched) == 2
+
+
+def test_rejected_clip_is_skipped_and_undoing_approval_unschedules(client, monkeypatch):
+    monkeypatch.setattr(publishing, "_launch", lambda *a: None)
+    uid, ids = _setup(client, n=2)
+    postplan.add(uid, ids, "public", _at(8))
+    client.post(f"/api/clips/{ids[1]}/decision", json={"verdict": "none"})
+    assert db.q("SELECT status FROM scheduled_posts WHERE clip_id=?", (ids[1],), one=True)["status"] == "cancelled"
+    db.update("clips", ids[0], decision="rejected")
+    postplan.sweep(_at(9, 5))
+    assert db.q("SELECT status FROM scheduled_posts WHERE clip_id=?", (ids[0],), one=True)["status"] == "skipped"
+
+
+def test_approving_schedules_when_switched_on(client):
+    uid, ids = _setup(client, n=2, sched_approved="1", sched_privacy="unlisted")
+    client.post(f"/api/clips/{ids[0]}/decision", json={"verdict": "approved"})
+    r = db.q("SELECT * FROM scheduled_posts WHERE clip_id=?", (ids[0],), one=True)
+    assert r and r["status"] == "waiting" and r["privacy"] == "unlisted"
+    client.delete(f"/api/schedule/{r['id']}")
+    # approved somewhere else (e.g. publishing by hand flow), picked up by the minute sweep; a cancelled one stays off
+    db.update("clips", ids[1], decision="approved", decided=time.time())
+    postplan.add_approved(uid)
+    assert db.q("SELECT status FROM scheduled_posts WHERE clip_id=?", (ids[1],), one=True)["status"] == "waiting"
+    assert db.q("SELECT status FROM scheduled_posts WHERE clip_id=?", (ids[0],), one=True)["status"] == "cancelled"
+
+
+def test_switched_off_approving_does_not_schedule(client):
+    uid, ids = _setup(client, n=1, sched_approved="0")
+    client.post(f"/api/clips/{ids[0]}/decision", json={"verdict": "approved"})
+    assert not db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=?", (ids[0],))

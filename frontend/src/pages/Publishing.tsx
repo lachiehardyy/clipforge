@@ -2,6 +2,7 @@ import { BellRing, CalendarClock, Copy, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AutoPostCard } from '../components/AutoPosted';
+import { ScheduledPosts } from '../components/Scheduled';
 import { Button, Card, Check, Chip, Collapse, Field, Input, LinkButton, Loading, Muted, PageHeader, Select } from '../components/ui';
 import { useData } from '../hooks/useData';
 import { useToast } from '../hooks/toast';
@@ -179,6 +180,7 @@ export default function Publishing() {
         <Card className="flex flex-col gap-2"><div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">Instagram Reels</h2><Chip>Post by hand</Chip></div>
           <Muted>Instagram’s official Content Publishing API needs a Business or Creator account linked to a Facebook Page, a Meta app, and the video at a public web address, which an app running on your Mac doesn’t have. So ClipForge doesn’t upload to Instagram: export the clip, post it in Instagram, then press “I posted it” in the Publish window to keep track.</Muted></Card>
       </div>
+      <ScheduledPosts settings />
       <AutoPostCard />
       <div className="mb-8 grid gap-4 xl:grid-cols-[3fr_2fr]"><ModeCard st={pubs.data} reload={pubs.reload} /><div><AlertsCard /></div></div>
       <h2 className="mb-3 text-lg font-semibold text-white">Publishing jobs</h2>
@@ -187,7 +189,7 @@ export default function Publishing() {
           <div key={p.id} className="flex flex-wrap items-center gap-3 py-2.5 text-[13px]">
             <Chip tone={p.status === 'done' ? 'ok' : p.status === 'error' ? 'bad' : p.status === 'cancelled' ? undefined : 'warn'}>{PLAT[p.platform] || p.platform}</Chip>
             <a href={'#/clip/' + p.clip_id} className="min-w-0 flex-1 truncate text-zinc-100 hover:text-brand-300">{p.title || 'Clip ' + p.clip_id}</a>
-            {p.mode === 'auto' && <Chip tone="brand">automatic</Chip>}{p.mode === 'by_hand' && <Chip>by hand</Chip>}
+            {p.mode === 'auto' && <Chip tone="brand">automatic</Chip>}{p.mode === 'scheduled' && <Chip tone="brand">scheduled</Chip>}{p.mode === 'by_hand' && <Chip>by hand</Chip>}
             <span className={p.status === 'error' ? 'text-red-300' : 'text-zinc-400'}>{p.message}</span>
             {(p.attempts ?? 0) > 1 && <span className="text-zinc-500">try {p.attempts} of {p.max_attempts}</span>}
             {p.url && <a className="text-brand-300" href={p.url} target="_blank" rel="noopener">Open post</a>}
