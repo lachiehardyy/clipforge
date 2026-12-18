@@ -54,8 +54,27 @@ def init(data_dir):
         traceback.print_exc()
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
+    _requeue_renders()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
+
+
+def _requeue_renders():
+    """Clips that were waiting to render, or rendering, when the app closed (an update restarts it) would stay
+    "queued" for ever: the render line lives in memory. Put them back in line; a clip whose project didn't finish
+    goes back to its last good video, or is marked failed if it never had one."""
+    for c in db.q("SELECT c.id, c.file, p.status AS pstatus FROM clips c JOIN projects p ON p.id=c.project_id "
+                  "WHERE c.status IN ('queued','rendering')"):
+        try:
+            if c["pstatus"] == "done":
+                db.update("clips", c["id"], status="queued")
+                submit(render_clip_row, c["id"])
+            elif c["file"]:
+                db.update("clips", c["id"], status="ready")
+            else:
+                db.update("clips", c["id"], status="error", error="The app was closed before this clip was made.")
+        except Exception:
+            traceback.print_exc()
 
 
 _cancelled = set()

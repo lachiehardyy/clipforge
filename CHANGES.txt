@@ -1,3 +1,6 @@
+2026-12-18 07 - Clips waiting to be made again no longer get stuck after an update.
+- If ClipForge restarted (for example after Update now) while clips were waiting to render, they stayed "queued" for good and couldn't be re-rendered. Now they're put back in line when ClipForge starts.
+
 2026-12-18 06 - A faster, more responsive Mac while ClipForge works, and no more leftover live recordings.
 - Live recordings left behind: when ClipForge was closed, restarted or updated while it was watching a stream live, that stream's recording (about 200 MB each) was never deleted. They now get deleted automatically within 10 minutes. A stream being watched right now is never touched.
 - On Macs with 8 GB of memory, ClipForge now works on one recording at a time with fewer helpers, so the Mac doesn't run out of memory and slow everything down.
