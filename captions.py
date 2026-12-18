@@ -159,6 +159,187 @@ def hashtags(text, ents=(), profile_key=None, suggested=None, creator_niche=None
     return [niche] + [t for t in STANDARD_TAGS if t != niche]
 
 
+# ---------------------------------------------------------------- who is in the clip
+# Hooks with names in them hold people ("No way Kai said that to Speed 😭"). The streamer is known from the creator the
+# clip came from; guests are found in the stream's title and in what is said. Fans use short names, so each streamer
+# has the name hooks should call them, then every way they're written. Short names that are also ordinary words
+# ("Speed", "Duke", "Case") only count when the stream title or the creator says so, never from speech alone.
+STREAMERS = {
+    "Kai Cenat": ("Kai", ["Kai Cenat", "KaiCenat", "Kai"]),
+    "IShowSpeed": ("Speed", ["IShowSpeed", "iShowSpeed", "ishowspeed", "Speed", "Speedy"]),
+    "Adin Ross": ("Adin", ["Adin Ross", "AdinRoss", "Adin"]),
+    "xQc": ("xQc", ["xQc", "XQC", "xqcow", "xQcOW"]),
+    "Duke Dennis": ("Duke", ["Duke Dennis", "DukeDennis", "Duke"]),
+    "Fanum": ("Fanum", ["Fanum", "FanumTV"]),
+    "Agent 00": ("Agent", ["Agent 00", "Agent00", "Agent"]),
+    "ImDavisss": ("Davis", ["ImDavisss", "Davis"]),
+    "Kevin Hart": ("Kevin Hart", ["Kevin Hart"]),
+    "Druski": ("Druski", ["Druski"]),
+    "Lacy": ("Lacy", ["Lacy", "Lacyy"]),
+    "N3on": ("N3on", ["N3on", "N3ON", "Neon"]),
+    "Jack Doherty": ("Jack", ["Jack Doherty", "JackDoherty", "Jack"]),
+    "Sneako": ("Sneako", ["Sneako", "SNEAKO"]),
+    "Jynxzi": ("Jynxzi", ["Jynxzi"]),
+    "CaseOh": ("CaseOh", ["CaseOh", "caseoh_", "Caseoh", "Case"]),
+    "Sketch": ("Sketch", ["Sketch", "TheSketchReal"]),
+    "Plaqueboymax": ("Max", ["Plaqueboymax", "PlaqueBoyMax", "Max"]),
+    "BruceDropEmOff": ("Bruce", ["BruceDropEmOff", "Bruce"]),
+    "Zias": ("Zias", ["Zias"]),
+    "Marlon": ("Marlon", ["Marlon", "LosPollosTV"]),
+    "Kick Streamer Ray": ("Ray", ["Rayasianboy", "Ray"]),
+    "Rakai": ("Rakai", ["Rakai"]),
+    "Stable Ronaldo": ("Ronaldo", ["Stable Ronaldo", "StableRonaldo"]),
+    "Clix": ("Clix", ["Clix"]),
+    "Tfue": ("Tfue", ["Tfue"]),
+    "Bugha": ("Bugha", ["Bugha"]),
+    "Ninja": ("Ninja", ["Ninja"]),
+    "Tyler1": ("Tyler1", ["Tyler1", "Tyler 1"]),
+    "TimTheTatman": ("Tim", ["TimTheTatman", "Tim"]),
+    "Dr Disrespect": ("Doc", ["Dr Disrespect", "DrDisrespect", "Doc"]),
+    "Ludwig": ("Ludwig", ["Ludwig"]),
+    "MrBeast": ("MrBeast", ["MrBeast", "Mr Beast", "Jimmy"]),
+    "HasanAbi": ("Hasan", ["HasanAbi", "Hasan"]),
+    "Asmongold": ("Asmon", ["Asmongold", "Asmon"]),
+    "Mizkif": ("Miz", ["Mizkif", "Miz"]),
+    "Pokimane": ("Poki", ["Pokimane", "Poki"]),
+    "Valkyrae": ("Rae", ["Valkyrae", "Rae"]),
+    "Shroud": ("Shroud", ["Shroud"]),
+    "Lil Yachty": ("Lil Yachty", ["Lil Yachty", "Yachty"]),
+    "Chrisnxtdoor": ("Chris", ["Chrisnxtdoor", "Chris"]),
+    "Silky": ("Silky", ["Silky"]),
+    "Nelk": ("Nelk", ["Nelk", "NELK", "Kyle", "Steiny"]),
+    "Andrew Tate": ("Tate", ["Andrew Tate", "Tate"]),
+    "TJR": ("TJR", ["TJR", "TJR Trades"]),
+    "Jason The Ween": ("Jason", ["jasontheween", "JasonTheWeen", "Jason The Ween", "Jason"]),
+    "Joe Rogan": ("Joe Rogan", ["Joe Rogan", "Rogan", "joerogan", "PowerfulJRE", "JRE"]),
+    "Theo Von": ("Theo", ["Theo Von", "TheoVon", "Theo"]),
+    "Bobby Lee": ("Bobby Lee", ["Bobby Lee"]),
+    "Andrew Santino": ("Santino", ["Andrew Santino", "Santino"]),
+    "Bad Friends": ("Bad Friends", ["Bad Friends", "BadFriends"]),
+}
+# short names that are also everyday words or common first names: only from the title or the creator
+_AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Neon", "Jack", "Case", "Sketch", "Max", "Bruce",
+              "Marlon", "Ray", "Ninja", "Tim", "Doc", "Jimmy", "Hasan", "Miz", "Rae", "Shroud", "Chris", "Silky", "Kyle",
+              "Steiny", "Tate", "Clix", "Adin", "Zias", "Poki", "Jason", "Theo", "Rogan", "JRE"}
+
+
+def _has(alias, text, cased=True):
+    flags = 0 if cased else re.I
+    return bool(re.search(r"(?<![A-Za-z0-9_])" + re.escape(alias) + r"(?![A-Za-z0-9_])", text or "", flags))
+
+
+# what ClipForge adds to a creator's name from their page ("lacy - All Videos sorted by Date", "Kai Cenat Live")
+_NAME_JUNK = re.compile(r"\s*-\s*(all\s+)?videos?\b.*$|\s+-\s*youtube$|\s+(live|clips|vods?|tv)$|^@", re.I)
+# a live clip's made-up title ("lacy - All Videos sorted by Date live, 10:48: W-I-N.") says nothing about who's in it
+_LIVE_TITLE = re.compile(r"\blive,\s*\d{1,2}:\d{2}\b", re.I)
+# guests named in a title: "Joe Rogan Experience #2598 - Dave Smith", "Gary Owen | This Past Weekend w/ Theo Von #701",
+# "KAI x SPEED", "ft. Druski"
+_NAME = r"([A-Z][a-zA-Z'.]+(?:\s+[A-Z][a-zA-Z'.]+){1,2})"
+_TITLE_GUEST = [re.compile(r"(?:^|\s[-–|]\s)" + _NAME + r"\s*(?:$|[|#(\[–-])"),
+                re.compile(r"\b(?:ft\.?|feat\.?|w/|with)\s+" + _NAME)]
+
+
+def clean_name(name):
+    return _NAME_JUNK.sub("", str(name or "")).strip()
+
+
+def clean_title(title):
+    t = str(title or "").strip()
+    return "" if _LIVE_TITLE.search(t) else t
+
+
+def title_guests(title):
+    """People named in a video title who aren't in the streamer list (podcast guests): ['Dave Smith', ...]."""
+    out = []
+    for rx in _TITLE_GUEST:
+        for m in rx.finditer(title or ""):
+            nm = m.group(1).strip(" .")
+            low = nm.lower()
+            if any(w in low.split() for w in ("the", "experience", "podcast", "episode", "past", "weekend", "live", "day")):
+                continue
+            if nm not in out:
+                out.append(nm)
+    return out[:3]
+
+
+def _canon(name):
+    """The known streamer a creator name/handle is, or None."""
+    n = re.sub(r"[^a-z0-9]", "", clean_name(name).lower())
+    if not n:
+        return None
+    for canon, (_, aliases) in STREAMERS.items():
+        if any(re.sub(r"[^a-z0-9]", "", a.lower()) == n for a in [canon] + aliases):
+            return canon
+    return None
+
+
+def people(creator=None, source_title="", text=""):
+    """Who is (likely) in the clip: [{name, call, role}] with the streamer first, then guests. `call` is the short name
+    hooks should use. Guests come from the stream title, or from speech when the name can't be an ordinary word."""
+    out, seen = [], set()
+    source_title = clean_title(source_title)
+
+    def add(canon, call, role, said=""):
+        if canon.lower() in seen:
+            return
+        seen.add(canon.lower())
+        out.append({"name": canon, "call": call, "role": role, "said": said})
+    cr = creator or {}
+    for raw in (cr.get("handle"), cr.get("name")):
+        canon = _canon(raw)
+        if canon:
+            add(canon, STREAMERS[canon][0], "streamer")
+            break
+    else:
+        nm = clean_name(cr.get("name") or cr.get("handle") or "")
+        if nm:
+            add(nm, nm, "streamer")
+    for canon, (call, aliases) in STREAMERS.items():
+        names = [canon] + aliases
+        in_title = any(_has(a, source_title, cased=a not in _AMBIGUOUS) for a in names)
+        in_speech = [a for a in names if a not in _AMBIGUOUS and _has(a, text)]
+        if in_title:
+            add(canon, call, "guest", "named in the stream title")
+        elif in_speech:
+            add(canon, call, "guest", "named in what is said")
+    for nm in title_guests(source_title):
+        canon = _canon(nm)
+        if canon:
+            add(canon, STREAMERS[canon][0], "guest", "named in the video title")
+        elif not any(nm.lower() in (p["name"].lower(), p["call"].lower()) for p in out):
+            add(nm, nm, "guest", "named in the video title")
+    return out[:6]
+
+
+def names_text(ppl, source_title=""):
+    """Every name the hook may use beyond the transcript: the people found plus anything capitalised in the stream title."""
+    bits = [clean_title(source_title)]
+    for p in ppl or []:
+        bits.append(p["name"])
+        bits.append(p.get("call") or "")
+        bits += STREAMERS.get(p["name"], ("", []))[1]
+    return " ".join(b for b in bits if b)
+
+
+def people_brief(ppl, source_title=""):
+    """The 'who is in this' part of the AI's instructions."""
+    lines = []
+    source_title = clean_title(source_title)
+    for p in ppl or []:
+        role = "the streamer, it's their channel" if p["role"] == "streamer" else f"guest, {p.get('said') or 'on stream'}"
+        call = f'; call them "{p["call"]}"' if p.get("call") and p["call"] != p["name"] else ""
+        lines.append(f"- {p['name']} ({role}{call})")
+    out = ""
+    if source_title:
+        out += f"Stream title: {source_title[:160]}\n"
+    if lines:
+        out += "Who's in this clip:\n" + "\n".join(lines) + "\n"
+        out += ("Work out from the transcript who says or does the key thing (\"I\" is usually the streamer; replies "
+                "and reactions are often the guest). When you can tell, put the names in the hook, the way fans say "
+                "them: \"No way Kai said that to Speed 😭\". If you can't tell who said it, don't guess a name.\n")
+    return out
+
+
 # ---------------------------------------------------------------- the on-screen hook
 # A short line burned onto the first seconds of the clip. It sums up what the clip is about and makes people stay;
 # it is never just the opening words. A bit of hype is fine; claims that aren't in the clip are not.
@@ -346,37 +527,78 @@ Transcript: are two sides of the same coin. Come on. Stay away, bro. Dude, I bus
 """
 
 
-def _prompt(text, brief, style, retry_note=""):
+# What makes a hook hold people (2026-12-18, Lachie: "it needs to be something that can get somebody to stay for the
+# majority of the video", not "literally something somebody said").
+RETENTION = """What the on-screen hook is for
+The hook you mark best is burned on screen for the first seconds. Its only job is to make someone watch to the END.
+- Tease the payoff (the funniest/most shocking part, usually near the end) without giving it away. Make them need to see it.
+- Never just repeat something someone said. A transcript line on screen gives the moment away and holds nobody. Say what it MEANS or how people react, in your own words.
+- Name the people when you know who they are. A name people recognise stops the scroll: "No way Kai said that to Speed 😭" beats "Bro said something crazy 😭".
+- Who did what to whom: say who said it and who it was said to when that's the joke.
+- Write it like a viewer reacting, in third person ("bro", "chat", their names), never as the streamer.
+- Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
+"""
+
+EXAMPLE_NAMES = """Second example (names known: Kai Cenat is the streamer, call them "Kai"; IShowSpeed is a guest, call them "Speed")
+Transcript: Yo why you looking at me like that. Bro you smell like outside. I been outside all day bro, I just came from the gym. Nah chat he really smell like outside. That's crazy bro I'm going home. Sit down sit down I'm playing.
+{"what_happens": "Kai roasted Speed live, telling him he smelled like outside, and Speed threatened to leave.",
+ "options": [{"text": "No way Kai said that to Speed 😭", "kind": "reaction"},
+  {"text": "Speed was NOT ready for this roast 💀", "kind": "funny"},
+  {"text": "Wait for Speed's reaction 😭", "kind": "curiosity"},
+  {"text": "Kai violated Speed on stream 💀", "kind": "drama"},
+  {"text": "Speed almost left over this 😭", "kind": "shocking"},
+  {"text": "Everyone has that one friend 😂", "kind": "relatable"},
+  {"text": "Chat couldn't believe Kai said it 💀", "kind": "reaction"},
+  {"text": "Why would Kai do Speed like this 😭", "kind": "funny"},
+  {"text": "Speed's face when Kai said it 💀", "kind": "curiosity"},
+  {"text": "This is why Speed doesn't trust Kai 😂", "kind": "drama"}],
+ "top3": [1, 3, 2], "best": 1, "niche": "irl"}
+"""
+
+
+def _prompt(text, brief, style, retry_note="", who=""):
     return (
         CAPTION_BRIEF
-        + "\n\nClipForge notes: the caption you mark best is also shown on screen at the start of the clip. Write ABOUT "
-        "the creator and chat (\"bro\", \"chat\"), never as them (\"I\", \"my\"). Don't copy a line word for word from "
-        "the transcript. Only use names, numbers and events that are in this transcript. One emoji per caption, no "
-        "hashtags.\n"
+        + "\n\n" + RETENTION
+        + "\nClipForge notes: write ABOUT the creator and chat, never as them (\"I\", \"my\"). Don't copy words from the "
+        "transcript. Only use names, numbers and events that are in this transcript or in the names below. One emoji "
+        "per caption, no hashtags.\n"
         f'Reply with JSON only: {{"what_happens": "...", "options": [10 x {{"text": "...", "kind": one of {"/".join(KINDS)}}}], '
         f'"top3": [three option numbers, 1 to 10], "best": one option number, "niche": one of {", ".join(NICHE_WORDS)}}}.\n'
-        "The example only shows the format and style; don't reuse its words.\n\n"
-        + EXAMPLE
+        "The examples only show the format and style; don't reuse their words or names.\n\n"
+        + EXAMPLE + "\n" + EXAMPLE_NAMES
         + (f"\nClip type: {style}." if style else "")
         + (f"\nThe creator asked for: {brief[:300]}" if brief else "")
         + (f"\n{retry_note}" if retry_note else "")
         + "\n\nNow this clip.\n"
-        + f"Transcript: {text[:1800]}")
+        + (who or "")
+        + f"Transcript (the payoff is usually near the end): {text[:2400]}")
 
 
-def _hook_problem(hook, text):
-    """Why a hook can't be used, or '' if it's fine."""
+def _copied(hook, text, run=5):
+    """True if the hook lifts a run of `run` words straight from the transcript (it just repeats what was said)."""
+    hw = re.findall(r"[a-z0-9']+", hook.lower().replace("’", "'"))
+    if len(hw) < run:
+        return False
+    joined = " " + " ".join(re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))) + " "
+    return any(" " + " ".join(hw[k:k + run]) + " " in joined for k in range(len(hw) - run + 1))
+
+
+def _hook_problem(hook, text, names=""):
+    """Why a hook can't be used, or '' if it's fine. `names`: extra names the hook may use (stream title, guests)."""
     if not hook:
         return "it was empty"
     words = re.findall(r"[a-z0-9']+", hook.lower())
     if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "we're", "our"):
-        return "it was written as the streamer (I/my); write it about them (bro/chat)"
-    if not grounded(hook, text):
+        return "it was written as the streamer (I/my); write it about them (bro/chat/their name)"
+    if not grounded(hook, text + " " + (names or "")):
         return "it mentioned names, numbers or events that are not in the transcript"
     tw = re.findall(r"[a-z0-9']+", text.lower())
     joined = " " + " ".join(tw) + " "
     if len(words) >= 4 and " " + " ".join(words) + " " in joined:
-        return "it copied a line from the transcript instead of summing up the clip"
+        return "it copied a line from the transcript instead of teasing the payoff"
+    if _copied(hook, text):
+        return "it repeated what someone said word for word; say what it means or how people react instead"
     return ""
 
 
@@ -396,7 +618,7 @@ def _with_emoji(line, text):
 _EMOJI_ANY = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50\u2190-\u21FF]")
 
 
-def _options(d, text):
+def _options(d, text, names=""):
     """The model's 10 options, cleaned and checked. -> list of {text, kind, ok, why, top, best} in the model's order."""
     raw = d.get("options") or d.get("captions") or []
     if isinstance(raw, dict):
@@ -416,7 +638,7 @@ def _options(d, text):
         line = _with_emoji(line, text)
         if any(o["text"].lower() == line.lower() for o in opts):
             continue
-        why = _hook_problem(line, text)
+        why = _hook_problem(line, text, names)
         opts.append({"text": line, "kind": kind if kind in KINDS else "", "ok": not why, "why": why})
     n = len(opts)
     top = [i for i in (_num(v, n) for v in (d.get("top3") or [])[:3]) if i is not None]
@@ -438,13 +660,18 @@ def _pick_best(opts):
     return None
 
 
-def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None):
+def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None, who="", names="", ask=None):
+    """The AI's 10 options, checked, best first. `ask(prompt, attempt)` -> dict overrides the local AI (Claude)."""
     base = heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
     opts, d, note, best = [], {}, "", None
     for attempt in range(2):            # one retry when none of the options can be used
-        d = localai.ask(host, model, _prompt(text, brief, style, note), temperature=0.8 if attempt == 0 else 0.9,
-                        max_tokens=900, timeout=localai.WRITER_TIMEOUT + 60 if model == "writer" else 150)
-        opts = _options(d, text)
+        prompt = _prompt(text, brief, style, note, who)
+        if ask:
+            d = ask(prompt, attempt)
+        else:
+            d = localai.ask(host, model, prompt, temperature=0.8 if attempt == 0 else 0.9,
+                            max_tokens=900, timeout=localai.WRITER_TIMEOUT + 60 if model == "writer" else 150)
+        opts = _options(d, text, names)
         best = _pick_best(opts)
         if best is not None:
             break
@@ -467,14 +694,32 @@ def llm(text, title, host, model, brief="", style="", profile_key=None, creator_
             "title": _title_case(hook), "summary": _clean_line(d.get("what_happens"), 200), "writer": "ai"}
 
 
-def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None):
-    """Hook text + captions for one clip. The local AI writes them when one is set up (the bigger "writer" model
-    when it's downloaded, the smaller one if the writer is too slow or fails); otherwise the built-in writer does."""
+def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
+             creator=None, source_title="", claude_key=""):
+    """Hook text + captions for one clip. Claude writes them when an Anthropic API key is saved in Settings (the best
+    writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
+    too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI."""
+    ppl = []
+    try:
+        ppl = people(creator, source_title, text)
+    except Exception:
+        pass
+    who, names = people_brief(ppl, source_title), names_text(ppl, source_title)
+    if (text or "").strip() and claude_key:
+        import claudewriter
+        if claudewriter.usable():
+            try:
+                cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
+                          ask=lambda prompt, attempt: claudewriter.ask(claude_key, prompt))
+                return {**cap, "model": "claude", "people": [p["call"] for p in ppl]}
+            except Exception as ex:
+                claudewriter.failed(ex)
     if host and model and (text or "").strip():
         tries = [(host, model)] + ([(host, "text")] if model == "writer" else [])
         for h, m in tries:
             try:
-                return {**llm(text, title, h, m, brief, style, profile_key, creator_niche), "model": m}
+                cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names)
+                return {**cap, "model": m, "people": [p["call"] for p in ppl]}
             except (TimeoutError, RuntimeError, OSError):
                 if m == "writer":         # too slow or crashed: the small model writes hooks for the next while
                     localai.writer_was_slow()
@@ -484,7 +729,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
 
 
 # set by ClipForge, not by what you type: kept when you edit the caption in the browser
-_KEEP = ("writer", "model", "hooks", "summary")
+_KEEP = ("writer", "model", "hooks", "summary", "people")
 
 
 def clean(c, old=None):

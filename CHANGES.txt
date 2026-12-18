@@ -1,8 +1,14 @@
-2026-12-18 05 - A faster, more responsive Mac while ClipForge works, and no more leftover live recordings.
+2026-12-18 06 - A faster, more responsive Mac while ClipForge works, and no more leftover live recordings.
 - Live recordings left behind: when ClipForge was closed, restarted or updated while it was watching a stream live, that stream's recording (about 200 MB each) was never deleted. They now get deleted automatically within 10 minutes. A stream being watched right now is never touched.
 - On Macs with 8 GB of memory, ClipForge now works on one recording at a time with fewer helpers, so the Mac doesn't run out of memory and slow everything down.
 - On Macs with under 16 GB of memory, the "large-v3" speech model now runs as "large-v3-turbo": nearly the same accuracy, half the memory, several times faster. (The first time, it downloads once, about 1.6 GB.) It's also in Settings as its own choice.
 - Speech-to-text always leaves one fast core free on 8 GB Macs, so the apps you're using stay snappy.
+2026-12-18 05 - Hooks that keep people watching, with the streamers' names in them.
+- The on-screen hook no longer just repeats something someone said. A hook that copies five or more words in a row from what's said is thrown out, and the AI is told its only job is to make people watch to the end: tease the payoff without giving it away.
+- ClipForge now knows who is in a clip. The streamer comes from the creator it was clipped from (even when they're saved as "lacy - All Videos sorted by Date" or "Kai Cenat Live"). Guests come from the stream or video title ("ft IShowSpeed", "Joe Rogan Experience #2598 - Dave Smith") and from names said out loud. Hooks use the names fans use: "No way Kai said that to Speed 😭".
+- Names that are also ordinary words (Speed, Duke, Case) only count when the title or the creator says so, so "more speed" isn't taken for IShowSpeed.
+- New: Claude can write your hooks and captions (Settings → Local AI → "Best hook writer: Claude"). It's much better than the AI that fits on a MacBook Air at working out who said what to whom. Paste an Anthropic API key (console.anthropic.com → API keys) and press "Save and test". It runs online with your own Anthropic account, at a few cents per clip. If it can't be reached, the built-in AI writes them as before.
+- Clips waiting in the Review Queue get new hooks and captions at the next restart, and again once Claude is set up.
 
 2026-12-18 04 - The real fix for the glitch at the start of clips with jump cuts.
 - Clips with jump cuts (pauses taken out) could have about 2.5 seconds of glitchy sound right at the start. The loudness step after joining the pieces handed out badly timed sound there. Its timing is now made continuous again straight after that step.
