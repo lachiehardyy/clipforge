@@ -1,5 +1,6 @@
 """Media engine: ffmpeg lookup, download, transcription, and clip rendering."""
 import json
+import math
 import os
 import re
 import shutil
@@ -1105,6 +1106,38 @@ def remap_words(words, pieces):
     return out
 
 
+LOUD = "I=-14:TP=-1.5:LRA=11"
+
+
+def loudness_plan(video, cut_start, dur, cancel=None):
+    """Measure the clip's sound first, so the loudness fix is one steady gain for the whole clip (two-pass loudnorm).
+    One-pass loudnorm only knows the first few seconds when it starts, so the opening of a clip could dip, pump or
+    jump in volume. -> the loudnorm filter text, or None (no loudnorm in this ffmpeg, or silence)."""
+    if not has_filter("loudnorm"):
+        return None
+    cmd = [ffmpeg(), "-hide_banner", "-nostats", "-ss", f"{cut_start:.2f}", "-t", f"{dur:.2f}", "-i", str(video), "-vn",
+           "-af", f"aresample=async=1:first_pts=0,loudnorm={LOUD}:print_format=json", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        m = json.loads(r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1])
+        vals = {k: float(m[k]) for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
+    except Exception:
+        return f"loudnorm={LOUD}"            # couldn't measure: the old one-pass way
+    if not all(math.isfinite(v) for v in vals.values()) or vals["input_i"] < -70:
+        return None                          # silence: nothing to even out
+    return (f"loudnorm={LOUD}:measured_I={vals['input_i']}:measured_TP={vals['input_tp']}:measured_LRA={vals['input_lra']}"
+            f":measured_thresh={vals['input_thresh']}:offset={vals['target_offset']}:linear=true")
+
+
+def sound_tail(ln_filter, length):
+    """After the loudness fix: back to 48 kHz (loudnorm works at 192 kHz), and a 30 ms fade in and 60 ms fade out so
+    the first and last sample never click or pop."""
+    parts = ([ln_filter] if ln_filter else []) + ["aresample=48000", "afade=t=in:d=0.03"]
+    if length > 0.5:
+        parts.append(f"afade=t=out:st={max(0.0, length - 0.06):.3f}:d=0.06")
+    return ",".join(parts)
+
+
 def jumpcut_graph(pieces, cut_start, fps, audio, loudnorm):
     """ffmpeg graph pieces that keep only `pieces` (source seconds) of the input, joined back to back.
     Picture -> [vin]; sound -> [aout] (with a 15 ms fade at every join so the cuts don't click)."""
@@ -1120,14 +1153,19 @@ def jumpcut_graph(pieces, cut_start, fps, audio, loudnorm):
     if not audio:
         return v, None
     fade = 0.015
-    a_parts = [f"[0:a]asplit={k}" + "".join(f"[r{i}]" for i in range(k))] if k > 1 else []
+    # sound that starts a moment after the picture (common in stream recordings) is padded with silence, not pulled
+    # forward, so it stays in step with the picture from the very first frame
+    a_parts = [f"[0:a]aresample=async=1:first_pts=0,asplit={k}" + "".join(f"[r{i}]" for i in range(k))] if k > 1 else \
+        ["[0:a]aresample=async=1:first_pts=0[r0]"]
     for i, (a, b) in enumerate(rel):
-        src = f"[r{i}]" if k > 1 else "[0:a]"
+        src = f"[r{i}]"
         ln = b - a
         f = (f",afade=t=in:d={fade}:curve=tri,afade=t=out:st={max(0.0, ln - fade):.3f}:d={fade}:curve=tri"
              if ln > 4 * fade else "")
         a_parts.append(f"{src}atrim=start={a:.4f}:end={b:.4f},asetpts=PTS-STARTPTS{f}[q{i}]")
-    tail = ",loudnorm=I=-14:TP=-1.5:LRA=11" if loudnorm else ""
+    # loudnorm: True (one-pass, old callers), a measured filter text from loudness_plan(), or None/False
+    ln = f"loudnorm={LOUD}" if loudnorm is True else (loudnorm or None)
+    tail = "," + sound_tail(ln, sum(b - a for a, b in rel))
     a_parts.append("".join(f"[q{i}]" for i in range(k)) + f"concat=n={k}:v=0:a=1{tail}[aout]")
     return v, ";".join(a_parts)
 
@@ -1206,7 +1244,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
         report.update(pieces=pieces or [], cuts=max(0, len(pieces) - 1) if pieces else 0,
                       removed=round(dur - out_len, 2), length=round(out_len, 2))
     if pieces:
-        vcut, acut = jumpcut_graph(pieces, cut_start, fps, True, has_filter("loudnorm"))
+        vcut, acut = jumpcut_graph(pieces, cut_start, fps, True, loudness_plan(video, cut_start, dur, cancel))
         base = vcut + ";" + vertical_graph(layout, _out_track(fx, cut_start, pieces), False, cam, (info["w"], info["h"]),
                                            src="[vin]") + ";" + acut
         words, cap_start = remap_words(words, pieces), 0.0
@@ -1267,7 +1305,9 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             amap, af = ["-map", "[aout]"], []
         else:
             amap = ["-map", "0:a?"]
-            af = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if has_filter("loudnorm") else []
+            af = []
+            if info["audio"]:
+                af = ["-af", "aresample=async=1:first_pts=0," + sound_tail(loudness_plan(video, cut_start, dur, cancel), dur)]
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
             cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in, *card_in,

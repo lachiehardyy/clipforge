@@ -156,6 +156,50 @@ def on_decision(user_id, clip_id, verdict):
     return None
 
 
+def _own(user_id, sid):
+    r = db.q("SELECT * FROM scheduled_posts WHERE id=? AND user_id=?", (sid, user_id), one=True)
+    if not r:
+        raise LookupError("Not found.")
+    return r
+
+
+def move(user_id, sid, at, now=None):
+    """Give a waiting clip a time you chose. It goes up then, even outside your posting hours (still 15 minutes
+    after any other automatic post)."""
+    now = now or time.time()
+    r = _own(user_id, sid)
+    if r["status"] != "waiting":
+        raise ValueError("It isn't waiting any more, so its time can't be changed.")
+    try:
+        at = float(at)
+    except (TypeError, ValueError):
+        raise ValueError("Pick a date and time.")
+    if at < now - 60:
+        raise ValueError("That time has already passed. Pick a later one, or press Post now.")
+    if at > now + 60 * 86400:
+        raise ValueError("Pick a time in the next 60 days.")
+    db.update("scheduled_posts", sid, at=at, manual=1, message=None)
+
+
+def post_now(user_id, sid):
+    """Post a waiting (or failed/skipped) scheduled clip straight away, whatever the time."""
+    import publishing
+    r = _own(user_id, sid)
+    if r["status"] not in ("waiting", "failed", "skipped"):
+        raise ValueError("It's already going up." if r["status"] == "posting" else "It's already posted.")
+    if not db.get_connection(user_id, "youtube"):
+        raise ValueError("Connect YouTube on the Publishing page first.")
+    c = db.get_clip(r["clip_id"], user_id)
+    if not c or c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
+        raise ValueError("The clip's video isn't ready. Open it and re-render it first.")
+    jid = publishing.start(user_id, c, "youtube", _body(c, r["privacy"] or "public"), how=MODE)   # ValueError if already on
+    if c.get("decision") != "approved":
+        import rules
+        rules.record_feedback(c, user_id, "approved", "Posted from the schedule")
+    db.update("scheduled_posts", sid, status="posting", job_id=jid, posted=time.time(), message="Uploading…")
+    return jid
+
+
 def cancel(user_id, sid):
     r = db.q("SELECT * FROM scheduled_posts WHERE id=? AND user_id=?", (sid, user_id), one=True)
     if not r:
@@ -199,10 +243,13 @@ def sweep(now=None):
         st = db.get_settings(uid)
         if publishing.mode(st) == "full_manual" or not db.get_connection(uid, "youtube"):
             continue
-        if not _in_hours(st, now) or now - _last_auto_post(uid) < MIN_GAP:
+        if now - _last_auto_post(uid) < MIN_GAP:
             continue
+        hours = _in_hours(st, now)
         for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=? ORDER BY at, id",
                       (uid, now)):
+            if not hours and not r.get("manual"):
+                continue                     # times you set by hand go up outside your posting hours too
             c = db.get_clip(r["clip_id"], uid)
             if not c or c.get("decision") == "rejected" or c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
                 db.update("scheduled_posts", r["id"], status="skipped",
@@ -240,6 +287,17 @@ def left_today(user_id, now=None):
     return (r or {}).get("n") or 0
 
 
+def _why_waiting(r, now, hours, gap_left):
+    """For a clip whose time has come but that hasn't gone up yet: why, in plain words."""
+    if r["status"] != "waiting" or r["at"] > now:
+        return None
+    if not hours and not r.get("manual"):
+        return "Waiting for your posting hours"
+    if gap_left > 0:
+        return f"Next in about {max(1, int(gap_left // 60) + 1)} min (posts stay 15 min apart)"
+    return "Going up within a minute"
+
+
 def listing(user_id, now=None):
     """For the Review Queue and Publishing page: what's coming up, and the last day of what went up."""
     import publishing
@@ -250,6 +308,8 @@ def listing(user_id, now=None):
                 "WHERE s.user_id=? AND (s.status='waiting' OR COALESCE(s.posted, s.created)>=?) ORDER BY s.at",
                 (user_id, now - 86400))
     items = []
+    hours = _in_hours(st, now)
+    gap_left = MIN_GAP - (now - _last_auto_post(user_id))
     for r in rows:
         if r["status"] == "cancelled":
             continue
@@ -259,7 +319,8 @@ def listing(user_id, now=None):
         items.append({"id": r["id"], "clip_id": r["clip_id"], "title": r["title"] or f"Clip {r['clip_id']}",
                       "score": r["score"], "version": r["version"], "has_thumb": bool(r["thumb"]), "at": r["at"],
                       "privacy": r["privacy"], "status": r["status"], "message": msg, "url": r["url"],
-                      "late": r["status"] == "waiting" and r["at"] < now - 120})
+                      "late": r["status"] == "waiting" and r["at"] < now - 120, "manual": bool(r.get("manual")),
+                      "why": _why_waiting(r, now, hours, gap_left)})
     a, b = publishing.window(st)
     return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "approved_on": approved_on(st),
             "privacy": privacy_of(st),

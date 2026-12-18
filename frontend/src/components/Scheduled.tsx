@@ -1,4 +1,4 @@
-import { CalendarClock, CalendarPlus, Check as CheckIcon, ExternalLink, X } from 'lucide-react';
+import { CalendarClock, CalendarPlus, Check as CheckIcon, Clock, ExternalLink, Pencil, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, Card, Check, Chip, Field, Input, LinkButton, Loading, Modal, Muted, Select } from './ui';
 import { useData } from '../hooks/useData';
@@ -6,7 +6,7 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { heat } from '../services/format';
 
-type Item = { id: number; clip_id: number; title: string; score: number | null; version: number; has_thumb: boolean; at: number; privacy: string; status: 'waiting' | 'posting' | 'posted' | 'failed' | 'skipped'; message: string | null; url: string | null; late: boolean };
+type Item = { id: number; clip_id: number; title: string; score: number | null; version: number; has_thumb: boolean; at: number; privacy: string; status: 'waiting' | 'posting' | 'posted' | 'failed' | 'skipped'; message: string | null; url: string | null; late: boolean; manual: boolean; why: string | null };
 export type SchedState = { items: Item[]; window: [number, number]; per_day: number; mode: string; youtube: boolean; waiting: number; approved_on: boolean; privacy: string };
 type Plan = { times: { clip_id: number; title: string; score: number | null; at: number }[]; skipped: { clip_id: number; title: string; why: string }[] };
 
@@ -53,7 +53,7 @@ export function ScheduleModal({ ids, onClose, onDone }: { ids: number[]; onClose
           </li>))}</ol>}
         {plan.skipped.length > 0 && <div className="text-[13px] text-zinc-400"><div className="mb-1 font-semibold text-zinc-300">Not scheduled</div>{plan.skipped.map(s => <div key={s.clip_id}>• {s.title}: {s.why}</div>)}</div>}
         <Field label="YouTube visibility"><Select value={privacy} onChange={e => setPrivacy(e.target.value)} options={PRIV} /></Field>
-        <Muted>Scheduling a clip also approves it. You can take any clip off the schedule until it goes up.</Muted>
+        <Muted>Scheduling a clip also approves it. Until it goes up you can change its time, post it straight away, or take it off the schedule.</Muted>
         <div className="flex justify-end gap-2">
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
           <Button variant="primary" busy={busy} disabled={!plan.times.length || (info ? !info.youtube : false)} onClick={go}><CalendarPlus className="size-4" />Schedule {plan.times.length}</Button>
@@ -104,20 +104,45 @@ function Hours({ d, save }: { d: SchedState; save: (b: Record<string, string>) =
   );
 }
 
-function Row({ it, cancel }: { it: Item; cancel: (id: number) => void }) {
-  const chip = it.status === 'waiting' ? (it.late ? <Chip tone="warn">Waiting for your posting hours</Chip> : <Chip>{it.privacy}</Chip>)
+const toLocal = (t: number) => { const d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+
+function Row({ it, cancel, reload }: { it: Item; cancel: (id: number) => void; reload: () => void }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(toLocal(it.at));
+  const [busy, setBusy] = useState(false);
+  const waiting = it.status === 'waiting';
+  const now = async () => {
+    if (!confirm(`Post “${it.title}” to YouTube Shorts now?`)) return;
+    setBusy(true);
+    try { await api(`/api/schedule/${it.id}/now`, { method: 'POST' }); toast('Posting now. Your phone gets an alert when it’s up.'); reload(); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const move = async () => {
+    const t = new Date(val).getTime() / 1000;
+    if (!val || Number.isNaN(t)) { toast('Pick a date and time.', true); return; }
+    try { await api(`/api/schedule/${it.id}`, { method: 'PUT', body: { at: t } }); toast('Time changed to ' + when(t)); setEditing(false); reload(); }
+    catch (e) { toast((e as Error).message, true); }
+  };
+  const chip = waiting ? (it.why ? <Chip tone="warn">{it.why}</Chip> : <Chip>{it.privacy}{it.manual ? ' · your time' : ''}</Chip>)
     : it.status === 'posting' ? <Chip tone="brand">{it.message || 'Uploading…'}</Chip>
     : it.status === 'posted' ? <Chip tone="ok">Posted</Chip>
     : <Chip tone="bad" title={it.message || ''}>{it.status === 'failed' ? 'Failed' : 'Skipped'}{it.message ? `: ${it.message.replace(/^Skipped: /, '')}` : ''}</Chip>;
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
       <div className="aspect-[9/16] w-[34px] shrink-0 rounded border border-ink-700 bg-ink-800 bg-cover bg-center" style={it.has_thumb ? { backgroundImage: `url(/media/clipthumb/${it.clip_id}?v=${it.version})` } : undefined} />
-      <span className="w-[140px] shrink-0 text-[13px] font-semibold text-brand-200">{when(it.at)}</span>
+      {editing ? <span className="flex shrink-0 items-center gap-1.5">
+        <Input type="datetime-local" className="!h-8 w-[200px] !py-0 text-[13px]" value={val} onChange={e => setVal(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') move(); if (e.key === 'Escape') setEditing(false); }} autoFocus />
+        <Button size="sm" variant="primary" onClick={move}>Save</Button><Button size="sm" variant="quiet" onClick={() => setEditing(false)}>Cancel</Button></span>
+        : <button type="button" disabled={!waiting} onClick={() => { setVal(toLocal(it.at)); setEditing(true); }} title={waiting ? 'Change the date and time' : undefined}
+          className={'w-[140px] shrink-0 text-left text-[13px] font-semibold text-brand-200 ' + (waiting ? 'flex items-center gap-1 hover:text-white' : '')}>{when(it.at)}{waiting && <Pencil className="size-3 opacity-60" />}</button>}
       {it.score != null && <span className="num text-[12.5px] font-bold" style={{ color: heat(it.score) }}>{it.score}</span>}
       <a href={'#/clip/' + it.clip_id} className="min-w-0 flex-1 truncate text-[13.5px] text-zinc-200 hover:text-brand-300" title={it.title}>{it.title}</a>
       {chip}
       {it.url && <LinkButton size="sm" href={it.url} target="_blank" rel="noopener"><ExternalLink className="size-3.5" />Open</LinkButton>}
-      {it.status === 'waiting' && <Button size="sm" variant="quiet" onClick={() => cancel(it.id)}>Take off</Button>}
+      {(waiting || it.status === 'failed' || it.status === 'skipped') && <Button size="sm" variant="primary" busy={busy} onClick={now}><Send className="size-3.5" />Post now</Button>}
+      {waiting && !editing && <Button size="sm" variant="quiet" onClick={() => { setVal(toLocal(it.at)); setEditing(true); }}><Clock className="size-3.5" />Change time</Button>}
+      {waiting && <Button size="sm" variant="quiet" onClick={() => cancel(it.id)}>Take off</Button>}
     </div>
   );
 }
@@ -145,7 +170,7 @@ export function ScheduledPosts({ settings, hideEmpty, refresh }: { settings?: bo
         {!d.youtube && <p className="text-[13px] text-amber-300">Connect YouTube below for scheduled posts to go up.</p>}
         {d.mode === 'full_manual' && <p className="text-[13px] text-amber-300">Full manual never uploads, so nothing scheduled goes up while it’s picked.</p>}
       </div>}
-      {d.items.length ? <div className="max-h-[360px] divide-y divide-ink-800 overflow-y-auto">{d.items.map(it => <Row key={it.id} it={it} cancel={cancel} />)}</div>
+      {d.items.length ? <div className="max-h-[360px] divide-y divide-ink-800 overflow-y-auto">{d.items.map(it => <Row key={it.id + ':' + it.at} it={it} cancel={cancel} reload={s.reload} />)}</div>
         : <p className="px-4 py-3 text-[13px] text-zinc-500">Nothing scheduled. {d.approved_on ? 'Approve a clip, or tick' : 'Tick'} clips in the Review Queue and press “Schedule to YouTube Shorts”.</p>}
     </Card>
   );
