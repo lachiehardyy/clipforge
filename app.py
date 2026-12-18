@@ -135,7 +135,9 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 # storage and speed (see storage.py)
                 *storage.KEYS,
                 # top clips posted to YouTube Shorts by themselves (see autopost.py)
-                *autopost.KEYS}
+                *autopost.KEYS,
+                # clips you picked or approved, posted at your posting times (see postplan.py)
+                "sched_approved", "sched_privacy"}
 
 
 # ------------------------------------------------------------ auth
