@@ -1,3 +1,9 @@
+2026-12-18 05 - A faster, more responsive Mac while ClipForge works, and no more leftover live recordings.
+- Live recordings left behind: when ClipForge was closed, restarted or updated while it was watching a stream live, that stream's recording (about 200 MB each) was never deleted. They now get deleted automatically within 10 minutes. A stream being watched right now is never touched.
+- On Macs with 8 GB of memory, ClipForge now works on one recording at a time with fewer helpers, so the Mac doesn't run out of memory and slow everything down.
+- On Macs with under 16 GB of memory, the "large-v3" speech model now runs as "large-v3-turbo": nearly the same accuracy, half the memory, several times faster. (The first time, it downloads once, about 1.6 GB.) It's also in Settings as its own choice.
+- Speech-to-text always leaves one fast core free on 8 GB Macs, so the apps you're using stay snappy.
+
 2026-12-18 04 - The real fix for the glitch at the start of clips with jump cuts.
 - Clips with jump cuts (pauses taken out) could have about 2.5 seconds of glitchy sound right at the start. The loudness step after joining the pieces handed out badly timed sound there. Its timing is now made continuous again straight after that step.
 - Clips without jump cuts weren't affected. Re-render a clip (or use the redo) to fix one made before this update.

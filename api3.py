@@ -30,7 +30,9 @@ RECOMMENDED = [
     {"name": "llava:7b", "kind": "vision", "size_gb": 4.7, "ram_gb": 8, "note": "Stronger vision model; 16 GB recommended."},
 ]
 WHISPER_MODELS = [("", "Automatic"), ("tiny", "tiny (75 MB, fastest)"), ("base", "base (145 MB)"), ("small", "small (480 MB)"),
-                  ("medium", "medium (1.5 GB)"), ("large-v3", "large-v3 (3 GB, most accurate)")]
+                  ("medium", "medium (1.5 GB)"),
+                  ("large-v3-turbo", "large-v3-turbo (1.6 GB, nearly as accurate, much faster)"),
+                  ("large-v3", "large-v3 (3 GB, most accurate; runs as turbo on Macs under 16 GB)")]
 
 
 def _recorded(uid):
