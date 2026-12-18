@@ -56,7 +56,7 @@ def context_for_project(p, user_id=None):
         camp = db.q("SELECT * FROM campaigns WHERE id=? AND user_id=?", (c["campaign_id"], uid), one=True)
     pid = p.get("profile_id") or (c or {}).get("profile_id") or (camp or {}).get("profile_id")
     prof = db.q("SELECT * FROM profiles WHERE id=? AND user_id=?", (pid, uid), one=True) if pid else None
-    return {"user_id": uid, "creator": c, "creator_id": (c or {}).get("id"), "campaign": camp,
+    return {"user_id": uid, "creator": c, "source_title": p.get("title") or "", "creator_id": (c or {}).get("id"), "campaign": camp,
             "campaign_id": (camp or {}).get("id"), "profile": prof, "profile_id": (prof or {}).get("id"),
             "extra": (c or {}).get("instructions") or "", "clip_profile": _clip_profile(_j(p.get("options"), {}), c, camp)}
 
