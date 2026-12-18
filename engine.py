@@ -1132,7 +1132,9 @@ def loudness_plan(video, cut_start, dur, cancel=None):
 def sound_tail(ln_filter, length):
     """After the loudness fix: back to 48 kHz (loudnorm works at 192 kHz), and a 30 ms fade in and 60 ms fade out so
     the first and last sample never click or pop."""
-    parts = ([ln_filter] if ln_filter else []) + ["aresample=48000", "afade=t=in:d=0.03"]
+    # asetpts: loudnorm after the jump-cut join hands out ~2.5 s of badly timed audio frames near the start (the
+    # glitch heard on 18 Dec); numbering the samples afresh after it makes the timing continuous again
+    parts = ([ln_filter] if ln_filter else []) + ["aresample=48000", "asetpts=N/SR/TB", "afade=t=in:d=0.03"]
     if length > 0.5:
         parts.append(f"afade=t=out:st={max(0.0, length - 0.06):.3f}:d=0.06")
     return ",".join(parts)
