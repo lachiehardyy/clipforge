@@ -15,6 +15,27 @@ import traceback
 import webbrowser
 from pathlib import Path
 
+
+def _already_running(host, port):
+    """True if another ClipForge (or anything else) already listens on this port. Checked before anything else starts,
+    so a second copy opened while the first is still starting or busy never touches the database or starts its own
+    monitors; it just leaves the running one alone."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((host, port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+if __name__ == "__main__" and _already_running(os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8765"))):
+    print(f"\n  ClipForge is already running at http://localhost:{os.environ.get('PORT', '8765')}\n", flush=True)
+    sys.exit(0)
+
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse

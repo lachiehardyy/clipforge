@@ -90,7 +90,8 @@ SECRET_SETTINGS = {"yt_client_secret", "tt_client_secret", "update_token", "twit
 def init(path):
     global _conn
     vault.init(Path(path).parent)
-    _conn = sqlite3.connect(str(path), check_same_thread=False)
+    # wait up to 30s for a busy database instead of failing at once with "database is locked"
+    _conn = sqlite3.connect(str(path), check_same_thread=False, timeout=30)
     _conn.row_factory = sqlite3.Row
     with _lock:
         _conn.executescript(SCHEMA)
