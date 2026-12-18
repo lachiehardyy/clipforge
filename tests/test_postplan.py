@@ -176,3 +176,21 @@ def test_redo_waits_for_new_render_and_old_post_deleted_then_reposts(client, mon
     postplan.sweep(when_ + 400)
     assert len(launched) == 1                                # deleted: the fixed version goes up (a repost is allowed)
     assert db.q("SELECT status FROM scheduled_posts WHERE id=?", (row["id"],), one=True)["status"] == "posting"
+
+
+def test_renders_left_queued_by_a_restart_are_put_back_in_line(client, monkeypatch):
+    import pipeline
+    uid = me(client)
+    pid = project(uid)
+    a, b = clip(pid), clip(pid)
+    db.update("clips", a, status="queued")
+    db.update("clips", b, status="rendering")
+    p2 = project(uid)
+    db.update("projects", p2, status="error")
+    c = clip(p2)
+    db.update("clips", c, status="queued")
+    sent = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, cid, **k: sent.append(cid))
+    pipeline._requeue_renders()
+    assert a in sent and b in sent and c not in sent
+    assert db.get_clip(c)["status"] == "ready"          # its project didn't finish: back to its last video
