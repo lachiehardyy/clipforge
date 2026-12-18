@@ -256,6 +256,8 @@ def cpu_threads():
         import storage
         if storage.settings().get("gentle_mode") != "0" and storage.on_battery():
             return max(2, _cpu_threads() // 2)
+        if storage.small_mac():
+            return max(2, _cpu_threads() - 1)       # one fast core always free for you and the apps you're using
     except Exception:
         pass
     return _cpu_threads()
@@ -405,7 +407,21 @@ def _transcribe_chunk(model, audio, language, on_frac, task="transcribe"):
 
 MLX_REPOS = {"tiny": "mlx-community/whisper-tiny-mlx", "base": "mlx-community/whisper-base-mlx",
              "small": "mlx-community/whisper-small-mlx", "medium": "mlx-community/whisper-medium-mlx",
-             "large-v3": "mlx-community/whisper-large-v3-mlx"}
+             "large-v3": "mlx-community/whisper-large-v3-mlx", "large-v3-turbo": "mlx-community/whisper-large-v3-turbo"}
+
+
+def speech_model(size):
+    """The speech model actually used. On a Mac with under 16 GB of memory, large-v3 runs as large-v3-turbo: almost the
+    same accuracy, about half the memory and several times faster. (Full large-v3 on such a Mac fills the memory and
+    makes the whole computer slow and unresponsive while it works.)"""
+    if size == "large-v3":
+        try:
+            import storage
+            if storage.ram_gb() < 16:
+                return "large-v3-turbo"
+        except Exception:
+            pass
+    return size
 
 
 def _mlx_ok():
@@ -450,6 +466,7 @@ def transcribe(wav, model_size=None, language=None, offset=0.0, total=0.0, progr
     spoken. english=True: speech in another language comes back translated into English words (Whisper's translate
     task), so hooks, captions and burned-in words are English. Uses MLX Whisper on Apple Silicon when it is installed
     (falls back to faster-whisper if it fails)."""
+    model_size = speech_model(model_size)
     if _mlx_ok():
         try:
             return _transcribe_mlx(wav, model_size, language, offset, progress, english)

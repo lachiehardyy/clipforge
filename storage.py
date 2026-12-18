@@ -96,8 +96,36 @@ def on_battery():
     return bool(_batt["v"])
 
 
+_ram = {"gb": None}
+
+
+def ram_gb():
+    """The Mac's memory in GB (read once)."""
+    if _ram["gb"] is None:
+        try:
+            import localai
+            _ram["gb"] = float(localai._ram_gb())
+        except Exception:
+            _ram["gb"] = 8.0
+    return _ram["gb"]
+
+
+def small_mac():
+    """True on a Mac with 8 GB of memory (or less). Speech-to-text, the built-in AI and video work all share that memory,
+    so doing several heavy things at once makes the Mac swap to disk and everything (not only ClipForge) slows to a
+    crawl."""
+    return ram_gb() <= 9
+
+
 def limit_workers(cfg):
-    """On battery, do one thing at a time (slower, but cool and quiet)."""
+    """On an 8 GB Mac, one recording at a time and fewer helpers, so the Mac never runs out of memory. On battery, do one
+    thing at a time (slower, but cool and quiet)."""
+    if small_mac():
+        cfg = dict(cfg)
+        cfg["project_workers"] = 1
+        cfg["section_workers"] = min(cfg.get("section_workers", 2), 2)
+        cfg["stage2_workers"] = 1
+        cfg["small_mac"] = True
     if settings().get("gentle_mode") != "0" and on_battery():
         cfg = dict(cfg)
         cfg["section_workers"] = 1
@@ -280,10 +308,46 @@ def tidy(force=False):
             removed["previews"] = n
         except Exception:
             traceback.print_exc()
+        # 6. live-stream recordings left behind when ClipForge was closed, restarted or updated mid-stream (a stream
+        #    being watched right now is never touched)
+        try:
+            n, b = _tidy_live_leftovers()
+            freed += b
+            removed["live_leftovers"] = n
+        except Exception:
+            traceback.print_exc()
         _last.update(at=now, freed=freed, removed=removed)
         return {"freed": freed, "removed": removed}
     finally:
         _lock.release()
+
+
+def _tidy_live_leftovers():
+    """Delete the rolling recording folder (data/live/<number>) of every live session that isn't running any more.
+    Normally a session deletes its own folder when the stream ends, but if ClipForge stops mid-stream (closed, updated,
+    restarted, crashed) the folder stayed behind forever: about 200 MB each. -> (folders removed, bytes freed)"""
+    import shutil
+    root = Path(DATA) / "live"
+    if not root.is_dir():
+        return 0, 0
+    try:
+        import live
+        with live._lock:
+            running = {str(sid) for sid in live._sessions}
+    except Exception:
+        return 0, 0           # can't tell what is running: leave everything
+    n = freed = 0
+    for d in root.iterdir():
+        if not d.is_dir() or not d.name.isdigit() or d.name in running:
+            continue
+        if time.time() - d.stat().st_mtime < 120:
+            continue          # just created: its session may still be starting up
+        b = _size(d)
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            n += 1
+            freed += b
+    return n, freed
 
 
 def _loop():
