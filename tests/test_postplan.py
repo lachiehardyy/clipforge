@@ -143,3 +143,36 @@ def test_waiting_reason_is_explained(client):
     assert it["why"] == "Waiting for your posting hours"
     it = postplan.listing(uid, now=_at(9, 30))["items"][0]
     assert it["why"] == "Going up within a minute"
+
+
+def test_redo_waits_for_new_render_and_old_post_deleted_then_reposts(client, monkeypatch):
+    import pipeline
+    import publish
+    launched, rendered = [], []
+    uid, ids = _setup(client, n=1)
+    db.x("UPDATE scheduled_posts SET status='cancelled' WHERE user_id<>?", (uid,))
+    cid = ids[0]
+    db.update("clips", cid, version=2, decision="approved")
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, created, mode) VALUES(?,?,?,?,?,?,?)",
+         (cid, uid, "youtube", "done", "https://youtube.com/shorts/OLDvid123", _at(7), "scheduled"))
+    monkeypatch.setattr(pipeline, "submit", lambda fn, c: rendered.append(c))
+    monkeypatch.setattr(publishing, "_launch", lambda *a: launched.append(a) if a[1] == uid else None)
+    there = {"v": True}
+    monkeypatch.setattr(publish, "fresh_token", lambda *a: "tok")
+    monkeypatch.setattr(publish, "youtube_exists", lambda tok, vid: there["v"] if vid == "OLDvid123" else None)
+    r = client.post("/api/schedule/redo", json={"clip_ids": [cid]})
+    assert r.status_code == 200 and rendered == [cid] and r.json()["redo"][0]["old"].endswith("OLDvid123")
+    row = db.q("SELECT * FROM scheduled_posts WHERE clip_id=? AND status='waiting'", (cid,), one=True)
+    assert row["replaces_url"] and row["min_version"] == 3
+    when_ = max(row["at"], _at(9)) + 60
+    postplan.sweep(when_)
+    assert not launched                                      # still rendering
+    assert postplan.listing(uid, when_)["items"][-1]["why"] == "Making the fixed version…"
+    db.update("clips", cid, status="ready", version=3)
+    postplan.sweep(when_)
+    assert not launched                                      # the old post is still on YouTube
+    assert db.q("SELECT message FROM scheduled_posts WHERE id=?", (row["id"],), one=True)["message"] == postplan.WAIT_DELETE
+    there["v"] = False
+    postplan.sweep(when_ + 400)
+    assert len(launched) == 1                                # deleted: the fixed version goes up (a repost is allowed)
+    assert db.q("SELECT status FROM scheduled_posts WHERE id=?", (row["id"],), one=True)["status"] == "posting"

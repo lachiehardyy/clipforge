@@ -156,6 +156,84 @@ def on_decision(user_id, clip_id, verdict):
     return None
 
 
+GONE_EVERY = 5 * 60            # how often to look whether an old post was deleted on YouTube
+
+
+def last_post_url(clip_id):
+    r = db.q("SELECT url FROM publishes WHERE clip_id=? AND platform='youtube' AND status='done' ORDER BY id DESC LIMIT 1",
+             (clip_id,), one=True)
+    return (r or {}).get("url")
+
+
+def redo(user_id, clip_ids, privacy="public", now=None):
+    """Make each clip again (fresh render with today's fixes) and post the new version in place of its old post.
+    The new post waits until (1) the new render is done and (2) you've deleted the old post on YouTube (ClipForge
+    can't delete it for you: its YouTube permission is upload + read only), then takes the next free posting time
+    (or goes straight away if that time has passed)."""
+    import pipeline
+    import publishing
+    now = now or time.time()
+    st = db.get_settings(user_id)
+    if publishing.mode(st) == "full_manual":
+        raise ValueError("Publishing is set to Full manual, which never uploads. Pick another mode first.")
+    if not db.get_connection(user_id, "youtube"):
+        raise ValueError("Connect YouTube on the Publishing page first.")
+    privacy = privacy if privacy in PRIVACY else "public"
+    done, skipped = [], []
+    for cid in clip_ids:
+        c = db.get_clip(int(cid), user_id)
+        if not c:
+            continue
+        old = last_post_url(c["id"])
+        if not old:
+            skipped.append({"clip_id": c["id"], "title": c["title"], "why": "it isn't on YouTube, so there's nothing to replace"})
+            continue
+        if c["status"] in ("queued", "rendering"):
+            skipped.append({"clip_id": c["id"], "title": c["title"], "why": "it's rendering right now; try again in a minute"})
+            continue
+        db.x("UPDATE scheduled_posts SET status='cancelled', message='Replaced by a redo' WHERE clip_id=? AND status='waiting'",
+             (c["id"],))
+        db.update("clips", c["id"], status="queued")
+        pipeline.submit(pipeline.render_clip_row, c["id"])
+        done.append({"clip_id": c["id"], "title": c["title"], "old": old, "version": (c.get("version") or 0) + 1})
+    times = _free(st, _taken(user_id), now, len(done))
+    for row, t in zip(done, times):
+        db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created, replaces_url, min_version) "
+             "VALUES(?,?,?,?,?,?,?,?,?)", (user_id, row["clip_id"], "youtube", t, privacy, "waiting", now, row["old"],
+                                           row["version"]))
+        row["at"] = t
+    return {"redo": done, "skipped": skipped}
+
+
+def _redo_blocker(r, c, uid, st, now):
+    """For a redo: None when it may go up now, else why it's waiting (and remembers the YouTube check)."""
+    import publish
+    if c.get("status") in ("queued", "rendering") or (c.get("version") or 0) < (r.get("min_version") or 0):
+        return "Making the fixed version…"
+    if c.get("status") != "ready":
+        return "The fixed version failed to render: open the clip and press Re-render"
+    vid = publish.youtube_video_id(r["replaces_url"])
+    if not vid:
+        return None
+    if r.get("gone_checked") and now - r["gone_checked"] < GONE_EVERY and r.get("message") == WAIT_DELETE:
+        return WAIT_DELETE
+    try:
+        token = publish.fresh_token("youtube", uid, st)
+    except Exception:
+        return "Can't reach YouTube to check the old post"
+    there = publish.youtube_exists(token, vid)
+    db.update("scheduled_posts", r["id"], gone_checked=now)
+    if there is None:
+        return "Can't reach YouTube to check the old post"
+    if there:
+        db.update("scheduled_posts", r["id"], message=WAIT_DELETE)
+        return WAIT_DELETE
+    return None
+
+
+WAIT_DELETE = "Waiting for you to delete the old post on YouTube"
+
+
 def _own(user_id, sid):
     r = db.q("SELECT * FROM scheduled_posts WHERE id=? AND user_id=?", (sid, user_id), one=True)
     if not r:
@@ -192,7 +270,12 @@ def post_now(user_id, sid):
     c = db.get_clip(r["clip_id"], user_id)
     if not c or c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
         raise ValueError("The clip's video isn't ready. Open it and re-render it first.")
-    jid = publishing.start(user_id, c, "youtube", _body(c, r["privacy"] or "public"), how=MODE)   # ValueError if already on
+    if r.get("replaces_url"):
+        why = _redo_blocker(r, c, user_id, db.get_settings(user_id), time.time())
+        if why:
+            raise ValueError(why + ".")
+    body = {**_body(c, r["privacy"] or "public"), "repost": bool(r.get("replaces_url"))}
+    jid = publishing.start(user_id, c, "youtube", body, how=MODE)   # ValueError if already on (unless it's a redo)
     if c.get("decision") != "approved":
         import rules
         rules.record_feedback(c, user_id, "approved", "Posted from the schedule")
@@ -251,6 +334,17 @@ def sweep(now=None):
             if not hours and not r.get("manual"):
                 continue                     # times you set by hand go up outside your posting hours too
             c = db.get_clip(r["clip_id"], uid)
+            if r.get("replaces_url") and c:
+                if _redo_blocker(r, c, uid, st, now):
+                    continue
+                try:
+                    jid = publishing.start(uid, c, "youtube", {**_body(c, r["privacy"] or "public"), "repost": True},
+                                           how=MODE)
+                except ValueError as e:
+                    db.update("scheduled_posts", r["id"], status="skipped", message=str(e)[:200])
+                    continue
+                db.update("scheduled_posts", r["id"], status="posting", job_id=jid, posted=now, message="Uploading…")
+                break
             if not c or c.get("decision") == "rejected" or c.get("status") != "ready" or not c.get("file") or c.get("cleared"):
                 db.update("scheduled_posts", r["id"], status="skipped",
                           message="Skipped: the clip was rejected, deleted or is being re-rendered")
@@ -289,7 +383,15 @@ def left_today(user_id, now=None):
 
 def _why_waiting(r, now, hours, gap_left):
     """For a clip whose time has come but that hasn't gone up yet: why, in plain words."""
-    if r["status"] != "waiting" or r["at"] > now:
+    if r["status"] != "waiting":
+        return None
+    if r.get("replaces_url"):
+        c = db.get_clip(r["clip_id"]) or {}
+        if c.get("status") in ("queued", "rendering") or (c.get("version") or 0) < (r.get("min_version") or 0):
+            return "Making the fixed version…"
+        if r.get("message") == WAIT_DELETE:
+            return WAIT_DELETE
+    if r["at"] > now:
         return None
     if not hours and not r.get("manual"):
         return "Waiting for your posting hours"
@@ -320,6 +422,7 @@ def listing(user_id, now=None):
                       "score": r["score"], "version": r["version"], "has_thumb": bool(r["thumb"]), "at": r["at"],
                       "privacy": r["privacy"], "status": r["status"], "message": msg, "url": r["url"],
                       "late": r["status"] == "waiting" and r["at"] < now - 120, "manual": bool(r.get("manual")),
+                      "replaces": r.get("replaces_url"),
                       "why": _why_waiting(r, now, hours, gap_left)})
     a, b = publishing.window(st)
     return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "approved_on": approved_on(st),

@@ -174,6 +174,12 @@ def _m18_schedule_manual():
     _add_cols("scheduled_posts", (("manual", "INTEGER DEFAULT 0"),))
 
 
+def _m19_schedule_redo():
+    """Post a clip again in place of an older post of it (after a fix): the post it replaces, the version it waits
+    for, and when ClipForge last looked whether the old post is gone from YouTube."""
+    _add_cols("scheduled_posts", (("replaces_url", "TEXT"), ("min_version", "INTEGER"), ("gone_checked", "REAL")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -189,7 +195,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (15, "campaigns about one chosen video", _m15_campaign_video),
               (16, "pick streams, videos or both per creator", _m16_track),
               (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts),
-              (18, "set a scheduled clip's time by hand", _m18_schedule_manual)]
+              (18, "set a scheduled clip's time by hand", _m18_schedule_manual),
+              (19, "post a fixed clip in place of its old post", _m19_schedule_redo)]
 
 
 def migrate():

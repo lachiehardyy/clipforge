@@ -1,3 +1,8 @@
+2026-12-18 03 - Fix a posted clip and put the fixed version up in place of the old post.
+- ClipForge can now make a posted clip again with today's fixes (like the new sound at the start) and schedule the fixed version to replace the old post.
+- The fixed version waits until it has finished rendering AND you've deleted the old post on YouTube (ClipForge can see when it's gone, but its YouTube permission can't delete videos). Then it goes up at the next free posting time, or straight away if that has passed.
+- In "Scheduled for YouTube Shorts" these show "Replaces old post" (tap to open it) and say what they're waiting for. "Post now" works once the old post is deleted.
+
 2026-12-18 02 - Post scheduled clips yourself, change their times, and a fix for sound problems at the start of clips.
 - Each clip in "Scheduled for YouTube Shorts" now has "Post now": it goes up on YouTube Shorts straight away, whatever the time.
 - "Change time" (or tap the time) lets you pick any date and time for a scheduled clip. A time you pick yourself is kept exactly, even outside your posting hours.
