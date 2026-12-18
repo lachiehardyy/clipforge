@@ -55,7 +55,9 @@ for f in (RIG / "hls").rglob("*"):
     d = drm / "hls" / f.relative_to(RIG / "hls")
     if f.is_dir():
         d.mkdir(parents=True, exist_ok=True)
-    elif f.suffix == ".m3u8" and f.name == "index.m3u8":
+        continue
+    d.parent.mkdir(parents=True, exist_ok=True)      # rglob may list a file before its folder (or the top folder)
+    if f.suffix == ".m3u8" and f.name == "index.m3u8":
         t = f.read_text().replace("#EXT-X-TARGETDURATION", '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://secret",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXT-X-TARGETDURATION', 1)
         d.write_text(t)
     elif f.suffix == ".m3u8":

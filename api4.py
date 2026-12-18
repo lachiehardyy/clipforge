@@ -317,6 +317,19 @@ def register(app, current_user, data_dir):
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @app.post("/api/schedule/redo")
+    async def schedule_redo(request: Request, user=Depends(current_user)):
+        """{clip_ids, privacy}: render each clip again and post the new version once its old post is deleted."""
+        import postplan
+        b = await request.json()
+        ids = b.get("clip_ids") or []
+        if not isinstance(ids, list) or not ids:
+            raise HTTPException(400, "Pick at least one clip.")
+        try:
+            return postplan.redo(user["id"], ids[:100], str(b.get("privacy") or "public"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @app.put("/api/schedule/{sid}")
     async def schedule_move(sid: int, request: Request, user=Depends(current_user)):
         """{at: epoch seconds}: change a waiting clip's posting time."""

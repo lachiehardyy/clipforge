@@ -6,7 +6,7 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { heat } from '../services/format';
 
-type Item = { id: number; clip_id: number; title: string; score: number | null; version: number; has_thumb: boolean; at: number; privacy: string; status: 'waiting' | 'posting' | 'posted' | 'failed' | 'skipped'; message: string | null; url: string | null; late: boolean; manual: boolean; why: string | null };
+type Item = { id: number; clip_id: number; title: string; score: number | null; version: number; has_thumb: boolean; at: number; privacy: string; status: 'waiting' | 'posting' | 'posted' | 'failed' | 'skipped'; message: string | null; url: string | null; late: boolean; manual: boolean; why: string | null; replaces: string | null };
 export type SchedState = { items: Item[]; window: [number, number]; per_day: number; mode: string; youtube: boolean; waiting: number; approved_on: boolean; privacy: string };
 type Plan = { times: { clip_id: number; title: string; score: number | null; at: number }[]; skipped: { clip_id: number; title: string; why: string }[] };
 
@@ -138,6 +138,7 @@ function Row({ it, cancel, reload }: { it: Item; cancel: (id: number) => void; r
           className={'w-[140px] shrink-0 text-left text-[13px] font-semibold text-brand-200 ' + (waiting ? 'flex items-center gap-1 hover:text-white' : '')}>{when(it.at)}{waiting && <Pencil className="size-3 opacity-60" />}</button>}
       {it.score != null && <span className="num text-[12.5px] font-bold" style={{ color: heat(it.score) }}>{it.score}</span>}
       <a href={'#/clip/' + it.clip_id} className="min-w-0 flex-1 truncate text-[13.5px] text-zinc-200 hover:text-brand-300" title={it.title}>{it.title}</a>
+      {it.replaces && <a href={it.replaces} target="_blank" rel="noopener" className="text-[12px] text-amber-300 hover:underline" title="This fixed version replaces that post. Delete the old one on YouTube and this goes up by itself.">Replaces old post ↗</a>}
       {chip}
       {it.url && <LinkButton size="sm" href={it.url} target="_blank" rel="noopener"><ExternalLink className="size-3.5" />Open</LinkButton>}
       {(waiting || it.status === 'failed' || it.status === 'skipped') && <Button size="sm" variant="primary" busy={busy} onClick={now}><Send className="size-3.5" />Post now</Button>}

@@ -5,6 +5,7 @@ You bring your own developer credentials (see README) - that's what keeps this f
 """
 import math
 import os
+import re
 import time
 from urllib.parse import urlencode
 
@@ -136,6 +137,24 @@ def yt_channel_name(token):
         return items[0]["snippet"]["title"] if items else "YouTube channel"
     except Exception:
         return "YouTube channel"
+
+
+def youtube_video_id(url):
+    m = re.search(r"(?:shorts/|v=|youtu\.be/)([A-Za-z0-9_-]{6,})", url or "")
+    return m.group(1) if m else None
+
+
+def youtube_exists(token, vid):
+    """Is this video still on YouTube? (needs only the read-only permission ClipForge already has) -> True/False,
+    or None when YouTube couldn't be asked."""
+    try:
+        r = requests.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "id", "id": vid},
+                         headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        if not r.ok:
+            return None
+        return bool(r.json().get("items"))
+    except Exception:
+        return None
 
 
 def youtube_upload(token, path, title, description, privacy="private", tags=None):
