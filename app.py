@@ -513,6 +513,9 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
         raise HTTPException(400, "This clip is already rendering.")
     body = await request.json()
     p = db.get_project(c["project_id"])
+    gone = pipeline.footage_gone(p)
+    if gone:
+        raise HTTPException(400, gone)
     lo, hi = _analyzed(p)
     try:
         t0, t1 = float(body.get("start", c["t0"])), float(body.get("end", c["t1"]))

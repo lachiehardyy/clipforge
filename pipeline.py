@@ -1,6 +1,7 @@
 """Background jobs: turn a source video into scored, rendered 9:16 clips."""
 import itertools
 import json
+import os
 import queue
 import re
 import shutil
@@ -55,6 +56,7 @@ def init(data_dir):
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
     _requeue_renders()
+    _repair_missing_footage()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
 
@@ -73,6 +75,42 @@ def _requeue_renders():
                 db.update("clips", c["id"], status="ready")
             else:
                 db.update("clips", c["id"], status="error", error="The app was closed before this clip was made.")
+        except Exception:
+            traceback.print_exc()
+
+
+class FootageGone(RuntimeError):
+    """The footage a clip needs is no longer on the Mac and can't be fetched again."""
+
+
+LIVE_GONE = ("This clip was caught live, and the bit of stream it was cut from has been cleared from your Mac, so it "
+             "can't be made again. The clip you already have is kept as it is.")
+FILE_GONE = ("The video this clip was cut from has been deleted, so it can't be made again. The clip you already have "
+             "is kept as it is.")
+
+
+def footage_gone(p):
+    """-> a plain reason when this project's footage is a file on the Mac that is no longer there (a live cut that was
+    cleared, or a deleted upload), else None. Footage read from a platform link can always be fetched again."""
+    if p.get("src_path"):
+        return None if (DATA / p["src_path"]).exists() else FILE_GONE
+    src = str(p.get("source") or "")
+    if src and "://" not in src and os.path.isabs(src) and not os.path.exists(src):
+        return LIVE_GONE if p.get("live_session") else FILE_GONE
+    return None
+
+
+def _repair_missing_footage():
+    """Clips left showing "Render failed: ... No such file" because their live cut had been cleared (before this was
+    handled): put back the video they had."""
+    for c in db.q("SELECT id FROM clips WHERE status='error' AND (error LIKE '%No such file%' OR error LIKE '%Error opening input%')"):
+        try:
+            v = db.q("SELECT id, file FROM clip_versions WHERE clip_id=? ORDER BY version DESC, id DESC", (c["id"],))
+            v = next((r for r in v if r["file"] and (DATA / r["file"]).exists()), None)
+            if v:
+                revert_clip(c["id"], v["id"])
+                p = db.get_project(db.get_clip(c["id"])["project_id"])
+                db.update("clips", c["id"], error=footage_gone(p) or None)
         except Exception:
             traceback.print_exc()
 
@@ -1160,6 +1198,9 @@ def render_clip_row(cid):
     if c.get("auto_posted"):        # you're fixing a clip that went up by itself: don't delete it after 2 hours
         db.update("clips", cid, auto_keep=1)
     try:
+        gone = footage_gone(p)
+        if gone:
+            raise FootageGone(gone)
         off = 0.0
         if p["src_path"]:
             src = DATA / p["src_path"]
@@ -1248,12 +1289,14 @@ def render_clip_row(cid):
     except Exception as e:
         traceback.print_exc()
         db.update("clips", cid, status="error", error=str(e)[:400])
-        if cid in _length_fixed and prev_file:      # a length fix that can't be rendered: keep the clip it had
+        # a length fix that can't be rendered, or footage that is gone for good: keep the clip it had
+        if (cid in _length_fixed or isinstance(e, FootageGone)) and prev_file and (DATA / prev_file).exists():
             _length_fixed.discard(cid)
             v = db.q("SELECT id FROM clip_versions WHERE clip_id=? AND file=?", (cid, prev_file), one=True)
             if v:
                 try:
                     revert_clip(cid, v["id"])
+                    db.update("clips", cid, error=str(e)[:400])
                 except Exception:
                     traceback.print_exc()
 
