@@ -1,3 +1,8 @@
+2026-12-19 02 - Clips rated 80+ now really post themselves to YouTube Shorts.
+- Almost every 80+ clip was being skipped by the automatic posting check, even though its hook was fine. The hook on screen is written In Title Case, and the check took every capitalised word ("Way", "Picked", "Player") for a person's name that isn't said in the clip. It also didn't know the streamer's and guests' names, which hooks are allowed to use since 18 Dec ("No way Lacy picked that player 😭"). Both are fixed: the check now reads the hook the way the AI wrote it and knows who is in the clip.
+- Clips that were skipped for this get checked again by themselves, so ones from the last 3 days (instead of only the last day) can still go up. Rejected clips are never posted.
+- Made-up names, numbers or events in a hook still stop a clip from posting by itself, and so does the AI not being sure enough (your setting).
+
 2026-12-18 07 - Clips waiting to be made again no longer get stuck after an update.
 - If ClipForge restarted (for example after Update now) while clips were waiting to render, they stayed "queued" for good and couldn't be re-rendered. Now they're put back in line when ClipForge starts.
 

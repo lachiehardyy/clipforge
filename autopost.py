@@ -3,7 +3,7 @@
 A clip goes up on its own only when ALL of these hold (otherwise it simply waits in the Review Queue as before):
   * its score is 85 or higher (Settings: top_auto_score, never below 80),
   * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
-    already on YouTube, and made in the last day AND after automatic posting was switched on (top_auto_since), so
+    already on YouTube, and made in the last 3 days AND after automatic posting was switched on (top_auto_since), so
     nothing already sitting in ClipForge suddenly goes up,
   * the caption check below is confident (top_auto_confidence, default 85 out of 100).
 
@@ -43,7 +43,8 @@ MODE = "auto_top"            # publishes.mode for these posts
 MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
-FRESH = 86400                # only clips made in the last day
+FRESH = 3 * 86400            # only clips made in the last 3 days
+CHECK_V = 2                  # bump when the check changes so old results are redone (2: names + Title Case fixed)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
 _lock = threading.Lock()
@@ -131,6 +132,8 @@ def check_of(c):
         return None
     if k and "for" in k and k["for"] != _cap_key(c):
         return None             # the hook, caption or video changed since: check again
+    if k and k.get("v", 1) < CHECK_V:
+        return None             # checked by an older, stricter-by-mistake version of the check: check again
     return k
 
 
@@ -140,7 +143,23 @@ def _emoji(s):
     return bool(re.search("[\U0001F000-\U0001FAFF☀-➿⭐⬆↔-⇿]", s or ""))
 
 
-def rule_problems(c, cap, campaign_tags=()):
+def names_for(c, proj=None):
+    """Names the hook may use beyond the transcript, exactly as the hook writer was given them: the streamer, guests and
+    the stream title. Without these every hook that names the streamer ("No way Lacy…") failed the check."""
+    import captions
+    import rules
+    try:
+        proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
+        ctx = rules.context_for_project(proj) if proj else {}
+        src = (ctx or {}).get("source_title") or proj.get("title") or ""
+        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+        return captions.names_text(ppl, src)
+    except Exception:
+        traceback.print_exc()
+        return ""
+
+
+def rule_problems(c, cap, campaign_tags=(), names=""):
     """Plain reasons the hook/caption can't go out automatically ([] = all fine)."""
     import captions
     text = c.get("transcript") or ""
@@ -149,14 +168,15 @@ def rule_problems(c, cap, campaign_tags=()):
     out = []
     if cap.get("writer") != "ai":
         out.append("the hook was written by the built-in rules, not the AI")
-    why = captions._hook_problem(hook, text)
+    # the on-screen hook is shown in Title Case; check the words as the AI wrote them
+    why = captions._hook_problem(captions.untitle(hook, main, text), text, names)
     if why:
         out.append("hook: " + why)
     if hook and not _emoji(hook):
         out.append("the hook has no emoji")
     if not main:
         out.append("there's no caption")
-    elif not captions.grounded(main, text):
+    elif not captions.grounded(captions.untitle(main, text), text + " " + (names or "")):
         out.append("the caption mentions names, numbers or events that aren't in the transcript")
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]
@@ -230,11 +250,11 @@ def run_check(c, st=None, ask=None, look=None):
     cfg = settings(st=st)
     cap = json.loads(c.get("cap") or "null") or {}
     res = {"ok": False, "confidence": 0, "problems": [], "screen": "", "scores": [], "checked": time.time(), "retry": False,
-           "for": _cap_key(c)}
+           "for": _cap_key(c), "v": CHECK_V}
     proj = db.get_project(c["project_id"]) or {}
     camp = (rules.context_for_project(proj) or {}).get("campaign") if proj else None
     camp_tags = rules._hashtags(camp.get("hashtags")) if camp else []
-    res["problems"] = rule_problems(c, cap, camp_tags)
+    res["problems"] = rule_problems(c, cap, camp_tags, names_for(c, proj))
     if res["problems"]:
         return res
     if ask is None or look is None:
@@ -364,7 +384,7 @@ def _check_bg(cid, st):
     except Exception:
         traceback.print_exc()
         db.update("clips", cid, autocheck=json.dumps({"ok": False, "confidence": 0, "retry": True, "checked": time.time(),
-                                                      "problems": ["the check crashed"]}))
+                                                      "problems": ["the check crashed"], "v": CHECK_V}))
     finally:
         _running.clear()
 
