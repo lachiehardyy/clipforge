@@ -1,3 +1,11 @@
+2026-12-19 03 - Steady volume in every clip: no more loud starts that suddenly drop, or sound that swells and dips.
+- The step that evens out a clip's loudness was meant to turn the whole clip up or down by one steady amount. On stream audio, which already peaks near full volume, it quietly switched to a mode that kept changing the volume while the clip played (up to 20 dB of swing on some 19 Dec clips).
+- Now the whole clip gets one fixed boost (or cut), and only the very loudest instants (shouts, bangs) are held back so they never distort.
+- Clips with jump cuts now measure only the parts that are kept, so the boost fits the clip you actually hear.
+- Pops or silent gaps that are already in a stream's own recording (for example Twitch muting a section) can't be fixed by ClipForge.
+- Clips caught live can be made again: the bit of stream a live clip was cut from used to be deleted after 2 hours, so trimming or re-making it later failed with "Render failed: ... No such file or directory". It's now kept as long as the clip still has its video.
+- If that footage is gone anyway (clips made before this update), ClipForge now says so plainly and the clip keeps the video it had, instead of showing "Render failed". Clips already stuck on that error get their video back when ClipForge starts.
+
 2026-12-19 02 - Clips rated 80+ now really post themselves to YouTube Shorts.
 - Almost every 80+ clip was being skipped by the automatic posting check, even though its hook was fine. The hook on screen is written In Title Case, and the check took every capitalised word ("Way", "Picked", "Player") for a person's name that isn't said in the clip. It also didn't know the streamer's and guests' names, which hooks are allowed to use since 18 Dec ("No way Lacy picked that player 😭"). Both are fixed: the check now reads the hook the way the AI wrote it and knows who is in the clip.
 - Clips that were skipped for this get checked again by themselves, so ones from the last 3 days (instead of only the last day) can still go up. Rejected clips are never posted.

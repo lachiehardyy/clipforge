@@ -32,7 +32,7 @@ CUT_BEFORE, CUT_AFTER = 50.0, 40.0     # the stretch sent to the clipper around 
 CUT_GAP = 120.0            # seconds between two moments sent to the clipper
 MAX_CUTS = 15              # moments sent to the clipper per stream at most (keeps the Mac cool on long streams)
 CHAT_LAG = 6.0             # chat reacts a few seconds after the moment itself
-KEEP_CUTS = 2 * 3600       # a cut whose clip is made is kept 2 h (so "Make the video again" still works), then deleted
+KEEP_CUTS = 2 * 3600       # a cut is deleted 2 h after the last clip made from it no longer has its video
 MAX_WATCHES = 2            # streams watched at once at most (each one is a live video download and speech-to-text)
 COVERED = 0.8              # a replay whose stream was watched live for 80% or more isn't clipped again
 
@@ -380,8 +380,9 @@ def chat_boost(h):
 
 
 def tidy_cuts(data_dir=None):
-    """Clear up after the clipper. A moment the judge turned down leaves nothing behind (no project, no cut); a cut that
-    became a clip is kept 2 hours (so "Make the video again" works), then deleted. The clip itself stays."""
+    """Clear up after the clipper. A moment the judge turned down leaves nothing behind (no project, no cut). A cut that
+    became a clip is kept as long as any of its clips still has its video (so trims, text changes and "Make the video
+    again" keep working), and deleted 2 hours after the last one is cleared (rejected, posted long ago, or deleted)."""
     import pipeline
     for p in db.q("SELECT id, source FROM projects WHERE live_session IS NOT NULL AND status IN ('done','error') AND "
                   "NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id=projects.id)"):
@@ -393,6 +394,9 @@ def tidy_cuts(data_dir=None):
     for f in d.glob("*.mp4"):
         age = time.time() - f.stat().st_mtime
         p = db.q("SELECT id, status FROM projects WHERE source=?", (str(f),), one=True)
+        if p and db.q("SELECT 1 FROM clips WHERE project_id=? AND ((file IS NOT NULL AND cleared IS NULL) OR "
+                      "status IN ('queued','rendering')) LIMIT 1", (p["id"],), one=True):
+            continue                     # a clip from it can still be trimmed or made again
         if (p is None and age > 600) or (p and p["status"] in ("done", "error") and age > KEEP_CUTS):
             f.unlink(missing_ok=True)
 
