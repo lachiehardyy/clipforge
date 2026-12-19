@@ -424,6 +424,30 @@ instant zero mid unreal insane crazy wild easy hard big huge main actual literal
 _HOOK_BANNED = re.compile(r"#|https?://|\bsubscribe\b|\blink in bio\b", re.I)
 
 
+def untitle(line, *refs):
+    """Undo ClipForge's Title Case on a hook ("No Way Lacy Picked That Player" -> "No way Lacy picked that player") so
+    the name check doesn't take every capitalised word for a name. A word keeps its capital only when it isn't an
+    ordinary word: not in the word lists and not written in lower case in `refs` (the caption, the transcript)."""
+    words = re.findall(r"[A-Za-z][A-Za-z'’]*", line or "")
+    caps = [w for w in words if w[:1].isupper()]
+    if len(words) < 3 or len(caps) < 0.7 * len(words):
+        return line
+    lower = set(re.findall(r"\b[a-z][a-z']*", " ".join(r or "" for r in refs).replace("’", "'")))
+    first = [True]
+
+    def fix(m):
+        w = m.group(0)
+        if first[0]:
+            first[0] = False
+            return w
+        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+            return w
+        low = w.lower().replace("’", "'")
+        base = re.sub(r"'s$", "", low)
+        return w.lower() if (low in lower or base in lower or base in STOP or base in _STARTERS) else w
+    return re.sub(r"[A-Za-z][A-Za-z'’]*", fix, line)
+
+
 def _norm(s):
     return re.sub(r"[^a-z0-9 ]+", " ", s.lower())
 

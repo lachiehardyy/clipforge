@@ -201,3 +201,26 @@ def test_editing_the_caption_needs_a_new_check(client):
     assert autopost.check_of(db.get_clip(cid))["ok"]
     db.update("clips", cid, cap=json.dumps({**CAP, "title": "Chat was not ready for this 😭"}))
     assert autopost.check_of(db.get_clip(cid)) is None
+
+
+def test_title_case_hook_naming_the_streamer_passes_the_rules(client):
+    """Lachie's 80+ clips were all skipped: the on-screen hook is Title Case, so every capitalised word looked like a
+    name that isn't in the transcript, and the streamer's name (which the hook writer is allowed to use) wasn't known."""
+    text = ("alright I'm gonna let you guys pick your one, who is it, pick your one, no way you picked him, "
+            "he can't even shoot bro")
+    cap = {"title": "No Way Lacy Picked That Player 😭", "main": "No way Lacy picked that player 😭",
+           "tags": CAP["tags"], "writer": "ai"}
+    c = {"transcript": text, "t0": 0, "t1": 30}
+    assert autopost.rule_problems(c, cap, (), "")
+    assert autopost.rule_problems(c, cap, (), "lacy - All Videos sorted by Date live") == []
+    # a name that's neither said nor the streamer still stops it
+    bad = {**cap, "title": "No Way Drake Picked That Player 😭", "main": "No way Drake picked that player 😭"}
+    assert autopost.rule_problems(c, bad, (), "Lacy")
+
+
+def test_old_checks_are_redone_after_the_fix(client):
+    uid, cid = _setup(client)
+    c = db.get_clip(cid)
+    db.update("clips", cid, autocheck=json.dumps({"ok": False, "problems": ["hook: x"], "for": autopost._cap_key(c),
+                                                  "checked": time.time()}))
+    assert autopost.check_of(db.get_clip(cid)) is None

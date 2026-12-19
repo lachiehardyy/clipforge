@@ -121,3 +121,10 @@ def test_creator_niche_wins_for_a_trader():
     assert captions.niche_of_text("we went to the shops then played a game and went to the gym") is None
     cap = captions.generate("this slot machine is trash bro", "x", creator_niche="trading")
     assert cap["tags"][0] == "#trading"
+
+
+def test_untitle_keeps_names_and_lowers_ordinary_words():
+    assert captions.untitle("No Way Lacy Picked That Player 😭", "No way Lacy picked that player 😭") == \
+        "No way Lacy picked that player 😭"
+    assert captions.untitle("Chat thought bro was getting robbed 💀") == "Chat thought bro was getting robbed 💀"
+    assert captions.untitle("Bro Wasn’t Invited? 😂", "no I just wasn't invited bro") == "Bro wasn’t invited? 😂"
