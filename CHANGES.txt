@@ -1,3 +1,9 @@
+2026-12-19 01 - Steady volume in every clip: no more loud starts that suddenly drop, or sound that swells and dips.
+- The step that evens out a clip's loudness was meant to turn the whole clip up or down by one steady amount. On stream audio, which already peaks near full volume, it quietly switched to a mode that kept changing the volume while the clip played (up to 20 dB of swing on some 19 Dec clips).
+- Now the whole clip gets one fixed boost (or cut), and only the very loudest instants (shouts, bangs) are held back so they never distort.
+- Clips with jump cuts now measure only the parts that are kept, so the boost fits the clip you actually hear.
+- Pops or silent gaps that are already in a stream's own recording (for example Twitch muting a section) can't be fixed by ClipForge.
+
 2026-12-18 07 - Clips waiting to be made again no longer get stuck after an update.
 - If ClipForge restarted (for example after Update now) while clips were waiting to render, they stayed "queued" for good and couldn't be re-rendered. Now they're put back in line when ClipForge starts.
 
