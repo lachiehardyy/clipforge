@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import editstyle
+
 import framing
 
 os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
@@ -807,36 +809,67 @@ def card_png(text, path, width=1080):
 
 
 # Caption looks. Colours are ASS &HBBGGRR. "hi" is the colour of the word being spoken (None = no karaoke highlight).
+# font: a font file shipped in fonts/ (None = the font passed in, Arial). low: default height of the captions above the
+# bottom, as a share of the frame. emph: the colour of highlighted words (the line that lands, names, money, shouted
+# words) and how much bigger they are. "punch" is the streamer look of the best clipping channels: one or two big
+# condensed words at a time, a little below the middle. "clean" is the calmer podcast look.
 CAPTION_STYLES = {
     "bold":     {"scale": 1.00, "upper": True,  "hi": "&H7B4FFF&", "outline": 14, "shadow": 2, "chunk": 3, "pop": False},
     "gaming":   {"scale": 1.12, "upper": True,  "hi": "&H00E5FF&", "outline": 9,  "shadow": 3, "chunk": 2, "pop": False},
-    "minimal":  {"scale": 0.78, "upper": False, "hi": None,        "outline": 22, "shadow": 1, "chunk": 5, "pop": False},
+    "minimal":  {"scale": 0.78, "upper": False, "hi": None,        "outline": 22, "shadow": 1, "chunk": 5, "pop": False,
+                 "emph": None},
     "emphasis": {"scale": 1.25, "upper": True,  "hi": "&H66FF33&", "outline": 10, "shadow": 2, "chunk": 1, "pop": True},
+    "punch":    {"scale": 1.85, "upper": True,  "hi": None,        "outline": 9,  "shadow": 3, "chunk": 2, "pop": True,
+                 "font": "Anton", "low": 0.33, "emph": ("&H00E1FF&", 112), "spacing": 1},
+    "clean":    {"scale": 1.08, "upper": False, "hi": None,        "outline": 9,  "shadow": 2, "chunk": 3, "pop": False,
+                 "font": "Poppins ExtraBold", "low": 0.25, "emph": ("&H00E1FF&", 100)},
 }
+EMPH_DEFAULT = ("&H00E1FF&", 100)        # yellow, same size
+SPEAKER_COLOURS = ["&HFFFFFF&", "&HFFD27A&"]   # white for whoever talks first, light blue for the other person
+FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+FONT_FILES = {"Anton": "Anton-Regular.ttf", "Poppins ExtraBold": "Poppins-ExtraBold.ttf"}
+
+
+def caption_font(style, fallback="Arial"):
+    """The font a caption style uses, if its file is shipped with ClipForge; else the fallback."""
+    f = (CAPTION_STYLES.get(style) or {}).get("font")
+    return f if f and (FONTS_DIR / FONT_FILES.get(f, "")).exists() else fallback
 
 
 def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin_v=None, cards=None, card_y=None,
-              style="bold", size_pct=None):
-    """Burned-in captions. style: bold | gaming | minimal | emphasis. size_pct scales the font (100 = normal)."""
+              style="bold", size_pct=None, emph=None, speakers=None, tags=False):
+    """Burned-in captions. style: one of CAPTION_STYLES. size_pct scales the font (100 = normal).
+    emph: indexes of words to highlight. speakers: a speaker number per word (two colours), or None.
+    tags: transcript annotations like "[laughs]" show as *LAUGHS* instead of being dropped."""
+    import editstyle
     sty = CAPTION_STYLES.get(style) or CAPTION_STYLES["bold"]
+    font = caption_font(style, font)
     per_chunk = per_chunk or sty["chunk"]
     vertical = H > W
     scale = sty["scale"] * (min(max(float(size_pct), 50), 160) / 100 if size_pct else 1.0)
     fs = int((W * 0.075 if vertical else H * 0.06) * scale)
     if margin_v is None:
-        margin_v = int(H * 0.22) if vertical else int(H * 0.08)
+        margin_v = int(H * sty.get("low", 0.22)) if vertical else int(H * 0.08)
     outline = max(2, fs // sty["outline"])
     cfs = int(W * 0.064)
+    emph_col, emph_size = (sty["emph"] if "emph" in sty else EMPH_DEFAULT) or (None, 100)
+    if emph is None:                       # marks carried on the words themselves (they survive jump cuts)
+        emph = {k for k, w in enumerate(words) if w.get("em")}
+    emph = set(emph or ()) if emph_col else set()
+    if speakers is None and any("sp" in w for w in words):
+        speakers = [int(w.get("sp") or 0) for w in words]
+    if speakers is not None and len(speakers) != len(words):
+        speakers = None
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{font},{fs},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
-        f"{outline},{sty['shadow']},2,60,60,{margin_v},1",
+        f"Style: Default,{font},{fs},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,{0 if sty.get('font') else -1},0,0,0,100,100,"
+        f"{sty.get('spacing', 0)},0,1,{outline},{sty['shadow']},2,60,60,{margin_v},1",
         # a white label with dark text (BorderStyle 3 = opaque box; the box colour is the outline colour)
-        f"Style: Card,{font},{cfs},&H00111111,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
+        f"Style: Card,Arial,{cfs},&H00111111,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,"
         f"{int(cfs * 0.42)},0,5,120,120,0,1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -848,20 +881,33 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin
             y = int(card_y if card_y else H // 2)
             out.append(f"Dialogue: 1,{_ass_time(s0)},{_ass_time(s1)},Card,,0,0,0,,"
                        f"{{\\an5\\pos({W // 2},{y})\\fad(120,120)}}{txt}")
+    # what each word shows as: annotations become tags (or are dropped), the rest as said
+    items = []
+    for k, w in enumerate(words):
+        tag = editstyle.tag_for(w.get("w", ""))
+        if tag is None and re.match(r"^\s*[\[(].*[\])]\s*$", str(w.get("w", ""))):
+            continue                       # some other annotation ("[music]"): not a caption
+        if tag is not None and not tags:
+            continue
+        items.append((k, w, tag))
     chunks, cur = [], []
-    for w in words:
-        cur.append(w)
-        if len(cur) >= per_chunk or re.search(r"[.?!,;:]$", w["w"]):
+    for k, w, tag in items:
+        spk = speakers[k] if speakers else 0
+        if cur and (tag or cur[-1][2] or (speakers and speakers[cur[-1][0]] != spk)):
+            chunks.append(cur)             # a tag stands alone, and a new speaker starts a new line
+            cur = []
+        cur.append((k, w, tag))
+        if len(cur) >= per_chunk or re.search(r"[.?!,;:]$", w["w"]) or tag:
             chunks.append(cur)
             cur = []
     if cur:
         chunks.append(cur)
     for ci, chunk in enumerate(chunks):
-        next_start = chunks[ci + 1][0]["s"] if ci + 1 < len(chunks) else None
-        for i, w in enumerate(chunk):
+        next_start = chunks[ci + 1][0][1]["s"] if ci + 1 < len(chunks) else None
+        for i, (k, w, tag) in enumerate(chunk):
             start = w["s"] - cut_start
             if i + 1 < len(chunk):
-                end = chunk[i + 1]["s"] - cut_start
+                end = chunk[i + 1][1]["s"] - cut_start
             else:
                 end = w["e"] + 0.15
                 if next_start is not None:
@@ -870,13 +916,43 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin
             if end <= start:
                 end = start + 0.1
             parts = []
-            for j, cw in enumerate(chunk):
+            for j, (kk, cw, ctag) in enumerate(chunk):
+                base = SPEAKER_COLOURS[min(speakers[kk], 1)] if speakers else "&HFFFFFF&"
+                if ctag:
+                    parts.append("{\\c" + (emph_col or "&H00E1FF&") + "}" + ctag + "{\\c" + base + "}")
+                    continue
                 txt = re.sub(r"[{}\\]", "", cw["w"])
                 txt = txt.upper() if sty["upper"] else txt
-                parts.append("{\\c" + sty["hi"] + "}" + txt + "{\\c&HFFFFFF&}" if j == i and sty["hi"] else txt)
-            pop = "{\\fscx80\\fscy80\\t(0,90,\\fscx100\\fscy100)}" if sty["pop"] and i == 0 else ""
+                if j == i and sty["hi"]:
+                    col, size = sty["hi"], 100
+                elif kk in emph:
+                    col, size = emph_col, emph_size
+                else:
+                    col, size = (base if base != "&HFFFFFF&" else None), 100
+                if col or size != 100:
+                    on = ("\\c" + col if col else "") + (f"\\fscx{size}\\fscy{size}" if size != 100 else "")
+                    off = ("\\c" + base if col else "") + ("\\fscx100\\fscy100" if size != 100 else "")
+                    parts.append("{" + on + "}" + txt + "{" + off + "}")
+                else:
+                    parts.append(txt)
+            pop = "{\\fscx85\\fscy85\\t(0,80,\\fscx100\\fscy100)}" if sty["pop"] and i == 0 else ""
             out.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{pop}{' '.join(parts)}")
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def copy_fonts(dest):
+    """Put the shipped caption fonts next to the subtitle file, so the subtitle renderer finds them (fontsdir=.)."""
+    import shutil
+    n = 0
+    for f in FONT_FILES.values():
+        src = FONTS_DIR / f
+        if src.exists():
+            try:
+                shutil.copy(src, Path(dest) / f)
+                n += 1
+            except OSError:
+                pass
+    return n
 
 
 OUT_W, OUT_H = 1080, 1920          # 9:16: what TikTok, Reels and YouTube Shorts want
@@ -957,7 +1033,16 @@ def _crop_frac(label_in, rect, ow, oh, label_out):
             f"scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{label_out}")
 
 
-def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]"):
+def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]", zoom=None):
+    """The 9:16 picture, with the editing style's zooms (zoom: a filter chain for the whole picture, or ("bot", chain)
+    for the face camera half of a split screen)."""
+    g = _vertical_graph(layout, fx, fps_cap, cam, src_wh, src, zoom[1] if isinstance(zoom, tuple) else None)
+    if zoom and isinstance(zoom, str) and g.endswith("[base]"):
+        g = g[:-len("[base]")] + "," + zoom + ",setsar=1,setdar=9/16[base]"
+    return g
+
+
+def _vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]", bot_zoom=None):
     """The 9:16 picture. Expressions use the frame's own size (iw/ih), so any resolution, shape or rotation works.
     layout: crop (follow the face) | blur (whole frame over a blurred copy) | split.
     split with cam {"kind": "cam", "face", "box"}: the content on top, the face camera box below (box None: a box is
@@ -990,7 +1075,8 @@ def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v
                 f"[a]scale=216:230:force_original_aspect_ratio=increase,crop=216:230,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
                 f"[b1]scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
                 f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2[top];"
-                + _crop_frac("[c]", rect, OUT_W, SPLIT_BOT, "[bot]") + ";"
+                + _crop_frac("[c]", rect, OUT_W, SPLIT_BOT, "[botz]" if bot_zoom else "[bot]") + ";"
+                + (f"[botz]{bot_zoom}[bot];" if bot_zoom else "") +
                 f"[top][bot]vstack,setsar=1,setdar=9/16[base]")
     if layout == "blur" or layout == "split":
         # whole frame fitted in the middle over a blurred copy of itself; the blur is done small, then enlarged (3x faster)
@@ -1205,7 +1291,54 @@ def snap_pieces(pieces, cut_start, fps):
 
 def render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
                 watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0,
-                hint=None, protect=None):
+                hint=None, protect=None, edit=None):
+    """See _render_clip. A render with an editing style that fails (an older ffmpeg without a filter it needs) is done
+    again without the style, so a clip is never lost to a zoom or a sound effect."""
+    kw = dict(layout=layout, captions=captions, font=font, cancel=cancel, cards=cards, watermark=watermark, cap_pct=cap_pct,
+              cap_style=cap_style, cap_size=cap_size, dead_air=dead_air, report=report, min_len=min_len, hint=hint,
+              protect=protect)
+    if not edit:
+        return _render_clip(video, start, end, words, out_path, **kw)
+    try:
+        return _render_clip(video, start, end, words, out_path, edit=edit, **kw)
+    except Cancelled:
+        raise
+    except RuntimeError as e:
+        print(f"[clipforge] Styled render failed ({str(e)[:200]}); rendering without zooms and sound effects.")
+        if report is not None:
+            report.pop("edit", None)
+        return _render_clip(video, start, end, words, out_path, **kw)
+
+
+def _edit_plan(edit, video, words, start, end, cut_start, dur, pieces, db, info, cancel=None):
+    """The editing style turned into this clip's details: words marked to highlight ("em") and with who says them
+    ("sp", only when two voices are clearly told apart), and where the zooms and sound effects go (seconds in the
+    finished clip). -> (words, {"zooms", "sfx"})"""
+    import speakers
+    r = edit["recipe"]
+    words = [dict(w) for w in words]
+    pay = edit.get("payoff_t")
+    for k in editstyle.emphasis(words, pay if pay is not None else edit.get("peak_t"), edit.get("names") or ()):
+        words[k]["em"] = True
+    if r.get("speakers") and info["audio"]:
+        labs = speakers.label(video, cut_start, dur, words)
+        if labs:
+            for w, l in zip(words, labs):
+                w["sp"] = l
+    loud = None
+    if int(r.get("zoom_max") or 0) > 0 and info["audio"]:
+        if db is None:
+            db = loudness(video, cut_start, dur, cancel)
+        if db is not None:
+            loud = (db, cut_start, DEAD_AIR["frame"])
+    remap = (lambda t: remap_time(t, pieces)) if pieces else (lambda t: t - cut_start)
+    fxp = editstyle.plan(r, words, start, end, pay, edit.get("peak_t"), loud, remap)
+    return words, fxp
+
+
+def _render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
+                watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0,
+                hint=None, protect=None, edit=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below; or two people
     far apart, one in each half). Auto looks at the frames (framing.py); hint ("screen" / "camera") nudges it.
@@ -1214,7 +1347,10 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
     dead_air: take out pauses where nobody is talking (jump cuts), never taking the clip under min_len seconds, and never
     inside `protect` ([(a, b)] in the video's seconds: the payoff and the reaction) or the clip's last second.
     report, a dict, is filled with what was taken out:
-    {"pieces", "cuts", "removed", "length"} (cuts = 0 when nothing was cut).
+    {"pieces", "cuts", "removed", "length"} (cuts = 0 when nothing was cut), and "edit": the zooms, sound effects,
+    highlighted words and speakers the editing style put in.
+    edit: the editing style (see editstyle.py): {"recipe", "payoff_t", "peak_t", "names"}, times in the video's seconds.
+    None = captions, framing and sound only, as before. If the styled render fails, the clip is rendered plain.
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
     layout = layout if layout in LAYOUTS else "auto"
     if layout == "original":
@@ -1251,6 +1387,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
     if layout == "split" and not cam:
         layout = "blur"
     pieces = None
+    db = None
     if dead_air and info["audio"]:
         db = loudness(video, cut_start, dur, cancel)
         if db is not None:
@@ -1262,13 +1399,30 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
     if report is not None:
         report.update(pieces=pieces or [], cuts=max(0, len(pieces) - 1) if pieces else 0,
                       removed=round(dur - out_len, 2), length=round(out_len, 2))
+    fxp = {"zooms": [], "sfx": []}
+    if edit and edit.get("recipe"):
+        try:
+            words, fxp = _edit_plan(edit, video, words, start, end, cut_start, dur, pieces, db, info, cancel)
+        except Cancelled:
+            raise
+        except Exception as e:
+            print(f"[clipforge] Editing style skipped: {e}")
+            fxp = {"zooms": [], "sfx": []}
+    if report is not None and edit:
+        report["edit"] = {"category": (edit.get("recipe") or {}).get("category"), "zooms": len(fxp["zooms"]),
+                          "sfx": [x["name"] for x in fxp["sfx"]], "emph": sum(1 for w in words if w.get("em")),
+                          "speakers": 2 if any(w.get("sp") for w in words) else 1}
+    zoom = editstyle.zoom_filter(fxp["zooms"], OUT_W, OUT_H) if fxp["zooms"] and layout in ("crop", "blur") else None
+    if fxp["zooms"] and layout == "split" and (cam or {}).get("kind") != "duo":
+        zoom = ("bot", editstyle.zoom_filter(fxp["zooms"], OUT_W, SPLIT_BOT, 0.45))    # the face camera half
     if pieces:
         vcut, acut = jumpcut_graph(pieces, cut_start, fps, True, loudness_plan(video, cut_start, dur, cancel))
         base = vcut + ";" + vertical_graph(layout, _out_track(fx, cut_start, pieces), False, cam, (info["w"], info["h"]),
-                                           src="[vin]") + ";" + acut
+                                           src="[vin]", zoom=zoom) + ";" + acut
         words, cap_start = remap_words(words, pieces), 0.0
     else:
-        base = vertical_graph(layout, _out_track(fx, cut_start, None), info["fps"] > 31, cam, (info["w"], info["h"]))
+        base = vertical_graph(layout, _out_track(fx, cut_start, None), info["fps"] > 31, cam, (info["w"], info["h"]),
+                              zoom=zoom)
         cap_start = cut_start
 
     cards = [c for c in (cards or []) if card_png_text(c.get("text", ""))]
@@ -1298,8 +1452,10 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
                 mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
             build_ass(words if captions else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
                       margin_v=mv, cards=ass_cards, card_y=split_y if layout == "split" else None,
-                      style=cap_style or "bold", size_pct=cap_size)
-            graph = base + ";[base]ass=subs.ass[vc0]"
+                      style=cap_style or "bold", size_pct=cap_size,
+                      tags=bool(((edit or {}).get("recipe") or {}).get("tags")))
+            fontsdir = ":fontsdir=." if copy_fonts(td) else ""
+            graph = base + f";[base]ass=subs.ass{fontsdir}[vc0]"
         else:
             graph = base + ";[base]null[vc0]"
         wm_in = []
@@ -1327,10 +1483,21 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
             af = []
             if info["audio"]:
                 af = ["-af", "aresample=async=1:first_pts=0," + sound_tail(loudness_plan(video, cut_start, dur, cancel), dur)]
+        sfx_in = []
+        if fxp["sfx"] and info["audio"]:          # the editing style's sound effects, quietly under the voices
+            import sfx as sfxmod
+            for k, ev in enumerate(fxp["sfx"]):
+                sfx_in += ["-i", str(sfxmod.write(ev["name"], td / f"sfx{k}.wav"))]
+            if not pieces:
+                graph += ";" + af[1].replace("aresample=async=1:first_pts=0,", "[0:a]aresample=async=1:first_pts=0,", 1) + "[aout]"
+                af = []
+            g2, lab = sfxmod.mix_graph("aout", fxp["sfx"], 1 + (1 if wm_in else 0) + len(card_pics))
+            graph += ";" + g2
+            amap = ["-map", f"[{lab}]"]
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
             cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in, *card_in,
-                   "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
+                   *sfx_in, "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
                 run(cmd, cwd=td, cancel=cancel)

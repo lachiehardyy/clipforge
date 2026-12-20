@@ -27,9 +27,10 @@ def _schema():
                 "required": ["text", "kind"], "additionalProperties": False}},
             "top3": {"type": "array", "items": {"type": "integer"}},
             "best": {"type": "integer"},
+            "post_title": {"type": "string"},
             "niche": {"type": "string", "enum": captions.NICHE_WORDS},
         },
-        "required": ["what_happens", "options", "top3", "best", "niche"],
+        "required": ["what_happens", "options", "top3", "best", "post_title", "niche"],
         "additionalProperties": False,
     }
 

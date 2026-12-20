@@ -13,7 +13,7 @@ const JUDGE: [string, string][] = [['hook', 'Hook'], ['engagement', 'Engagement'
 const FINDER: [string, string][] = [['hook', 'Hook'], ['flow', 'Flow'], ['value', 'Value'], ['trend', 'Trend']];
 const STYLE: Record<string, string> = { laugh: 'Laughter', react: 'Big reactions', conflict: 'Conflict and drama', money: 'Money and stakes', genz: 'Gen Z slang', loud: 'Shouting and volume' };
 const SUB: Record<string, string> = { hook: 'hook', flow: 'flow', value: 'value', trend: 'trend' };
-const CAPTION: Record<string, string> = { bold: 'Bold', gaming: 'Gaming', minimal: 'Minimal', emphasis: 'Word pop' };
+const CAPTION: Record<string, string> = { bold: 'Bold', gaming: 'Gaming', minimal: 'Minimal', emphasis: 'Word pop', punch: 'Streamer punch', clean: 'Podcast clean' };
 const REC: Record<string, ['ok' | 'warn' | 'bad', string]> = { publish: ['ok', 'Publish'], review: ['warn', 'Review'], reject: ['bad', 'Reject'] };
 const EXAMPLES: [string, string][] = [
   ['Gaming clutch', 'Okay last one alive. Bro this is a one v three clutch. Headshot! Headshot! No way we won! GG!'],

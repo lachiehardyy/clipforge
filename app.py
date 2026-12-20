@@ -121,7 +121,7 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 "whisper_model", "english_words", "ollama_model", "builtin_ai", "anthropic_api_key", "claude_writer", "public_url", "trends_geo", "update_repo", "update_token",
                 "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "scan_every", "keep_awake", "min_stream_minutes", "clip_since", "link_import_adhoc",
                 # clip production defaults
-                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score",
+                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score", "edit_style",
                 "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
                 # publishing modes (automatic posting stays off until switched on and every gate passes)
                 "publish_mode", "auto_min_outcomes", "auto_min_score", "max_daily_posts", "auto_yt_privacy", "auto_tt_privacy",
@@ -306,7 +306,8 @@ def _clip_json(c):
             "wm": json.loads(c["wm"]) if c.get("wm") else None, "cap_pos": c.get("cap_pos"),
             "project_id": c.get("project_id"), "judge": _jload(c.get("judge")), "qc": _jload(c.get("qc")),
             "cap_style": c.get("cap_style") or "bold", "cap_size": c.get("cap_size"), "dead_air": bool(c.get("dead_air")),
-            "jumpcut": _jload(c.get("jumpcut")), "cleared": bool(c.get("cleared")), "cleared_why": c.get("cleared_why")}
+            "jumpcut": _jload(c.get("jumpcut")), "cleared": bool(c.get("cleared")), "cleared_why": c.get("cleared_why"),
+            "edit": _jload(c.get("edit"))}
 
 
 def _jload(s):

@@ -23,6 +23,12 @@ _GAME = re.compile(r"\b(kill|clutch|win|won|lost|round|game|boss|level|ranked|sp
 _CONFLICT = re.compile(r"\b(fight|argu\w*|beef|scam|lied|cheat\w*|banned|exposed|drama|fired|caught)\b", re.I)
 _MONEY = re.compile(r"(\$\s?\d|\b\d+\s?(k|grand|thousand|million|dollars?|bucks)\b)", re.I)
 _YOU = re.compile(r"\b(you|your|you're|y'all)\b", re.I)
+_SWEAR = re.compile(r"\b(f+u+c+k\w*|sh+i+t+\w*|damn|bitch\w*|ass|hell|wtf|stfu|mf|mother ?f\w*)\b", re.I)
+_STORY = re.compile(r"\b(so (one day|then|basically)|this one time|i remember|story|told me|she said|he said|"
+                    r"they said|turns out|found out|apparently|the thing is|i swear|you know what happened)\b", re.I)
+_STOPW = set("""a an the and or but so to of in on at for with from by is are was were be been am i me my you your he she
+it we they them his her its our their this that what who when where why how not no yes do did have has had just like
+really gonna got get go going okay ok yeah yo uh um oh bro man dude nah what's that's it's i'm you're don't can't""".split())
 _WEAK_START = re.compile(r"^(and|but|so|because|or|then|um+|uh+|like|yeah|okay|ok)\b", re.I)
 _HOUSEKEEPING = re.compile(r"\b(subscribe|follow|link in|sponsor|discount code|be right back|brb|bathroom|"
                            r"technical difficulties|can you hear me)\b", re.I)
@@ -160,6 +166,57 @@ def _viral_from_text(cand, base):
     return v
 
 
+def substance(text):
+    """How much is actually happening in what is said, apart from the volume: (loud_only, why).
+    Shouting, swearing and "bro what" reactions alone are not a moment. A joke, a story, an argument, a reveal or
+    a quotable line is."""
+    t = (text or "").lower()
+    words = re.findall(r"[a-z0-9$']+", t)
+    n = max(len(words), 1)
+    noise = len(_REACT.findall(t)) + len(_SWEAR.findall(t)) + len(_LAUGH.findall(t))
+    content = {w for w in words if w not in _STOPW and len(w) > 2 and not _REACT.fullmatch(w) and not _SWEAR.fullmatch(w)}
+    has_thread = bool(_STORY.search(t) or _CONFLICT.search(t) or _MONEY.search(t) or "?" in (text or ""))
+    loud_only = (noise / n > 0.12 and len(content) < 22 and not has_thread) or (len(content) < 10 and n >= 25)
+    return loud_only, ("mostly shouting, swearing or reactions with little actually said" if loud_only else "")
+
+
+QUALITY = [("entertaining", "Genuinely entertaining"), ("opening", "Opening grabs attention"),
+           ("context", "Easy to follow without the stream"), ("pacing", "Keeps moving"),
+           ("payoff", "Satisfying payoff"), ("shareable", "Someone would send it to a friend")]
+CORE = ("entertaining", "context", "payoff")
+
+
+def quality(cats, hook, cand, loud_only, flags, late_ok=False):
+    """The clip-quality standard, from what is known before the clip is rendered (captions, sound and picture are
+    checked on the finished file by qc.py). ok None = can't tell, which never fails a clip.
+    A clip passes when at most one of the core checks (entertaining, easy to follow, payoff) and at most two checks
+    in all fail."""
+    s = cand.get("subs") or {}
+    ctx_sub = s.get("context")
+    mid = any(re.search(r"mid-(thought|sentence)|starts mid|ends mid|out of context", f, re.I) for f in flags or [])
+    pay = None
+    if hook and cand.get("peak_t") is not None:
+        pay = bool(hook["delivers"])
+    checks = {
+        "entertaining": (cats["viral"] >= 50 and not loud_only,
+                         "Loud, but nothing much happens" if loud_only else f"Viral potential {cats['viral']}/100"),
+        "opening": (bool(hook and hook["early"]) and cats["hook"] >= 55 if hook else None,
+                    (f"Best line at {hook['t']:.0f} s" if hook else "No clear opening line")),
+        "context": ((float(ctx_sub) >= 50 if ctx_sub is not None else True) and not mid,
+                    "Starts or ends mid-thought" if mid else "Makes sense on its own"),
+        "pacing": (cats["engagement"] >= 48, f"Engagement {cats['engagement']}/100"),
+        "payoff": (pay, hook["payoff"] if hook else "No clear payoff"),
+        "shareable": (max(cats["viral"], cats["trend"]) >= 58 and not loud_only,
+                      "Quotable or surprising enough to share" if max(cats["viral"], cats["trend"]) >= 58 else
+                      "Not much to share"),
+    }
+    items = [{"key": k, "label": label, "ok": checks[k][0], "detail": checks[k][1]} for k, label in QUALITY]
+    fails = [i["key"] for i in items if i["ok"] is False]
+    ok = sum(1 for k in fails if k in CORE) <= 1 and len(fails) <= 2
+    return {"checks": items, "passed": sum(1 for i in items if i["ok"]), "of": len(items), "pass": ok,
+            "fails": fails}
+
+
 def best_layout(cand, layout=None):
     if layout in ("crop", "blur", "split"):
         return {"crop": "face", "blur": "screen", "split": "split"}[layout]
@@ -229,6 +286,9 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None, profil
             hook_s -= 8
         if hook["delivers"]:
             viral += 6
+    loud_only, loud_why = substance(cand.get("text"))
+    if loud_only:            # volume isn't a moment: don't let shouting alone carry a clip
+        viral -= 12
     cats = {"hook": _c(hook_s), "engagement": _c(eng), "viral": _c(viral), "trend": _c(trend)}
     w = (weights or WEIGHTS) if std else (_profile_weights(prof, weights) or WEIGHTS)
     total = _c(sum(cats[k] * w[k] for k in WEIGHTS))
@@ -253,12 +313,18 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None, profil
         flags.append(f"Best hook only arrives at {hook['t']:.0f} s")
     if hook and not hook["delivers"] and cand.get("peak_t") is not None:
         flags.append(hook["payoff"])
+    if loud_only:
+        flags.insert(0, "Loud, but nothing much happens: " + loud_why)
+    qual = quality(cats, hook, cand, loud_only, flags, prof.late_payoff)
+    for i in qual["checks"]:
+        if i["ok"] is False and i["key"] in ("entertaining", "payoff", "context") and not loud_only:
+            flags.append(f"Quality: {i['label'].lower()}? {i['detail']}")
     weaknesses = list(dict.fromkeys(flags))[:5]
     severe = any(re.search(r"avoid|housekeeping|mid-thought|nothing much|restriction|not eligible|mean or angry", f, re.I)
                  for f in weaknesses)
-    if total >= 75 and cats["hook"] >= 65 and not severe:
+    if total >= 75 and cats["hook"] >= 65 and not severe and qual["pass"]:
         rec = "publish"
-    elif total < 50:
+    elif total < 50 or not qual["pass"]:
         rec = "reject"
     else:
         rec = "review"
@@ -284,7 +350,7 @@ def evaluate(cand, layout=None, lo=20, hi=60, weights=None, version=None, profil
         "version": version or SCORING_VERSION, "weights": w, "humour": _humour(text), "scores": cats, "total": total, "explain": explain, "hook": hook,
         "duration": recommended_duration(cand, hook, lo, hi, None if std else prof.length), "layout": best_layout(cand, layout),
         "caption_style": (prof.caption if not std and prof.caption else caption_style(cand)), "audience": aud, "weaknesses": weaknesses,
-        "recommendation": rec, "note": DISCLAIMER,
+        "recommendation": rec, "note": DISCLAIMER, "quality": qual,
         "peak_t": cand.get("peak_t"), "finder_score": cand.get("total"), "span": [round(float(cand.get("start", 0)), 2), round(float(cand.get("end", 0)), 2)],
         "profile": {"key": prof.key, "name": prof.name, "color": prof.color, "icon": prof.icon, "looks_for": p_labels[:4]},
     }
