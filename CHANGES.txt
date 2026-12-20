@@ -1,3 +1,8 @@
+2026-12-20 01 - Claude can submit your new posts to Content Rewards for you.
+- Content Rewards only takes a clip in the first 30 minutes after it's posted. Now, as soon as a clip for a Content Rewards campaign goes up, ClipForge tells Claude, and Claude submits it in your Chrome (where you're already signed in), then marks it submitted here.
+- Set it up once on the Publishing page ("Claude submits to Content Rewards"): paste the address and token from your Claude task. Keep your Mac on with Chrome open and the Claude in Chrome extension connected.
+- Each post is handed over once, only while there's still time. Reach campaigns (reachclipping.com) aren't included. Your phone reminders still come as a backup.
+
 2026-12-19 02 - Clips rated 80+ now really post themselves to YouTube Shorts.
 - Almost every 80+ clip was being skipped by the automatic posting check, even though its hook was fine. The hook on screen is written In Title Case, and the check took every capitalised word ("Way", "Picked", "Player") for a person's name that isn't said in the clip. It also didn't know the streamer's and guests' names, which hooks are allowed to use since 18 Dec ("No way Lacy picked that player 😭"). Both are fixed: the check now reads the hook the way the AI wrote it and knows who is in the clip.
 - Clips that were skipped for this get checked again by themselves, so ones from the last 3 days (instead of only the last day) can still go up. Rejected clips are never posted.

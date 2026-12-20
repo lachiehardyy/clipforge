@@ -834,8 +834,10 @@ def tick():
         traceback.print_exc()
     try:
         import campaigns
+        import crsubmit
         import publishing
         campaigns.reminder_sweep(notify)
+        crsubmit.auto_submit_sweep()
         publishing.retry_sweep()
         publishing.auto_sweep(notify)
     except Exception:

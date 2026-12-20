@@ -125,7 +125,7 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
                 # publishing modes (automatic posting stays off until switched on and every gate passes)
                 "publish_mode", "auto_min_outcomes", "auto_min_score", "max_daily_posts", "auto_yt_privacy", "auto_tt_privacy",
-                "daily_posts", "post_from", "post_until", "phone_alerts", "phone_alerts_all", "ntfy_server", "phone_app",
+                "daily_posts", "post_from", "post_until", "cr_fire_url", "cr_fire_token", "cr_auto_submit", "phone_alerts", "phone_alerts_all", "ntfy_server", "phone_app",
                 # stream-first analysis (see orchestrator.config for what each one does)
                 "ingest_mode", "allow_fallback", "section_len", "section_overlap", "section_workers", "stage1_model",
                 "stage2_model", "quality_threshold", "ctx_before", "ctx_after", "frame_every", "visual_check",

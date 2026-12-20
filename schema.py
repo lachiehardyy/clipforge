@@ -180,6 +180,11 @@ def _m19_schedule_redo():
     _add_cols("scheduled_posts", (("replaces_url", "TEXT"), ("min_version", "INTEGER"), ("gone_checked", "REAL")))
 
 
+def _m20_auto_submit():
+    """When ClipForge last asked Claude to submit a posted clip on Content Rewards for you."""
+    _add_cols("submissions", (("auto_asked", "REAL"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -196,7 +201,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (16, "pick streams, videos or both per creator", _m16_track),
               (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts),
               (18, "set a scheduled clip's time by hand", _m18_schedule_manual),
-              (19, "post a fixed clip in place of its old post", _m19_schedule_redo)]
+              (19, "post a fixed clip in place of its old post", _m19_schedule_redo),
+              (20, "Claude submits posted clips on Content Rewards", _m20_auto_submit)]
 
 
 def migrate():
