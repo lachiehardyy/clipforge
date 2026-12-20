@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Request
 
 import alerts
 import campaigns
+import crsubmit
 import handpost
 import db
 import intel
@@ -233,6 +234,25 @@ def register(app, current_user, data_dir):
         if b.get("posted"):
             campaigns.mark_posted(sid, camp)
         return campaigns.submission_json(db.q("SELECT * FROM submissions WHERE id=?", (sid,), one=True), camp)
+
+    @app.get("/api/cr-autosubmit")
+    def cr_autosubmit_state(user=Depends(current_user)):
+        st = db.get_settings(user["id"])
+        return {"url": st.get("cr_fire_url") or "", "token_set": bool(st.get("cr_fire_token")),
+                "on": st.get("cr_auto_submit") != "off", "ready": crsubmit.fire_ready(st),
+                "handed_over": db.q("SELECT COUNT(*) AS n FROM submissions WHERE user_id=? AND auto_asked IS NOT NULL",
+                                    (user["id"],), one=True)["n"]}
+
+    @app.post("/api/cr-autosubmit/test")
+    async def cr_autosubmit_test(user=Depends(current_user)):
+        st = db.get_settings(user["id"])
+        if not crsubmit.fire_ready(st):
+            raise HTTPException(400, "Paste the address and the token first (and make sure it's switched on).")
+        ok, msg = await asyncio.to_thread(crsubmit.fire, st, "ClipForge test: the Content Rewards connection works. "
+                                          "Don't submit anything. Reply in the thread with one line saying the test arrived.")
+        if not ok:
+            raise HTTPException(400, msg)
+        return {"ok": True, "message": msg}
 
     @app.patch("/api/submissions/{sid}")
     async def patch_submission(sid: int, request: Request, user=Depends(current_user)):

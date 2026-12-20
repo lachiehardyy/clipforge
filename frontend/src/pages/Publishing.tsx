@@ -1,4 +1,4 @@
-import { BellRing, CalendarClock, Copy, Smartphone } from 'lucide-react';
+import { BellRing, CalendarClock, Copy, Send, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AutoPostCard } from '../components/AutoPosted';
@@ -36,6 +36,41 @@ function ScheduleBox({ s }: { s: Schedule }) {
       <Muted>{s.note}</Muted>
       <Muted className="mt-1">One clip goes out per time, to every platform it’s allowed on. Your Mac has to be on and ClipForge open for a post to go out; a missed time is caught up later the same day, at least 15 minutes apart.</Muted>
     </div>
+  );
+}
+
+type CrAuto = { url: string; token_set: boolean; on: boolean; ready: boolean; handed_over: number };
+
+function ContentRewardsCard() {
+  const toast = useToast();
+  const c = useData(() => api<CrAuto>('/api/cr-autosubmit'), [], false);
+  const [url, setUrl] = useState<string | null>(null);
+  const [tok, setTok] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!c.data) return <Card><Loading /></Card>;
+  const d = c.data;
+  const save = async (body: Record<string, string>, done = 'Saved') => { try { await api('/api/settings', { method: 'PUT', body }); toast(done); setTok(''); setUrl(null); c.reload(); } catch (ex) { toast((ex as Error).message, true); } };
+  const test = async () => { setBusy(true); try { await api('/api/cr-autosubmit/test', { method: 'POST' }); toast('Sent. Claude will say the test arrived in its thread.'); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } };
+  return (
+    <Card className="mb-8 flex flex-col gap-4">
+      <div className="flex items-center gap-2"><Send className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Claude submits to Content Rewards</h2>
+        <Chip tone={d.ready ? 'ok' : undefined}>{d.ready ? 'On' : d.url && d.token_set && !d.on ? 'Off' : 'Not set up'}</Chip></div>
+      <Muted>Content Rewards only takes a clip in the first 30 minutes after it’s posted. When a clip for a Content Rewards campaign goes up, ClipForge tells Claude straight away, and Claude submits it for you in your Chrome (where you’re signed in). Keep your Mac on with Chrome open and the Claude in Chrome extension connected. Reach campaigns (reachclipping.com) aren’t included.</Muted>
+      {!d.ready && <ol className="ml-5 list-decimal space-y-1 text-[13px] text-zinc-300">
+        <li>Open <a className="font-semibold text-brand-300" href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> and open <strong className="text-white">Submit new posts to Content Rewards</strong>.</li>
+        <li>Press <strong className="text-white">Add another trigger</strong>, pick <strong className="text-white">API</strong>, then <strong className="text-white">Generate token</strong>.</li>
+        <li>Copy the address and the token (the token is only shown once) and paste them here.</li>
+      </ol>}
+      <Field label="Address" hint="starts with https://api.anthropic.com/v1/claude_code/"><Input value={url ?? d.url} onChange={e => setUrl(e.target.value)} placeholder="https://api.anthropic.com/v1/claude_code/routines/…/fire" /></Field>
+      <Field label="Token" hint={d.token_set ? '(saved, paste a new one to replace it)' : undefined}><Input type="password" value={tok} onChange={e => setTok(e.target.value)} placeholder={d.token_set ? '••••••••' : 'sk-ant-oat01-…'} /></Field>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => save({ cr_fire_url: (url ?? d.url).trim(), cr_fire_token: tok.trim(), cr_auto_submit: '' }, 'Saved. New Content Rewards posts go to Claude.')}>Save</Button>
+        {d.ready && <Button disabled={busy} onClick={test}>Send a test</Button>}
+        {d.url && d.token_set && <Button variant="quiet" onClick={() => save({ cr_auto_submit: d.on ? 'off' : '' }, d.on ? 'Turned off' : 'Turned on')}>{d.on ? 'Turn off' : 'Turn on'}</Button>}
+      </div>
+      {d.handed_over > 0 && <Muted>{d.handed_over} clip{d.handed_over === 1 ? '' : 's'} handed to Claude so far.</Muted>}
+      <Collapse title="Is this private?"><Muted>The token works like a password for that one Claude task, so keep it to yourself. ClipForge only ever sends it to api.anthropic.com, with the post link and campaign. Claude never sees your Content Rewards password: it uses the sign-in already in your Chrome.</Muted></Collapse>
+    </Card>
   );
 }
 
@@ -182,6 +217,7 @@ export default function Publishing() {
       </div>
       <ScheduledPosts settings />
       <AutoPostCard />
+      <ContentRewardsCard />
       <div className="mb-8 grid gap-4 xl:grid-cols-[3fr_2fr]"><ModeCard st={pubs.data} reload={pubs.reload} /><div><AlertsCard /></div></div>
       <h2 className="mb-3 text-lg font-semibold text-white">Publishing jobs</h2>
       <Card>

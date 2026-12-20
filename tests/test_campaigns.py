@@ -2,6 +2,7 @@
 import time
 
 import campaigns
+import crsubmit
 import db
 from helpers import clip, judge_of, me, project
 
@@ -149,3 +150,42 @@ def test_bark_payload_carries_copy(monkeypatch):
     monkeypatch.setattr(alerts.requests, "post", lambda url, json=None, timeout=0: (got.update(json), R())[1])
     ok, _ = alerts._push_bark({"bark_key": "k"}, "t", "m", "https://whop.com/s", 3, True, "https://youtube.com/shorts/q")
     assert ok and got["url"] == "https://whop.com/s" and got["copy"] == "https://youtube.com/shorts/q" and got["autoCopy"] == "1"
+
+
+def test_claude_is_asked_once_to_submit_fresh_content_rewards_posts(client):
+    cr = client.post("/api/campaigns", json={"name": "CR", "submit_url": "https://contentrewards.com/c/campaigns/abc"}).json()
+    other = client.post("/api/campaigns", json={"name": "Reach", "submit_url": "https://reachclipping.com/TJR"}).json()
+    uid = me(client)
+    mk = lambda camp, url: client.post(f"/api/campaigns/{camp['id']}/submissions",
+                                       json={"clip_id": clip(project(uid), judge_of(80, 80, 80, 80)), "platform": "youtube",
+                                             "post_url": url, "posted": True}).json()
+    fresh, reach = mk(cr, "https://youtube.com/shorts/aaa"), mk(other, "https://youtube.com/shorts/bbb")
+    sent = []
+    send = lambda st, text: sent.append(text)
+    assert crsubmit.auto_submit_sweep(send=send) == 0                  # not set up yet: nothing goes out
+    assert client.get("/api/cr-autosubmit").json()["ready"] is False
+    client.put("/api/settings", json={"cr_fire_url": "https://evil.example/v1/claude_code/routines/x/fire", "cr_fire_token": "sk-ant-oat01-t"})
+    assert crsubmit.auto_submit_sweep(send=send) == 0                  # the token never goes anywhere but Anthropic
+    client.put("/api/settings", json={"cr_fire_url": "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire"})
+    st = client.get("/api/cr-autosubmit").json()
+    assert st["ready"] and st["token_set"] and client.get("/api/settings").json()["cr_fire_token"] == ""
+    assert crsubmit.auto_submit_sweep(send=send) == 1
+    assert crsubmit.auto_submit_sweep(send=send) == 0                  # once only
+    assert len(sent) == 1 and "shorts/aaa" in sent[0] and "contentrewards.com/c/campaigns/abc" in sent[0]
+    assert f"/api/submissions/{fresh['id']}" in sent[0] and "shorts/bbb" not in sent[0]
+    # too old to submit (past the window): left alone
+    late = mk(cr, "https://youtube.com/shorts/ccc")
+    db.update("submissions", late["id"], posted_at=time.time() - 40 * 60)
+    assert crsubmit.auto_submit_sweep(send=send) == 0
+    # switched off: nothing
+    client.put("/api/settings", json={"cr_auto_submit": "off"})
+    mk(cr, "https://youtube.com/shorts/ddd")
+    assert crsubmit.auto_submit_sweep(send=send) == 0
+    assert reach["status"] == "posted"
+
+
+def test_content_rewards_address_check():
+    assert crsubmit.is_content_rewards("https://contentrewards.com/c/campaigns/x")
+    assert crsubmit.is_content_rewards("https://www.contentrewards.com/")
+    assert not crsubmit.is_content_rewards("https://contentrewards.com.evil.io/x")
+    assert not crsubmit.is_content_rewards("https://reachclipping.com/TJR")
