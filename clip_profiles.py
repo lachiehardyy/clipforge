@@ -89,6 +89,13 @@ _BASE_PROMPT = ("You are an expert TikTok / Shorts clipper who edits streamer co
                 "for a Gen Z audience. Judge this transcript excerpt as a standalone clip. A great clip has an immediate hook, "
                 "an unexpected or over-the-top moment (shock, rage, laughter, a fail, a big win or loss, an argument, a funny "
                 "line), and ends right after the payoff. Boring talking, housekeeping and chat-reading score low.")
+# The standard of the top clipping channels (WClipMedia, Worthy Streamers), for every profile: what makes a moment.
+STANDARD = (" Hold it to the standard of a top clipping channel: genuinely funny conversations and unexpected reactions, "
+            "roasting and banter, controversial opinions, awkward or embarrassing situations, plot twists and reveals, "
+            "funny real-life stories, genuine emotion, and conversations that make people curious and want to comment. "
+            "It needs enough context to follow without the stream, and a payoff. Shouting, swearing or high energy on "
+            "their own are NOT a moment: if nothing funny, surprising or interesting is actually said or happens, score "
+            "it low.")
 
 PROFILES = [
     Profile(
@@ -587,12 +594,15 @@ def ai_prompt(key, text, brief=""):
     """The prompt the local AI gets for one moment under this profile. Same JSON reply as always, so nothing else changes."""
     p = get(key)
     std = p.key == DEFAULT
-    return (p.prompt + " "
+    return (p.prompt + STANDARD + " "
             "Score each from 0-100: hook (first line grabs attention), flow (clean start and end), value ("
             + ("how entertaining the payoff is" if std else "how strong the moment is for this kind of clip") + "), trend ("
             + ("Gen Z humour, shareable, sparks comments" if std else "shareable, sparks comments, fits what is popular now") + ").\n"
             + (("The creator said they are looking for: " + brief[:600] + "\n") if brief else "") +
-            'Reply with JSON only: {"hook":0,"flow":0,"value":0,"trend":0,'
+            "Also: share (0-100, would someone realistically send this to a friend?), loud_only (true when it is mostly "
+            "shouting, swearing or hype with no joke, story, argument or surprise), payoff (true when it ends on a "
+            "satisfying punchline, reveal or reaction).\n"
+            'Reply with JSON only: {"hook":0,"flow":0,"value":0,"trend":0,"share":0,"loud_only":false,"payoff":true,'
             '"title":"catchy title, max 8 words","reason":"one short sentence"}\n\nTRANSCRIPT:\n' + (text or "")[:3500])
 
 

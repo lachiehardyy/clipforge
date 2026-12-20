@@ -737,7 +737,27 @@ def _judge(host, model, text, brief="", profile=None):
     prompt = clip_profiles.ai_prompt(profile or clip_profiles.DEFAULT, text, brief)
     if ex:
         prompt = prompt.replace("Reply with JSON only:", ex.strip() + "\nReply with JSON only:", 1)
-    return localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
+    d = localai.ask(host, model, prompt, temperature=0.2, max_tokens=300, timeout=180)
+    return _apply_standard(d)
+
+
+def _apply_standard(d):
+    """Fold the AI's quality answers into its scores: how shareable it is counts towards value, a moment that is only
+    loud can't score well on value, and no payoff costs some."""
+    if not isinstance(d, dict):
+        return d
+    try:
+        v = float(d.get("value", 50))
+        if d.get("share") is not None:
+            v = 0.65 * v + 0.35 * float(d["share"])
+        if str(d.get("loud_only")).lower() in ("true", "1", "yes"):
+            v = min(v, 40.0)
+        if str(d.get("payoff")).lower() in ("false", "0", "no"):
+            v -= 8
+        d["value"] = max(0.0, min(100.0, v))
+    except (TypeError, ValueError):
+        pass
+    return d
 
 
 def llm_refine(cands, host, model, progress=None, brief="", profile=None, weights=None, briefs=None):

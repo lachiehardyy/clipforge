@@ -290,7 +290,7 @@ def auto_sweep(notify=None, now=None):
         c, plats = sorted(by_clip.values(), key=lambda x: _rank(x[0]))[0]
         cap = json.loads(c["cap"] or "null") or {}
         tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
-        body = {"title": (cap.get("title") or c["title"] or "")[:100], "description": ((cap.get("main") or "") + "\n\n" + tags).strip(),
+        body = {"title": (cap.get("post_title") or cap.get("title") or c["title"] or "")[:100], "description": ((cap.get("main") or "") + "\n\n" + tags).strip(),
                 "yt_privacy": st.get("auto_yt_privacy") or "private", "tt_privacy": st.get("auto_tt_privacy") or "SELF_ONLY"}
         for plat in plats:
             try:

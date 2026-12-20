@@ -180,7 +180,13 @@ def _m19_schedule_redo():
     _add_cols("scheduled_posts", (("replaces_url", "TEXT"), ("min_version", "INTEGER"), ("gone_checked", "REAL")))
 
 
-def _m20_auto_submit():
+def _m20_edit_style():
+    """How each clip was edited (editing style, zooms, sound effects, speaker colours), so ClipForge can learn which
+    editing choices your approvals and views favour."""
+    _add_cols("clips", (("edit", "TEXT"),))
+
+
+def _m21_auto_submit():
     """When ClipForge last asked Claude to submit a posted clip on Content Rewards for you."""
     _add_cols("submissions", (("auto_asked", "REAL"),))
 
@@ -202,7 +208,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (17, "clips you scheduled for YouTube Shorts", _m17_scheduled_posts),
               (18, "set a scheduled clip's time by hand", _m18_schedule_manual),
               (19, "post a fixed clip in place of its old post", _m19_schedule_redo),
-              (20, "Claude submits posted clips on Content Rewards", _m20_auto_submit)]
+              (20, "editing styles per creator type", _m20_edit_style),
+              (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit)]
 
 
 def migrate():

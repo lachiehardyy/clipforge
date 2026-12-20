@@ -90,7 +90,7 @@ export default function Importer({ compact }: { compact?: boolean }) {
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
           <Field label="Clip length"><Seg value={target} onChange={setTarget} options={[[20, '20s'], [30, '30s'], [45, '45s'], [60, '60s']]} /></Field>
           <Field label="Layout"><Seg value={layout} onChange={setLayout} options={LAYOUTS as [string, string][]} /></Field>
-          {!compact && captions && <Field label="Caption style"><Select value={capStyle} onChange={e => setCapStyle(e.target.value)} options={[['auto', 'Viral Judge picks'], ['bold', 'Bold'], ['gaming', 'Gaming'], ['minimal', 'Minimal'], ['emphasis', 'Word pop']]} /></Field>}
+          {!compact && captions && <Field label="Caption style"><Select value={capStyle} onChange={e => setCapStyle(e.target.value)} options={[['auto', 'Viral Judge picks'], ['bold', 'Bold'], ['gaming', 'Gaming'], ['minimal', 'Minimal'], ['emphasis', 'Word pop'], ['punch', 'Streamer punch'], ['clean', 'Podcast clean']]} /></Field>}
           {!compact && <Field label="How many"><Select value={count} onChange={e => setCount(e.target.value)} options={[['0', 'Auto: only the best'], ['3', 'Up to 3'], ['5', 'Up to 5'], ['8', 'Up to 8'], ['12', 'Up to 12']]} /></Field>}
           {!compact && <Field label="Analyse only part" hint="(optional)"><div className="flex items-center gap-2"><Input className="w-24" value={from} onChange={e => setFrom(e.target.value)} placeholder="0:00" /><span className="text-zinc-500">to</span><Input className="w-24" value={to} onChange={e => setTo(e.target.value)} placeholder="End" /></div></Field>}
         </div>

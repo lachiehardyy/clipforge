@@ -1,6 +1,6 @@
 import { CheckCircle2, CircleAlert, Gavel, Layers, Quote, ShieldCheck, XCircle } from 'lucide-react';
 import { fmt } from '../services/format';
-import type { Clip, Judge, ProfileFit, QC } from '../types';
+import type { Clip, ClipEdit, Judge, ProfileFit, QC, Quality } from '../types';
 import { useState } from 'react';
 import { ProfileChip, ProfileIcon } from './profiles';
 import { Bar, Chip, Muted } from './ui';
@@ -12,7 +12,7 @@ const REC = {
   reject: { tone: 'bad' as const, label: 'Recommend: skip', Icon: XCircle },
 };
 export const LAYOUT_LABEL: Record<string, string> = { face: 'Face cam', screen: 'Screen / gameplay', split: 'Split (game + face)' };
-export const STYLE_LABEL: Record<string, string> = { bold: 'Bold', gaming: 'Gaming', minimal: 'Minimal', emphasis: 'Word pop' };
+export const STYLE_LABEL: Record<string, string> = { bold: 'Bold', gaming: 'Gaming', minimal: 'Minimal', emphasis: 'Word pop', punch: 'Streamer punch', clean: 'Podcast clean' };
 
 export function RecChip({ j }: { j?: Judge | null }) {
   if (!j) return null;
@@ -48,6 +48,8 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
           <p className="mt-1 text-[12px] text-zinc-500">{j.hook.why} {j.hook.payoff}</p>
         </div>
       )}
+      {j.quality && <QualityList q={j.quality} compact={compact} />}
+      {!compact && c.edit && <EditLine e={c.edit} />}
       {!compact && (
         <div className="grid gap-3 text-[12.5px] sm:grid-cols-3">
           <div><div className="text-zinc-500">Best length</div><div className="num text-zinc-100">{j.duration} s <span className="text-zinc-500">(now {Math.round(c.duration)} s)</span></div></div>
@@ -69,6 +71,34 @@ export default function JudgePanel({ c, compact }: { c: Clip; compact?: boolean 
       <Muted>{j.note}</Muted>
     </div>
   );
+}
+
+const EDIT_LABEL: Record<string, string> = { streamer: 'Streamer', podcast: 'Podcast', irl: 'IRL', other: 'Other creators' };
+
+/** The clip-quality standard: entertaining, grabs attention, easy to follow, keeps moving, payoff, shareable. */
+function QualityList({ q, compact }: { q: Quality; compact?: boolean }) {
+  return (
+    <div className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+      <div className="mb-2 flex items-center gap-2 text-[12px] text-zinc-400"><ShieldCheck className="size-3.5" />Quality standard
+        <span className="num text-zinc-200">{q.passed}/{q.of}</span>{q.pass ? <Chip tone="ok">meets it</Chip> : <Chip tone="bad">misses it</Chip>}</div>
+      <ul className={'grid gap-1 text-[12.5px] ' + (compact ? '' : 'sm:grid-cols-2')}>
+        {q.checks.map(i => (
+          <li key={i.key} className="flex gap-1.5" title={i.detail}>
+            {i.ok === false ? <XCircle className="mt-0.5 size-3.5 shrink-0 text-rose-400" /> : i.ok ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> : <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-zinc-500" />}
+            <span className={i.ok === false ? 'text-rose-200' : 'text-zinc-300'}>{i.label}{!compact && i.ok === false && <span className="text-zinc-500"> · {i.detail}</span>}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** How the clip was edited: its editing style and what it put in. */
+function EditLine({ e }: { e: ClipEdit }) {
+  const bits = [e.zooms ? `${e.zooms} zoom${e.zooms > 1 ? 's' : ''} on reactions` : 'no zooms',
+    e.sfx && e.sfx.length ? `${e.sfx.length} sound effect${e.sfx.length > 1 ? 's' : ''}` : 'no sound effects',
+    e.emph ? `${e.emph} highlighted word${e.emph > 1 ? 's' : ''}` : '', e.speakers === 2 ? 'a colour per speaker' : ''].filter(Boolean);
+  return <p className="text-[12.5px] text-zinc-400"><span className="text-zinc-200">Edited in {EDIT_LABEL[e.category || ''] || 'the standard'} style:</span> {bits.join(', ')}.</p>;
 }
 
 /** How the clip scores under every clip profile, best first. */
