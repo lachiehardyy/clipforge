@@ -11,6 +11,8 @@ export const CAPTION_STYLES: [string, string, { text: string; style: React.CSSPr
   ['gaming', 'Gaming', { text: 'CLUTCH!', style: { color: '#ffe500', textShadow: '0 0 4px #000, 3px 3px 0 #000', fontSize: 17 } }],
   ['minimal', 'Minimal', { text: 'no way bro', style: { color: '#f4f4f5', fontWeight: 600, textShadow: '0 1px 2px #000' } }],
   ['emphasis', 'Word pop', { text: 'INSANE', style: { color: '#33ff66', textShadow: '0 0 3px #000, 2px 2px 0 #000', fontSize: 18 } }],
+  ['punch', 'Streamer punch', { text: 'NO WAY', style: { color: '#fff', fontFamily: 'Impact, "Arial Narrow", sans-serif', letterSpacing: 0.5, textShadow: '0 0 3px #000, 2px 2px 0 #000', fontSize: 19 } }],
+  ['clean', 'Podcast clean', { text: 'he really said that', style: { color: '#fff', fontWeight: 800, textShadow: '0 0 3px #000, 1px 1px 0 #000' } }],
 ];
 
 export function CaptionPanel({ c, onCap }: { c: Clip; onCap?: (cap: Caption) => void }) {

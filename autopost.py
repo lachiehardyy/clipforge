@@ -122,7 +122,7 @@ def candidates(user_id, cfg=None, now=None):
 def _cap_key(c):
     """What the check looked at: a check of an older hook/caption doesn't count once you edit it."""
     cap = json.loads(c.get("cap") or "null") or {}
-    return [cap.get("title") or "", cap.get("main") or "", sorted(cap.get("tags") or []), c.get("version") or 0]
+    return [cap.get("title") or "", cap.get("main") or "", cap.get("post_title") or "", sorted(cap.get("tags") or []), c.get("version") or 0]
 
 
 def check_of(c):
@@ -178,6 +178,9 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
         out.append("there's no caption")
     elif not captions.grounded(captions.untitle(main, text), text + " " + (names or "")):
         out.append("the caption mentions names, numbers or events that aren't in the transcript")
+    pt = (cap.get("post_title") or "").strip()
+    if pt and not captions.grounded(captions.untitle(pt, main, text), text + " " + (names or "")):
+        out.append("the post title mentions names, numbers or events that aren't in the transcript")
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]
     if miss:
@@ -189,6 +192,13 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
         out.append("missing the campaign's hashtags " + " ".join(miss_c))
     if _len(c) < MIN_LEN - 0.5:
         out.append(f"shorter than {MIN_LEN} seconds")
+    try:          # the clip-quality standard (entertaining, understandable, a real payoff): only clips that meet it
+        q = (json.loads(c.get("judge") or "null") or {}).get("quality") or {}
+    except Exception:
+        q = {}
+    if q.get("pass") is False:
+        out.append("misses the quality standard: " + ", ".join(x["label"].lower() for x in q.get("checks", [])
+                                                                if x.get("ok") is False))
     return out
 
 
@@ -345,7 +355,7 @@ def body_for(c, cfg):
     tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
     desc = "\n\n".join(x for x in ((cap.get("main") or "").strip(), (cap.get("attribution") or "").strip(), tags) if x)
     priv = cfg.get("top_yt_privacy") if cfg.get("top_yt_privacy") in ("public", "unlisted", "private") else "public"
-    return {"title": (cap.get("title") or c.get("title") or "")[:100], "description": desc, "yt_privacy": priv}
+    return {"title": (cap.get("post_title") or cap.get("title") or c.get("title") or "")[:100], "description": desc, "yt_privacy": priv}
 
 
 def sweep(now=None):

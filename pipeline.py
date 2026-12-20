@@ -15,6 +15,7 @@ import captions
 import engine
 import clip_profiles
 import cutpoints
+import editstyle
 import judge
 import localai
 import rules
@@ -586,6 +587,14 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
                 db.update("candidates", c["candidate_id"], status="rejected",
                           reason=f"Rated {final} after the final cut, under your quality bar ({bar})")
             continue
+        q = (jd or {}).get("quality") or {}
+        if bar is not None and q and q.get("pass") is False:
+            # boring, confusing or no real payoff: a few excellent clips beat a queue full of average ones
+            if c.get("candidate_id"):
+                miss = ", ".join(x["label"].lower() for x in q.get("checks", []) if x.get("ok") is False)
+                db.update("candidates", c["candidate_id"], status="rejected",
+                          reason=f"Misses the quality standard: {miss}"[:300])
+            continue
         i += 1
         # the on-screen hook and the post caption are written together, by the local AI when there is one
         cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx)
@@ -595,7 +604,14 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
         title = cap["title"] if cap.get("writer") == "ai" else c["auto_title"]
         if jd is not None and cut:
             jd["cut"] = cut
-        style = want_style if want_style in engine.CAPTION_STYLES else ((jd or {}).get("caption_style") or "bold")
+        style = want_style if want_style in engine.CAPTION_STYLES else None
+        if style is None:          # the look that suits the creator (streamer, podcast, IRL), else the judge's pick
+            try:
+                cat = edit_category(prow, ctx, pkey if pkey != "auto" else (jd or {}).get("best_fit"), c.get("text") or "")
+            except Exception:
+                traceback.print_exc()
+                cat = None
+            style = editstyle.recipe(cat)["caption"] if cat else ((jd or {}).get("caption_style") or "bold")
         ids.append(db.x(
             "INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, "
             "captions, status, created, cards, judge, cap_style, cap_size, dead_air) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -636,6 +652,51 @@ def _final_cut(c, lo, hi, allw, prow, ask=None):
         c["words"], c["text"] = ws, " ".join(w["w"] for w in ws)
     cut = {"v": CUT_VERSION, "setup_t": res["setup_t"], "payoff_t": res["payoff_t"], "by": res["by"], "notes": res["notes"][:4]}
     return c, cut
+
+
+EDIT_KEY = "edit_version"
+EDIT_VERSION = "1"         # bump when editing styles change: undecided Review Queue clips are restyled once
+
+
+def edit_category(p, ctx=None, pkey=None, text=""):
+    """streamer / podcast / irl / other for a project's clips (Settings can force one, or turn styles off: None)."""
+    st = db.get_settings(p["user_id"]) if p.get("user_id") is not None else {}
+    mode = st.get("edit_style") or "auto"
+    if mode == "off":
+        return None
+    if mode in editstyle.RECIPES:
+        return mode
+    ctx = ctx if ctx is not None else rules.context_for_project(p)
+    cr = ctx.get("creator") or {}
+    try:
+        niche = creator_niche(ctx.get("creator_id"), ctx.get("campaign"))
+    except Exception:
+        niche = None
+    return editstyle.category(pkey, cr.get("handle") or cr.get("name") or "", p.get("title") or "", niche, text)
+
+
+def edit_for(c, p, off=0.0):
+    """The editing style for one clip's render: its recipe (with what was learned from your results), where its payoff
+    is and who is in it, in the footage's seconds. None when editing styles are off."""
+    ctx = rules.context_for_project(p)
+    jd = _json(c.get("judge"), {}) or {}
+    pkey = ctx.get("clip_profile") if ctx.get("clip_profile") not in (None, "auto") else jd.get("best_fit")
+    cat = edit_category(p, ctx, pkey, c.get("transcript") or "")
+    if cat is None:
+        return None
+    try:
+        import stylelearn
+        over = stylelearn.overrides(p["user_id"], cat)
+    except Exception:
+        traceback.print_exc()
+        over = {}
+    r = editstyle.recipe(cat, over)
+    ppl = captions.people(ctx.get("creator"), p.get("title") or "", c.get("transcript") or "")
+    names = [x for x in dict.fromkeys([q.get("call") for q in ppl] + [q.get("name") for q in ppl]) if x]
+    cut = jd.get("cut") or {}
+    pay, pk = cut.get("payoff_t"), jd.get("peak_t")
+    return {"recipe": r, "names": names, "payoff_t": (pay - off) if pay is not None else None,
+            "peak_t": (pk - off) if pk is not None else None}
 
 
 def payoff_protect(c):
@@ -732,6 +793,44 @@ def fix_short_review_clips(render=True):
 FRAMING_KEY = "framing_version"
 FRAMING_VERSION = "3"      # bump when auto framing changes: Review Queue clips on auto are framed again
 FRAMING_ONLY = {"3": "split"}   # a version that only changes one kind of framing redoes only clips framed that way
+
+
+def restyle_review_clips():
+    """Once per editing-style version: undecided Review Queue clips get the look that suits their creator (caption
+    style, zooms, sound effects, highlighted words, speaker colours). Their old render stays in Versions. A caption
+    style you chose in Settings is kept."""
+    users = db.q("SELECT id FROM users")
+    if not users or all(db.get_settings(u["id"]).get(EDIT_KEY) == EDIT_VERSION for u in users):
+        return []
+    rows = db.q("SELECT * FROM clips WHERE status IN ('ready','queued','rendering') AND decision IS NULL "
+                "AND cleared IS NULL ORDER BY score DESC, id DESC")
+    ids, stc = [], {}
+    for c in rows:
+        try:
+            p = db.get_project(c["project_id"])
+            if not p:
+                continue
+            uid = p["user_id"]
+            if uid not in stc:
+                stc[uid] = db.get_settings(uid)
+            if stc[uid].get("edit_style") == "off":
+                continue
+            upd = {}
+            if not stc[uid].get("cap_style_default"):
+                ctx = rules.context_for_project(p)
+                jd = _json(c.get("judge"), {}) or {}
+                pkey = ctx.get("clip_profile") if ctx.get("clip_profile") not in (None, "auto") else jd.get("best_fit")
+                cat = edit_category(p, ctx, pkey, c.get("transcript") or "")
+                if cat:
+                    upd["cap_style"] = editstyle.recipe(cat)["caption"]
+            snapshot_current(c["id"])          # the old look stays in Versions
+            _length_fixed.add(c["id"])         # if the new render fails, the clip keeps the one it had
+            if upd:
+                db.update("clips", c["id"], **upd)
+            ids.append(c["id"])
+        except Exception:
+            traceback.print_exc()
+    return ids
 
 
 def reframe_review_clips():
@@ -953,6 +1052,12 @@ def run_length_fix_once():
     except Exception:
         traceback.print_exc()
         recut = []
+    try:
+        restyle = restyle_review_clips()
+    except Exception:
+        traceback.print_exc()
+        restyle = []
+    reframe = list(dict.fromkeys(reframe + [i for i in restyle if i not in recut]))
     ids = list(dict.fromkeys(list(ids) + split + reframe + recut))
     if hooks is None:
         for cid in recut:
@@ -971,6 +1076,7 @@ def run_length_fix_once():
     for u in users:
         db.set_setting(u["id"], LENGTH_FIX_KEY, "1")
         db.set_setting(u["id"], FRAMING_KEY, FRAMING_VERSION)
+        db.set_setting(u["id"], EDIT_KEY, EDIT_VERSION)
     return ids
 
 
@@ -1202,6 +1308,11 @@ def render_clip_row(cid):
         except Exception:
             hint = None
         protect = [(a - off, b - off) for a, b in payoff_protect(c)]
+        try:
+            edit = edit_for(c, p, off)
+        except Exception:
+            traceback.print_exc()
+            edit = None
 
         def do_render():
             cut.clear()
@@ -1209,7 +1320,7 @@ def render_clip_row(cid):
                                       cancel=lambda: p["id"] in _cancelled, cards=cards, watermark=wm,
                                       cap_pct=c.get("cap_pos"), cap_style=c.get("cap_style") or "bold",
                                       cap_size=c.get("cap_size"), dead_air=bool(c.get("dead_air")), report=cut,
-                                      min_len=min_len, hint=hint, protect=protect)
+                                      min_len=min_len, hint=hint, protect=protect, edit=edit)
         used = do_render()
         qres = _quality_check(out, c, words, off)
         if qres and qres.get("fixable"):          # a technical fault (size, codec, length): one fresh render
@@ -1226,7 +1337,8 @@ def render_clip_row(cid):
             pass
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), cleared=None, cleared_why=None, w=w, h=h, used=used,
                   thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
-                  qc=json.dumps(qres) if qres else None, jumpcut=jumpcut)
+                  qc=json.dumps(qres) if qres else None, jumpcut=jumpcut,
+                  edit=json.dumps({**cut["edit"], "v": EDIT_VERSION}) if cut.get("edit") else None)
         try:          # the footage around it, small, so it can be trimmed by hand with an instant preview (in the background)
             import wideview
             if wideview.wanted(db.get_clip(cid)):
@@ -1353,7 +1465,7 @@ def _json(v, default=None):
         return default
 
 
-HOOKS_VERSION = "5"     # 5: names of the streamer/guests, teasing the payoff, Claude when there is a key. Bump to rewrite the hooks and captions of clips still waiting in the Review Queue
+HOOKS_VERSION = "6"     # 6: a separate post title in the top clipping channels' style. 5: names of the streamer/guests, teasing the payoff, Claude when there is a key. Bump to rewrite the hooks and captions of clips still waiting in the Review Queue
 
 
 # While clips already in the Review Queue are being redone (new hooks, captions, re-renders), ClipForge holds off

@@ -36,6 +36,7 @@ export interface Clip {
   decision: 'approved' | 'rejected' | null; qa: 'pass' | 'fail' | 'none' | null; checks: Check[];
   wm: Record<string, unknown> | null; cap_pos: number | null; project_id: number;
   dead_air?: boolean; jumpcut?: { cuts: number; removed: number; length: number } | null;
+  edit?: ClipEdit | null;
   cleared?: boolean; cleared_why?: string | null;
   judge?: Judge | null; qc?: QC | null; cap_style?: string; cap_size?: number | null;
   // library / clip detail extras
@@ -85,8 +86,12 @@ export interface Publish { id: number; clip_id?: number; platform: string; statu
 
 export type Settings = Record<string, string> & { secrets_set: Record<string, boolean>; redirects: Record<string, string> };
 
+export interface ClipEdit { category?: string; zooms?: number; sfx?: string[]; emph?: number; speakers?: number }
+export interface QualityCheck { key: string; label: string; ok: boolean | null; detail: string }
+export interface Quality { checks: QualityCheck[]; passed: number; of: number; pass: boolean; fails?: string[] }
 export interface JudgeHook { t: number; sentence: string; why: string; early: boolean; payoff: string; delivers: boolean }
 export interface Judge {
+  quality?: Quality;
   version: string; weights: Record<string, number>; scores: { hook: number; engagement: number; viral: number; trend: number };
   total: number; explain: Record<string, string>; hook: JudgeHook | null; duration: number; layout: 'face' | 'screen' | 'split';
   caption_style: string; audience: string[]; weaknesses: string[]; recommendation: 'publish' | 'review' | 'reject'; note: string; finder_score?: number | null;

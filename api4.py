@@ -29,6 +29,16 @@ def register(app, current_user, data_dir):
             raise HTTPException(404, "Campaign not found.")
         return c
 
+    # ------------------------------------------------------------------ editing styles (editstyle.py, stylelearn.py)
+    @app.get("/api/edit-styles")
+    def edit_styles(user=Depends(current_user)):
+        import editstyle
+        import stylelearn
+        st = db.get_settings(user["id"])
+        return {"mode": st.get("edit_style") or "auto", "modes": [["auto", "Match the creator (recommended)"]]
+                + [[k, editstyle.LABELS[k] + " style for everything"] for k in editstyle.CATEGORIES] + [["off", "Off"]],
+                "categories": stylelearn.insights(user["id"])}
+
     # ------------------------------------------------------------------ trends
     @app.get("/api/trends")
     def trends(user=Depends(current_user)):

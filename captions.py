@@ -547,7 +547,7 @@ Transcript: are two sides of the same coin. Come on. Stay away, bro. Dude, I bus
   {"text": "The Grinch did NOT come in peace 😂", "kind": "drama"},
   {"text": "Bro almost got knocked out on stream 😭", "kind": "shocking"},
   {"text": "This is why chat panicked 👀", "kind": "curiosity"}],
- "top3": [1, 2, 3], "best": 1, "niche": "irl"}
+ "top3": [1, 2, 3], "best": 1, "post_title": "Chat thought bro was getting robbed by the Grinch 😭", "niche": "irl"}
 """
 
 
@@ -563,6 +563,18 @@ The hook you mark best is burned on screen for the first seconds. Its only job i
 - Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
 """
 
+# The post's title (2026-12-20, Lachie's standard: the titles of WClipMedia / Worthy Streamers). The on-screen hook
+# teases; the title says who and what in a way that makes people tap.
+TITLES = """The post title (post_title)
+Also write the YouTube title for the post. It is different from the on-screen hook: it says WHO and WHAT happened, specifically, in a way that makes people tap.
+- Lead with the people's names when known ("Kai", "Speed", "Theo"), then the specific thing that happened.
+- 4 to 12 words, 1 or 2 emoji at the end (😂 funny, 😭 or 💀 chaotic, 😳 shocking, 🥹 or ❤️ wholesome).
+- Write it in normal sentence case (capitals only for names and for one word you shout, like NOT or FAST); ClipForge puts it in Title Case.
+- Curiosity without lying: never promise something the clip doesn't deliver, never invent names, numbers or events.
+- Never a generic description ("Funny moment on stream", "Streamer reacts").
+- Styles that work (shown as they look after Title Case): "Kai Was NOT Expecting That 😭", "Speed Actually Lost His Mind 💀", "This Conversation Got Awkward FAST 😳", "Nobody Expected Him To Say That... 😭", "Kai Tried To Set Up Speed On A Blind Date 😂", "Theo Explained Why He Never Trusts Doctors 😭".
+"""
+
 EXAMPLE_NAMES = """Second example (names known: Kai Cenat is the streamer, call them "Kai"; IShowSpeed is a guest, call them "Speed")
 Transcript: Yo why you looking at me like that. Bro you smell like outside. I been outside all day bro, I just came from the gym. Nah chat he really smell like outside. That's crazy bro I'm going home. Sit down sit down I'm playing.
 {"what_happens": "Kai roasted Speed live, telling him he smelled like outside, and Speed threatened to leave.",
@@ -576,7 +588,7 @@ Transcript: Yo why you looking at me like that. Bro you smell like outside. I be
   {"text": "Why would Kai do Speed like this 😭", "kind": "funny"},
   {"text": "Speed's face when Kai said it 💀", "kind": "curiosity"},
   {"text": "This is why Speed doesn't trust Kai 😂", "kind": "drama"}],
- "top3": [1, 3, 2], "best": 1, "niche": "irl"}
+ "top3": [1, 3, 2], "best": 1, "post_title": "Kai told Speed he smells like outside 😭", "niche": "irl"}
 """
 
 
@@ -584,11 +596,13 @@ def _prompt(text, brief, style, retry_note="", who=""):
     return (
         CAPTION_BRIEF
         + "\n\n" + RETENTION
+        + "\n" + TITLES
         + "\nClipForge notes: write ABOUT the creator and chat, never as them (\"I\", \"my\"). Don't copy words from the "
         "transcript. Only use names, numbers and events that are in this transcript or in the names below. One emoji "
         "per caption, no hashtags.\n"
         f'Reply with JSON only: {{"what_happens": "...", "options": [10 x {{"text": "...", "kind": one of {"/".join(KINDS)}}}], '
-        f'"top3": [three option numbers, 1 to 10], "best": one option number, "niche": one of {", ".join(NICHE_WORDS)}}}.\n'
+        f'"top3": [three option numbers, 1 to 10], "best": one option number, "post_title": "...", '
+        f'"niche": one of {", ".join(NICHE_WORDS)}}}.\n'
         "The examples only show the format and style; don't reuse their words or names.\n\n"
         + EXAMPLE + "\n" + EXAMPLE_NAMES
         + (f"\nClip type: {style}." if style else "")
@@ -713,9 +727,27 @@ def llm(text, title, host, model, brief="", style="", profile_key=None, creator_
     alts = [o["text"] for o in good[1:3]]
     while len(alts) < 2:
         alts.append(base["alts"][len(alts)])
-    return {"main": hook, "alts": alts, "options": good,
-            "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche"), creator_niche=creator_niche),
-            "title": _title_case(hook), "summary": _clean_line(d.get("what_happens"), 200), "writer": "ai"}
+    out = {"main": hook, "alts": alts, "options": good,
+           "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche"), creator_niche=creator_niche),
+           "title": _title_case(hook), "summary": _clean_line(d.get("what_happens"), 200), "writer": "ai"}
+    pt = post_title(d.get("post_title"), text, names)
+    if pt:
+        out["post_title"] = pt
+    return out
+
+
+def post_title(raw, text, names=""):
+    """The AI's YouTube title, cleaned and checked like a hook (no invented names, numbers or events; about the
+    people, not as them; an emoji). '' when it can't be used: the post then uses the on-screen hook."""
+    line = _clean_line(re.sub(r"#\S+", "", str(raw or "")), 100).strip(" \"'")
+    if len(line.split()) < 3:
+        return ""
+    words = re.findall(r"[a-z0-9']+", line.lower())
+    if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "our"):
+        return ""
+    if not grounded(untitle(line, text), text + " " + (names or "")):
+        return ""
+    return _title_case(_with_emoji(line, text))
 
 
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
@@ -775,4 +807,8 @@ def clean(c, old=None):
     opts = old.get("options")
     if isinstance(opts, list):              # the AI's 10 options stay, so you can switch between them
         out["options"] = opts
+    if c.get("post_title"):
+        out["post_title"] = str(c["post_title"])[:100]
+    elif old.get("post_title") and out["title"] == str(old.get("title", ""))[:120]:
+        out["post_title"] = old["post_title"]       # you changed the hook by hand: the post uses your hook as its title
     return out

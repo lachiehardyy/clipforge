@@ -397,6 +397,13 @@ def selector(case):
         ent = 0.4 * ent + 0.6 * subs["value"]
     elif prof.signals:       # other specialised profiles: their own kind of moment counts towards entertainment too
         ent = 0.7 * ent + 0.3 * subs["value"]
+    # volume is not a moment: loud stretches with no joke, story, argument or surprise don't count as entertaining
+    import judge as _judge
+    loud_only, _why = _judge.substance(f.get("text") or case.cand.get("text") or "")
+    shouty = aud.get("shout_secs", 0) >= 3 or aud.get("loud_peak", 0) >= 1.2
+    if loud_only or (shouty and humour < 45 and not conv.get("punchline") and subs["value"] < 55):
+        ent -= 15
+        flags = ["Loud, but nothing much happens (no joke, story or surprise)"] + list(flags or [])
     dead = aud.get("dead_air", 0.2)
     pace = len(f.get("words") or []) / max(dur, 1.0)
     retention = 0.5 * subs["flow"] + 0.2 * (100 - min(100, dead * 160)) + 0.15 * (100 if 2.0 <= pace <= 4.5 else 55) \
