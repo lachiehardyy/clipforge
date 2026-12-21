@@ -44,7 +44,8 @@ MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
 FRESH = 3 * 86400            # only clips made in the last 3 days
-CHECK_V = 2                  # bump when the check changes so old results are redone (2: names + Title Case fixed)
+CHECK_V = 3                  # bump when the check changes so old results are redone (2: names + Title Case fixed;
+                             # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
 _lock = threading.Lock()
@@ -159,6 +160,34 @@ def names_for(c, proj=None):
         return ""
 
 
+def who_for(c, proj=None):
+    """Who is in the clip, told to the AI judge. The transcript has no speaker names, so without this the judge marked
+    every hook that names the streamer ("No way Kai said he'd get a haircut") as not matching what was said."""
+    import captions
+    import rules
+    try:
+        proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
+        ctx = rules.context_for_project(proj) if proj else {}
+        src = captions.clean_title((ctx or {}).get("source_title") or proj.get("title") or "")
+        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+    except Exception:
+        traceback.print_exc()
+        return ""
+    bits = []
+    for p in ppl:
+        nick = f' (also called "{p["call"]}")' if p.get("call") and p["call"] != p["name"] else ""
+        bits.append(f"{p['name']}{nick} is " + ("the streamer, it's their channel" if p["role"] == "streamer"
+                                                else "a guest"))
+    out = "; ".join(bits)
+    if src:
+        out += (". " if out else "") + f"Stream title: {src[:160]}"
+    if ppl and ppl[0]["role"] == "streamer":
+        out += (". The transcript doesn't say who is talking: most of it (and anything said as \"I\") is the "
+                f"streamer, {ppl[0]['call'] or ppl[0]['name']}. A hook that names them for something said in the "
+                "transcript is accurate.")
+    return out
+
+
 def rule_problems(c, cap, campaign_tags=(), names=""):
     """Plain reasons the hook/caption can't go out automatically ([] = all fine)."""
     import captions
@@ -179,7 +208,9 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     elif not captions.grounded(captions.untitle(main, text), text + " " + (names or "")):
         out.append("the caption mentions names, numbers or events that aren't in the transcript")
     pt = (cap.get("post_title") or "").strip()
-    if pt and not captions.grounded(captions.untitle(pt, main, text), text + " " + (names or "")):
+    # the post title is a different line from the hook, so "untitle" can't use the caption to tell which capitals
+    # are names; every word is capitalised, so only known names keep their capital
+    if pt and not captions.grounded(captions.untitle_names(pt, text + " " + (names or "")), text + " " + (names or "")):
         out.append("the post title mentions names, numbers or events that aren't in the transcript")
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]
@@ -224,9 +255,10 @@ def _vision_prompt():
             'Reply as JSON only: {"what": "..."}')
 
 
-def _judge_prompt(transcript, screen, hook, main):
+def _judge_prompt(transcript, screen, hook, main, who=""):
     return ("You check short-video hooks and captions before they are posted publicly to YouTube Shorts. Be strict: "
             "a wrong or misleading hook is worse than no post.\n"
+            + (f"Who is in it: {who[:500]}\n" if who else "") +
             f"Transcript of the clip: {transcript[:1800]}\n"
             f"What is on screen: {screen[:400]}\n"
             f"On-screen hook: {hook}\n"
@@ -265,6 +297,7 @@ def run_check(c, st=None, ask=None, look=None):
     camp = (rules.context_for_project(proj) or {}).get("campaign") if proj else None
     camp_tags = rules._hashtags(camp.get("hashtags")) if camp else []
     res["problems"] = rule_problems(c, cap, camp_tags, names_for(c, proj))
+    who = who_for(c, proj)
     if res["problems"]:
         return res
     if ask is None or look is None:
@@ -302,8 +335,8 @@ def run_check(c, st=None, ask=None, look=None):
     hook, main = cap.get("title") or "", cap.get("main") or ""
     text = c.get("transcript") or ""
     try:
-        runs = [ask(_judge_prompt(text, screen, hook, main), t) or {} for t in (0.1, 0.5)]
-        decoy = ask(_judge_prompt(text, screen, DECOY, main), 0.1) or {}
+        runs = [ask(_judge_prompt(text, screen, hook, main, who), t) or {} for t in (0.1, 0.5)]
+        decoy = ask(_judge_prompt(text, screen, DECOY, main, who), 0.1) or {}
     except Exception as e:
         res["problems"].append(f"the AI didn't answer ({type(e).__name__})")
         res["retry"] = True

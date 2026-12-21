@@ -224,3 +224,28 @@ def test_old_checks_are_redone_after_the_fix(client):
     db.update("clips", cid, autocheck=json.dumps({"ok": False, "problems": ["hook: x"], "for": autopost._cap_key(c),
                                                   "checked": time.time()}))
     assert autopost.check_of(db.get_clip(cid)) is None
+
+
+def test_title_case_post_title_passes_the_rules(client):
+    """After post titles arrived (Dec 20) every clip with one was skipped: the title is a separate line in Title Case,
+    so words like "Told" and "Haircut" looked like names that aren't in the transcript."""
+    text = ("oh my god I gotta get a haircut, I'm getting a haircut on stream tonight chat, I'm looking rough king")
+    cap = {"title": "No Way Kai Said He'd Get A Haircut 😭", "main": "No way Kai said he'd get a haircut 😭",
+           "post_title": "Kai Told Chat He's Getting A Haircut For The Stream 😭", "tags": CAP["tags"], "writer": "ai"}
+    c = {"transcript": text, "t0": 0, "t1": 30}
+    assert autopost.rule_problems(c, cap, (), "Kai Cenat Kai") == []
+    # numbers and serious claims that aren't in the clip still stop it
+    assert autopost.rule_problems(c, {**cap, "post_title": "Kai Paid 5000 For A Haircut 😭"}, (), "Kai Cenat Kai")
+
+
+def test_judge_is_told_who_the_streamer_is(client, monkeypatch):
+    seen = []
+    uid, cid = _setup(client)
+    ask, look = _fake_ai()
+
+    def spy(prompt, temp):
+        seen.append(prompt)
+        return ask(prompt, temp)
+    monkeypatch.setattr(autopost, "who_for", lambda c, proj=None: "Kai Cenat is the streamer")
+    autopost.run_check(db.get_clip(cid), ask=spy, look=look)
+    assert seen and all("Who is in it: Kai Cenat is the streamer" in p for p in seen)

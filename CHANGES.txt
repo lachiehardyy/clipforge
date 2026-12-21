@@ -1,3 +1,7 @@
+2026-12-21 01 - Top clips post to YouTube by themselves again.
+- Since Dec 20 nothing was posting automatically. Two reasons: the new post titles ("Kai Told The Guest To Shave Off His Mustache 😭") are written in Title Case, and the safety check took every capitalised word ("Told", "Haircut") for a name that isn't in the clip, so it stopped every clip that had a post title.
+- The AI that double-checks each hook also wasn't told who the streamer is, so a hook like "No way Kai said he'd get a haircut" looked made up to it (the transcript never says "Kai"). It's now told who the streamer and guests are.
+- Clips from the last 3 days are checked again with the fix. Numbers, serious claims and names that aren't in the clip still stop a post.
 2026-12-20 02 - Claude can submit your new posts to Content Rewards for you.
 - Content Rewards only takes a clip in the first 30 minutes after it's posted. Now, as soon as a clip for a Content Rewards campaign goes up, ClipForge tells Claude, and Claude submits it in your Chrome (where you're already signed in), then marks it submitted here.
 - Set it up once on the Publishing page ("Claude submits to Content Rewards"): paste the address and token from your Claude task. Keep your Mac on with Chrome open and the Claude in Chrome extension connected.
