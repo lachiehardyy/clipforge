@@ -448,6 +448,28 @@ def untitle(line, *refs):
     return re.sub(r"[A-Za-z][A-Za-z'’]*", fix, line)
 
 
+def untitle_names(line, names):
+    """Undo Title Case on a line that is ALL capitalised (a post title: "Kai Told The Guest To Shave Off His Mustache"),
+    keeping a capital only on the first word, ALL-CAPS words and words found capitalised in `names` (the transcript,
+    the streamer, guests and stream title). The AI's raw title was already checked word for word when it was written."""
+    words = re.findall(r"[A-Za-z][A-Za-z'’]*", line or "")
+    caps = [w for w in words if w[:1].isupper()]
+    if len(words) < 3 or len(caps) < 0.7 * len(words):
+        return line
+    known = {re.sub(r"'s$", "", w.replace("’", "'")).lower() for w in re.findall(r"\b[A-Z][A-Za-z'’]*", names or "")}
+    first = [True]
+
+    def fix(m):
+        w = m.group(0)
+        if first[0]:
+            first[0] = False
+            return w
+        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+            return w
+        return w if re.sub(r"'s$", "", w.replace("’", "'")).lower() in known else w.lower()
+    return re.sub(r"[A-Za-z][A-Za-z'’]*", fix, line)
+
+
 def _norm(s):
     return re.sub(r"[^a-z0-9 ]+", " ", s.lower())
 
