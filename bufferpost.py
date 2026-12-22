@@ -51,6 +51,8 @@ BACK = 24 * 3600                  # a YouTube post older than this isn't sent on
 LINK_WAIT = 15 * 60               # it's up, but TikTok's link can take a little longer
 GIVE_UP = 3 * 3600
 PROBLEM_RETRY = 3600              # after a sign-in problem, look again this often
+# Lachie's TikTok hashtags, in Lachie's order (2026-12-22). A campaign's own come first; these fill the places left.
+TIKTOK_TAGS = ("#explore", "#fyp", "#foryoupage", "#trending", "#foryou", "#capcut", "#viral")
 SHORTS_TAGS = ("#shorts", "#ytshorts", "#youtubeshorts", "#short")
 _lock = threading.Lock()
 
@@ -208,12 +210,25 @@ def fit_caption(text, required=()):
     return text
 
 
+def auto_caption(text, required=()):
+    """The caption of a post ClipForge sends on by itself: the same words as on YouTube, but with TikTok's hashtags
+    (TIKTOK_TAGS) instead of YouTube's. The campaign's required ones always go first."""
+    found = {t.lower(): t for t in re.findall(r"(?<!\w)#\w+", text or "")}          # keep "#TJR" written as it was
+    tags = list(dict.fromkeys([t.lower() for t in required] + list(TIKTOK_TAGS)))[:MAX_TAGS]
+    words = re.sub(r"[ \t]*(?<!\w)#\w+", "", text or "")
+    words = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", words)).strip()
+    return fit_caption(words + "\n\n" + " ".join(found.get(t, t) for t in tags), required)
+
+
 def _campaign_of(clip_id):
     import rules
     c = db.get_clip(clip_id) or {}
     proj = db.get_project(c["project_id"]) if c.get("project_id") else None
     camp = (rules.context_for_project(proj) or {}).get("campaign") if proj else None
-    return camp, (rules._hashtags(camp.get("hashtags")) if camp else [])
+    if not camp:
+        return None, []
+    credit = re.findall(r"(?<!\w)#\w+", camp.get("attribution") or "")      # e.g. "#ad" in the credit it asks for
+    return camp, rules._hashtags(camp.get("hashtags")) + [t.lower() for t in credit]
 
 
 # ---------------------------------------------------------------- the connection
@@ -308,11 +323,12 @@ def run(pub_id, user_id, path, opts, note):
             raise SignInProblem(bad)
         note("auth", "Sending the video to Buffer…")
         asset = upload(c["key"], c["org"], path)
-        row = db.q("SELECT clip_id FROM publishes WHERE id=?", (pub_id,), one=True)
+        row = db.q("SELECT clip_id, mode FROM publishes WHERE id=?", (pub_id,), one=True)
         camp, required = _campaign_of(row["clip_id"])
         text = "\n".join(x for x in ((opts.get("title") or "").strip(), (opts.get("description") or "").strip()) if x)
+        caption = auto_caption if row["mode"] == MODE else fit_caption       # typed by hand = your own hashtags
         note("upload", "Posting to TikTok…")
-        post = create_post(c["key"], c["channel"], asset, fit_caption(text, required), paid=bool(camp))
+        post = create_post(c["key"], c["channel"], asset, caption(text, required), paid=bool(camp))
     except SignInProblem as e:
         db.update("publishes", pub_id, stage="signin")        # nothing went up
         _problem(user_id, str(e))

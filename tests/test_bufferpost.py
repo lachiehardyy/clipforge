@@ -140,7 +140,7 @@ def test_youtube_post_goes_to_tiktok_once_with_link(client, buf):
     assert job["status"] == "processing" and job["mode"] == "auto_tt" and len(buf.uploads) == 1
     p = buf.posts[0]
     assert (p["channelId"], p["mode"], p["schedulingType"], p["assets"]) == ("ch1", "shareNow", "automatic", [{"video": {"id": "asset1"}}])
-    assert "metadata" not in p and p["text"] == "Chat really lost it 💀\n\n#gaming #trending #trend #fyp #viral"
+    assert "metadata" not in p and p["text"] == "Chat really lost it 💀\n\n#explore #fyp #foryoupage #trending #foryou"
     now = time.time()
     buf.state = {"status": "sent", "sentAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now))}
     bufferpost.check(_tt(cid)[0], now)                       # up, but no link yet
@@ -189,7 +189,8 @@ def test_campaign_clip_is_labelled_and_tracked(client, buf):
     cid = _on_youtube(uid, campaign_id=camp["id"])
     db.update("clips", cid, cap=json.dumps({**CAP, "tags": CAP["tags"] + ["#TJR"]}))
     bufferpost.sweep()
-    assert buf.posts[0]["metadata"] == {"tiktok": {"isBrandedContent": True}} and "#TJR" in buf.posts[0]["text"]
+    assert buf.posts[0]["metadata"] == {"tiktok": {"isBrandedContent": True}} \
+        and buf.posts[0]["text"].endswith("\n\n#TJR #explore #fyp #foryoupage #trending")
     sent = time.time() - 90
     buf.state = {"status": "sent", "externalLink": "https://www.tiktok.com/@v/video/2",
                  "sentAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sent))}
@@ -265,6 +266,15 @@ def test_big_file_goes_in_parts(buf, tmp_path, monkeypatch):
     f.write_bytes(bytes(range(250)) * 10)
     assert bufferpost.upload(KEY, "org1", str(f)) == "big"
     assert [len(p) for p in buf.parts] == [1000, 1000, 500] and b"".join(buf.parts) == f.read_bytes()
+
+
+def test_tiktok_gets_its_own_hashtags_after_the_campaigns():
+    a = bufferpost.auto_caption
+    assert a("Wild 💀\n\nCredit @x\n\n#gaming #shorts") == "Wild 💀\n\nCredit @x\n\n#explore #fyp #foryoupage #trending #foryou"
+    assert a("Wild #TJR #FYP", ["#tjr", "#fyp"]).split("\n\n") == ["Wild", "#TJR #FYP #explore #foryoupage #trending"]
+    assert a("Wild", ["#a", "#b", "#c", "#d", "#e"]) == "Wild\n\n#a #b #c #d #e"
+    long = a("word " * 900, ["#ad"])
+    assert len(long) <= 2200 and long.endswith("#ad #explore #fyp #foryoupage #trending")
 
 
 def test_caption_fits_tiktok():
