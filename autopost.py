@@ -101,14 +101,14 @@ def candidates(user_id, cfg=None, now=None):
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
                 "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
-                "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) AND COALESCE(c.qa,'')<>'fail' "
+                "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
     if not rows:
         return []
     hidden = queuerules.held_back(user_id)
     out = []
     for c in rows:
-        if c["id"] in hidden or _len(c) < MIN_LEN - 0.5:
+        if c["id"] in hidden or _len(c) < MIN_LEN - 0.5 or rules.broken_rules(c):
             continue
         if publishing.duplicate(c["id"], "youtube"):
             continue
@@ -421,10 +421,8 @@ def body_for(c, cfg):
 
 
 def sweep(now=None):
-    """Called every minute by the monitor. Checks at most one clip at a time (in the background, the AI is slow)
-    and posts at most one clip per sweep."""
-    if _running.is_set():
-        return
+    """Called every minute by the monitor. Posts at most one clip per sweep, and checks at most one clip at a time (in
+    the background, the AI is slow). Posting needs no AI, so it never waits for a check or a hook being written."""
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -440,6 +438,8 @@ def sweep(now=None):
                 and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
             post(u["id"], ready[0], cfg)
             return
+        if _running.is_set():
+            continue
         todo = [c for c in cands if check_of(c) is None or
                 ((check_of(c) or {}).get("retry") and now - (check_of(c) or {}).get("checked", 0) > RECHECK)]
         if todo:
