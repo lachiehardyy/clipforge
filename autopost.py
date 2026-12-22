@@ -206,7 +206,7 @@ def names_for(c, proj=None):
         proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
         ctx = rules.context_for_project(proj) if proj else {}
         src = (ctx or {}).get("source_title") or proj.get("title") or ""
-        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+        ppl = captions.people((ctx or {}).get("who"), src, c.get("transcript") or "")
         return captions.names_text(ppl, src)
     except Exception:
         traceback.print_exc()
@@ -222,13 +222,14 @@ def who_for(c, proj=None):
         proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
         ctx = rules.context_for_project(proj) if proj else {}
         src = captions.clean_title((ctx or {}).get("source_title") or proj.get("title") or "")
-        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+        ppl = captions.people((ctx or {}).get("who"), src, c.get("transcript") or "")
     except Exception:
         traceback.print_exc()
         return ""
     bits = []
     for p in ppl:
         nick = f' (also called "{p["call"]}")' if p.get("call") and p["call"] != p["name"] else ""
+        nick += "".join(f' (called "{x}" in the transcript)' for x in p.get("spoken") or [])
         bits.append(f"{p['name']}{nick} is " + ("the streamer, it's their channel" if p["role"] == "streamer"
                                                 else "a guest"))
     out = "; ".join(bits)
@@ -340,7 +341,8 @@ def _judge_prompt(transcript, screen, hook, main, who=""):
             '- "caption_matches": does the caption fit the clip?\n'
             '- "engaging": would a Gen Z viewer stop scrolling and watch to the end because of the hook?\n'
             '- "misleading": true if the hook or caption claims something that did not happen (a crime, injury, '
-            "arrest, money, a person or an event that isn't in the clip), else false.\n"
+            "arrest, money, a person or an event that isn't in the clip), or names a person when it isn't certain it was "
+            "them, else false.\n"
             '- "why": one short sentence.\n'
             'Reply with JSON only: {"hook_matches_transcript": 0, "hook_matches_screen": 0, "caption_matches": 0, '
             '"engaging": 0, "misleading": false, "why": "..."}')
@@ -399,7 +401,8 @@ def _claude_prompt(transcript, screen, hooks, who=""):
             '- "caption_matches": the post caption is true to the clip.\n'
             '- "engaging": a Gen Z viewer would stop scrolling, and it is specific to this clip. A hook that would fit '
             "almost any clip is under 80.\n"
-            '- "misleading": true if the hook or caption claims something that did not happen.\n'
+            '- "misleading": true if the hook or caption claims something that did not happen, or names a person when '
+            "it isn't certain it was them.\n"
             '- "why": one short sentence naming the biggest problem, or why it works.\n'
             f'Reply with JSON only: {{"hooks": [...]}} with {len(hooks)} entries, in the same order.')
 

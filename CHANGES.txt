@@ -1,3 +1,16 @@
+2026-12-22 21 - Good videos are kept when only their text is wrong.
+- A clip rated good enough is no longer deleted because its hook or caption failed the check. ClipForge keeps the video and writes new hooks: up to 4 rounds, a few hours apart, and with Claude once it can be asked again.
+- If no hook is true to the clip after that, it posts without one: nothing on the video but the subtitles, and a simple title like "Kai on stream".
+- The recording a clip was cut from is kept until the clip is posted or deleted, so its text can still be changed. Before, live recordings could be cleared too early.
+- Clips are still deleted for being rated too low, too short, gambling or breaking a campaign's rule.
+- Good clips deleted for their text in the last days are made again and get new hooks, if the stream's replay is still online.
+
+2026-12-22 20 - Hooks use the streamer names viewers know.
+- In the Fortnite campaign streams everyone calls Sydeon "Sydney" and QuarterJade "Jodi". Hooks, captions and titles now say Sydeon and QuarterJade when it's certain who is meant. Otherwise the name stays as it was said, or is left out. The words on the clip stay exactly as they were said.
+- The AI only puts a name in a hook when it's certain that person said or did it.
+- A clip that is being made again for a repost no longer waits behind whole streams, also after an update.
+- For campaign videos, ClipForge now knows whose stream it is, and takes the streamers in the campaign's name into account when their name comes up.
+
 2026-12-22 19 - Normal games are no longer mistaken for gambling.
 - The picture check took a neon arcade game in a LosPollosTV clip for a casino and removed the clip. Now, whenever the AI thinks it sees gambling, it's asked again in other words, and only a clear casino, betting site or card table counts.
 - Clips removed by that mistake are made and checked again, if their recording is still on your Mac.
@@ -116,10 +129,12 @@
 - Since Dec 20 nothing was posting automatically. Two reasons: the new post titles ("Kai Told The Guest To Shave Off His Mustache 😭") are written in Title Case, and the safety check took every capitalised word ("Told", "Haircut") for a name that isn't in the clip, so it stopped every clip that had a post title.
 - The AI that double-checks each hook also wasn't told who the streamer is, so a hook like "No way Kai said he'd get a haircut" looked made up to it (the transcript never says "Kai"). It's now told who the streamer and guests are.
 - Clips from the last 3 days are checked again with the fix. Numbers, serious claims and names that aren't in the clip still stop a post.
+
 2026-12-20 02 - Claude can submit your new posts to Content Rewards for you.
 - Content Rewards only takes a clip in the first 30 minutes after it's posted. Now, as soon as a clip for a Content Rewards campaign goes up, ClipForge tells Claude, and Claude submits it in your Chrome (where you're already signed in), then marks it submitted here.
 - Set it up once on the Publishing page ("Claude submits to Content Rewards"): paste the address and token from your Claude task. Keep your Mac on with Chrome open and the Claude in Chrome extension connected.
 - Each post is handed over once, only while there's still time. Reach campaigns (reachclipping.com) aren't included. Your phone reminders still come as a backup.
+
 2026-12-20 01 - Clips edited like the top clipping channels, and only the moments worth posting.
 - Each clip is now edited for the kind of creator it comes from. Streamers (Kai, Speed, Adin and the like) get big, punchy captions one or two words at a time, a quick zoom-in on the reaction and the payoff, and a subtle sound effect on the big moment (a few at most). Podcasts get clean, calmer captions, a slow push-in on the line that lands and no sound effects. IRL clips sit in between.
 - Captions: important words (the punchline, names, money, shouted words) are highlighted in yellow, and when two people are talking each gets their own colour (white and light blue). If ClipForge can't clearly tell the two voices apart, it keeps one colour rather than guess wrong. Two new caption looks: "Streamer punch" and "Podcast clean". Laughs marked in the transcript show as *LAUGHS*.
@@ -144,6 +159,7 @@
 - On Macs with 8 GB of memory, ClipForge now works on one recording at a time with fewer helpers, so the Mac doesn't run out of memory and slow everything down.
 - On Macs with under 16 GB of memory, the "large-v3" speech model now runs as "large-v3-turbo": nearly the same accuracy, half the memory, several times faster. (The first time, it downloads once, about 1.6 GB.) It's also in Settings as its own choice.
 - Speech-to-text always leaves one fast core free on 8 GB Macs, so the apps you're using stay snappy.
+
 2026-12-18 05 - Hooks that keep people watching, with the streamers' names in them.
 - The on-screen hook no longer just repeats something someone said. A hook that copies five or more words in a row from what's said is thrown out, and the AI is told its only job is to make people watch to the end: tease the payoff without giving it away.
 - ClipForge now knows who is in a clip. The streamer comes from the creator it was clipped from (even when they're saved as "lacy - All Videos sorted by Date" or "Kai Cenat Live"). Guests come from the stream or video title ("ft IShowSpeed", "Joe Rogan Experience #2598 - Dave Smith") and from names said out loud. Hooks use the names fans use: "No way Kai said that to Speed 😭".

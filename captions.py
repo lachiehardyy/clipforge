@@ -216,7 +216,15 @@ STREAMERS = {
     "Bobby Lee": ("Bobby Lee", ["Bobby Lee"]),
     "Andrew Santino": ("Santino", ["Andrew Santino", "Santino"]),
     "Bad Friends": ("Bad Friends", ["Bad Friends", "BadFriends"]),
+    "Sydeon": ("Sydeon", ["Sydeon"]),
+    "QuarterJade": ("QuarterJade", ["QuarterJade", "quarterjade247"]),
+    "Masayoshi": ("Masayoshi", ["Masayoshi"]),
 }
+# What friends call them on stream, where viewers know them by another name. The hook uses the name viewers know. Only names
+# they are publicly known to go by, and only when that streamer is known to be there (their stream, its title, the campaign).
+# Lachie: the AI has to be certain who a name is. So no "John" for Masayoshi (any John could be meant), and anything
+# doubtful ("Sydney Sweeney", "in Sydney") stays the way it was said.
+SPOKEN_AS = {"Sydeon": ["Sydney"], "QuarterJade": ["Jodi"]}
 # short names that are also everyday words or common first names: only from the title or the creator
 _AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Neon", "Jack", "Case", "Sketch", "Max", "Bruce",
               "Marlon", "Ray", "Ninja", "Tim", "Doc", "Jimmy", "Hasan", "Miz", "Rae", "Shroud", "Chris", "Silky", "Kyle",
@@ -297,6 +305,15 @@ def _canon(name):
     return None
 
 
+def _surely(alias, text):
+    """True if `alias` is said in `text` and every time it can only be the streamer: not part of a longer name ("Sydney
+    Sweeney", "Aunt Jodi") and not a place ("in Sydney")."""
+    said = list(re.finditer(rf"(?<!\w){re.escape(alias)}(?!\w)", text or ""))
+    return bool(said) and not any(
+        re.match(r"\s+(?!I\b)[A-Z]", text[m.end():]) or re.search(r"\b[A-Z][a-z]+\s+$|\b(?:in|to|from|at|near|the)\s+$", text[:m.start()])
+        for m in said)
+
+
 def people(creator=None, source_title="", text=""):
     """Who is (likely) in the clip: [{name, call, role}] with the streamer first, then guests. `call` is the short name
     hooks should use. Guests come from the stream title, or from speech when the name can't be an ordinary word."""
@@ -307,8 +324,10 @@ def people(creator=None, source_title="", text=""):
         if canon.lower() in seen:
             return
         seen.add(canon.lower())
-        out.append({"name": canon, "call": call, "role": role, "said": said})
+        out.append({"name": canon, "call": call, "role": role, "said": said,
+                    "spoken": [a for a in SPOKEN_AS.get(canon, []) if _surely(a, text)]})
     cr = creator or {}
+    camp = cr.get("campaign_name") or ""
     for raw in (cr.get("handle"), cr.get("name")):
         canon = _canon(raw)
         if canon:
@@ -326,6 +345,8 @@ def people(creator=None, source_title="", text=""):
             add(canon, call, "guest", "named in the stream title")
         elif in_speech:
             add(canon, call, "guest", "named in what is said")
+        elif _has(canon, camp) and any(_has(a, source_title, cased=False) or _surely(a, text) for a in SPOKEN_AS.get(canon, [])):
+            add(canon, call, "guest", "in this campaign, and named here")
     for nm in title_guests(source_title):
         canon = _canon(nm)
         if canon:
@@ -353,7 +374,8 @@ def people_brief(ppl, source_title=""):
         role = "the streamer, it's their channel" if p["role"] == "streamer" else f"guest, {p.get('said') or 'on stream'}"
         call = f'; call them "{p["call"]}"' if p.get("call") and p["call"] != p["name"] else ""
         pro = pronoun_for(p["name"])
-        lines.append(f"- {p['name']} ({role}{call}{'; ' + pro if pro else ''})")
+        aka = "".join(f'; people here say "{a}", always write "{p["call"]}"' for a in p.get("spoken") or [])
+        lines.append(f"- {p['name']} ({role}{call}{aka}{'; ' + pro if pro else ''})")
     out = ""
     if source_title:
         out += f"Stream title: {source_title[:160]}\n"
@@ -361,8 +383,28 @@ def people_brief(ppl, source_title=""):
         out += "Who's in this clip:\n" + "\n".join(lines) + "\n"
         out += ("Work out from the transcript who says or does the key thing (\"I\" is usually the streamer; replies "
                 "and reactions are often the guest). When you can tell, put the names in the hook, the way fans say "
-                "them: \"No way Kai said that to Speed 😭\". If you can't tell who said it, don't guess a name.\n")
+                "them: \"No way Kai said that to Speed 😭\". Only use a name when you are certain that "
+                "person said it, did it or had it happen to them. With any doubt, leave the name out (\"bro\", \"they\").\n")
     return out
+
+
+def use_known_names(cap, ppl):
+    """A hook, caption or title that says what friends call somebody ("Sydney") gets the name viewers know ("Sydeon")."""
+    def fix(t):
+        for p in ppl or []:
+            for a in p.get("spoken") or []:
+                t = re.sub(rf"(?<!\w){re.escape(a)}(?!\w)", p["call"], t)
+        return t
+    if not any(p.get("spoken") for p in ppl or []):
+        return cap
+    cap = dict(cap)
+    for k in ("main", "title", "post_title", "summary"):
+        if isinstance(cap.get(k), str):
+            cap[k] = fix(cap[k])
+    cap["alts"] = [fix(a) if isinstance(a, str) else a for a in cap.get("alts") or []]
+    if cap.get("options"):
+        cap["options"] = [{**o, "text": fix(o["text"])} if isinstance(o.get("text"), str) else o for o in cap["options"]]
+    return cap
 
 
 # ---------------------------------------------------------------- the on-screen hook
@@ -827,7 +869,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
                 cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
                           ask=(lambda prompt, attempt: claudeplan.ask(prompt, claudewriter._schema())) if plan
                           else (lambda prompt, attempt: claudewriter.ask(claude_key, prompt)), note=note)
-                return {**cap, "model": "claude", "people": [p["call"] for p in ppl]}
+                return {**use_known_names(cap, ppl), "model": "claude", "people": [p["call"] for p in ppl]}
             except ValueError as ex:
                 if not plan:
                     claudewriter.failed(ex)     # (on the plan: only this clip's hooks didn't fit, Claude itself works)
@@ -838,7 +880,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         for h, m in tries:
             try:
                 cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names, note=note)
-                return {**cap, "model": m, "people": [p["call"] for p in ppl]}
+                return {**use_known_names(cap, ppl), "model": m, "people": [p["call"] for p in ppl]}
             except (TimeoutError, RuntimeError, OSError):
                 if m == "writer":         # too slow or crashed: the small model writes hooks for the next while
                     localai.writer_was_slow()

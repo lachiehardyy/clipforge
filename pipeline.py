@@ -50,9 +50,9 @@ def init(data_dir):
             n = orchestrator.config(db.get_settings(first["id"]))["project_workers"]
     except Exception:
         traceback.print_exc()
+    _requeue_renders()       # before the workers start, or they would pick up a whole recording first
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
-    _requeue_renders()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
 
@@ -99,7 +99,7 @@ def _requeue_renders():
         try:
             if c["pstatus"] == "done":
                 db.update("clips", c["id"], status="queued")
-                submit(render_clip_row, c["id"])
+                submit(render_clip_row, c["id"], prio=0)
             elif c["file"]:
                 db.update("clips", c["id"], status="ready")
             else:
@@ -684,7 +684,7 @@ def _proofread(pid, prow, ctx, st, spans, words):
     except (OSError, ValueError):
         second = None
     cat = edit_category(prow, ctx, ctx.get("clip_profile"))
-    pctx = proofread.context(words, ctx.get("creator"), ctx.get("source_title") or prow.get("title") or "",
+    pctx = proofread.context(words, ctx.get("who"), ctx.get("source_title") or prow.get("title") or "",
                              ingest.get("chapters"), podcast=cat == "podcast")
     new, fixes, who = proofread.proofread(words, spans, pctx, claude_key_for(ctx), second)
     if new != words:
@@ -780,7 +780,7 @@ def _hear_clip(c, p, st, allw):
     import proofread
     a, b = max(0.0, c["t0"] - 3.0), c["t1"] + 3.0
     try:
-        ctx = proofread.context(allw, rules.context_for_project(p).get("creator"), p.get("title") or "",
+        ctx = proofread.context(allw, rules.context_for_project(p).get("who"), p.get("title") or "",
                                 (_json(p.get("ingest"), {}) or {}).get("chapters"))
         heard = [w for w in _listen_again(c, p, st, a, b, proofread.hints(allw, ctx, a, b)) if a <= w["s"] <= b]
         if orchestrator._captions_uploaded(footage.source_for(p["id"])):
@@ -860,7 +860,7 @@ def edit_for(c, p, off=0.0):
         traceback.print_exc()
         over = {}
     r = editstyle.recipe(cat, over)
-    ppl = captions.people(ctx.get("creator"), p.get("title") or "", c.get("transcript") or "")
+    ppl = captions.people(ctx.get("who"), p.get("title") or "", c.get("transcript") or "")
     names = [x for x in dict.fromkeys([q.get("call") for q in ppl] + [q.get("name") for q in ppl]) if x]
     cut = jd.get("cut") or {}
     pay, pk = cut.get("payoff_t"), jd.get("peak_t")
@@ -1314,7 +1314,7 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     niche = creator_niche((ctx or {}).get("creator_id"), (ctx or {}).get("campaign"))
     try:
         cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key,
-                                creator_niche=niche, creator=(ctx or {}).get("creator"),
+                                creator_niche=niche, creator=(ctx or {}).get("who") or (ctx or {}).get("creator"),
                                 source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx) if claude else "", note=note)
     except Exception:
         traceback.print_exc()

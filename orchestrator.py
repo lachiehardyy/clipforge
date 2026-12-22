@@ -141,7 +141,7 @@ class Run:
             import rules
             if self._word_ctx is None:
                 ctx = rules.context_for_project(self.p)
-                self._word_ctx = proofread.context(self.words, ctx.get("creator"), self.src.info.get("title") or self.p.get("title") or "",
+                self._word_ctx = proofread.context(self.words, ctx.get("who"), self.src.info.get("title") or self.p.get("title") or "",
                                                    self.src.info.get("chapters"))
             return proofread.hints(self.words, self._word_ctx, a, b)
         except Exception:
