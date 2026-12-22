@@ -7,7 +7,8 @@ Where the numbers come from (official, free APIs only; a platform without a sign
   Twitch   the 200 most-watched English streams (free Twitch app keys). Growth is how often the channel was clipped and
            watched in clips this week against the four weeks before, so it works from the first day.
   YouTube  the 50 most-watched English live streams, every 2 hours (your connected YouTube account or an API key). Growth
-           is the views of the channel's last two weeks of streams against the six weeks before.
+           is the views of the channel's last two weeks of streams against the six weeks before. Channels that stream nearly
+           around the clock, reuse one title or get few views are left out.
 
 A streamer is only picked when all of these hold: enough viewers, clearly growing, live on several different days (one
 viral night isn't a trend), and suitable (no gambling, mature, sports, film or 24/7 channels).
@@ -40,8 +41,11 @@ SAMPLE_EVERY = {"kick": 1800, "twitch": 1800, "youtube": 7200}    # YouTube allo
 MEASURE_EVERY = 20 * 3600     # a channel's growth is measured at most about once a day
 MEASURE_AT_ONCE = 12          # channels measured per round, most-watched first
 ADD_EVERY = 20 * 3600         # one new creator a day at most
-BAR = 60                      # score a streamer needs to be added
+BAR = 65                      # score a streamer needs to be added
 MIN_GROWTH = 1.5
+MIN_VIEWS = 30000             # YouTube: middle view count of their recent streams. Less than this and nobody is talking about them
+MAX_HOURS = 10                # YouTube: hours of video a day, on average. More is a loop or a channel left running
+RULES = "2"                   # raised when the rules here change: everyone, followed ones included, is judged again
 MIN_DAYS = 3                  # different days they must have been live
 BUSY = 8                      # streams already waiting to be clipped: nobody new is added until the Mac catches up
 TRIAL = 14 * 86400            # how long a new pick is followed before it can be dropped
@@ -52,11 +56,16 @@ HELIX = "https://api.twitch.tv/helix"
 BAD_CATEGORY = re.compile(r"slots|casino|gambl|poker|roulette|betting|asmr|hot tubs?|sleep|^music$|^dj|^sports?$|"
                           r"movies?\b|\btv\b|anime|watch part(y|ies)|animals|crypto", re.I)
 BAD_TITLE = re.compile(r"\b(24/7|24-7|re-?run|re-?stream|re-?broadcast|slots?|casino|bonus (buy|hunt)|roulette|"
-                       r"full (movie|episode)s?|watch ?party|nsfw|18\+|lo-?fi)(?!\w)", re.I)
-BAD_NAME = re.compile(r"esports|league|tournament|championship|news\b|radio|casino|slots|\b(official channel|fc)\b", re.I)
+                       r"full (movie|episode)s?|watch ?party|nsfw|18\+|lo-?fi|sermon|prayers?|worship|"
+                       r"(rain|sleep|relax\w*) (sounds?|music)|breaking news|live news)(?!\w)", re.I)
+BAD_NAME = re.compile(r"\b(prophet|pastor|apostle|church|ministr\w+)\b|\bsounds?\b|^epl|_en\d*$|esports|league|tournament|championship|news\b|radio|casino|slots|\b(official channel|fc)\b", re.I)
 YT_CATEGORIES = {"20", "22", "23", "24"}      # Gaming, People & Blogs, Comedy, Entertainment
 
 _busy = threading.Lock()
+
+
+class Unfit(Exception):
+    """This channel isn't one to clip, whatever its numbers say. The message is the reason."""
 
 
 # ---------------------------------------------------------------- settings
@@ -76,6 +85,13 @@ def sources(user_id, st):
     """Which platforms can be watched for trends with what is set up now."""
     s = scout.status(user_id, st)
     return {p: bool(s[p]) for p in PLATFORMS}
+
+
+def before_pick(stream):
+    """True for a stream from more than a day before ClipForge started following this trending creator: only what they
+    stream from now on is clipped, not their back catalogue."""
+    c = db.q("SELECT found_by, created FROM creators WHERE id=?", (stream.get("creator_id"),), one=True)
+    return bool(c and c["found_by"] and stream.get("started") and stream["started"] < (c["created"] or 0) - 86400)
 
 
 def held(clip, project=None):
@@ -117,7 +133,7 @@ def suitable(s):
         return "not an ordinary stream"
     if BAD_NAME.search(s.get("name") or "") or BAD_NAME.search(s.get("handle") or ""):
         return "an organisation, not a person"
-    if s.get("started") and time.time() - s["started"] > 16 * 3600:
+    if s["platform"] == "youtube" and s.get("started") and time.time() - s["started"] > 16 * 3600:
         return "a stream that never ends"
     return None
 
@@ -276,7 +292,7 @@ def from_youtube(user_id, ext_id, viewers, st, now):
                                          "playlistId": ch["contentDetails"]["relatedPlaylists"]["uploads"]}, auth)
     ids = [x["contentDetails"]["videoId"] for x in pl.get("items") or []]
     vids = scout._yt_get("videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids)}, auth) if ids else {}
-    recent, before, days = [], [], set()
+    recent, before, days, titles, secs = [], [], set(), [], 0
     for v in vids.get("items") or []:
         t, length = scout._iso(v["snippet"].get("publishedAt") or ""), scout._iso_dur(v["contentDetails"].get("duration"))
         views = int((v.get("statistics") or {}).get("viewCount") or 0)
@@ -285,9 +301,17 @@ def from_youtube(user_id, ext_id, viewers, st, now):
             continue
         if age <= 14:
             recent.append(views)
+            titles.append(norm(v["snippet"].get("title")))
+            secs += length
             days.add(_day(t))
         elif age <= 56:
             before.append(views)
+    if secs / 3600 / 14 > MAX_HOURS:
+        raise Unfit("streams nearly around the clock")
+    if len(titles) >= 5 and titles.count(max(titles, key=titles.count)) / len(titles) >= 0.7:
+        raise Unfit("puts the same title on every stream")
+    if recent and statistics.median(recent) < MIN_VIEWS:
+        raise Unfit(f"recent streams only get about {_n(statistics.median(recent))} views")
     if len(recent) < 2 or len(before) < 3:
         return None
     a, b = statistics.median(recent), statistics.median(before)
@@ -302,11 +326,11 @@ def _n(v):
 
 
 def score(m):
-    """0-100: half how fast they are growing (4x or more = full marks), a third how many watch, the rest how regularly
-    they are live."""
+    """0-100: 40 for how many watch (50K = full marks), 40 for how fast they are growing (4x or more), 20 for how
+    regularly they are live."""
     grow = min(1, max(0, math.log2(max(m["growth"], 0.01)) / 2))
     reach = min(1, max(0, math.log10(max(m["viewers"], 1) / 1000) / math.log10(50)))
-    return round(50 * grow + 33 * reach + 17 * min(1, m["days"] / 5))
+    return round(40 * grow + 40 * reach + 20 * min(1, m["days"] / 5))
 
 
 # ---------------------------------------------------------------- one round
@@ -358,11 +382,15 @@ def measure(user_id, st, now):
             m = (from_samples(user_id, "kick", r["ext_id"], now) if r["platform"] == "kick" else
                  from_twitch(r["ext_id"], r["viewers"], st, now) if r["platform"] == "twitch" else
                  from_youtube(user_id, r["ext_id"], r["viewers"], st, now))
+        except Unfit as e:
+            m, unfit = None, str(e)
         except Exception as e:
             traceback.print_exc()
             db.set_setting(user_id, "rising_err_" + r["platform"], str(e)[:200])
             continue
-        f = {"checked": now, "category": r["category"], "score": 0, "growth": None, "viewers": r["viewers"], "days": 0, "why": ""}
+        else:
+            unfit = ""
+        f = {"checked": now, "category": r["category"], "score": 0, "growth": None, "viewers": r["viewers"], "days": 0, "why": unfit}
         if m:
             f.update(score=score(m), growth=round(m["growth"], 2), viewers=m["viewers"], days=m["days"], why=m["why"])
         name, handle = (m or {}).get("name") or r["name"], (m or {}).get("handle") or r["handle"]
@@ -417,10 +445,10 @@ def add(user_id, r, now=None):
     import monitor
     now = now or time.time()
     plat, handle, url = monitor.parse_creator(r["handle"], r["platform"])
-    c = db.q("SELECT id FROM creators WHERE user_id=? AND platform=? AND LOWER(handle)=?", (user_id, plat, handle.lower()), one=True)
+    c = db.q("SELECT id, found_by FROM creators WHERE user_id=? AND platform=? AND LOWER(handle)=?", (user_id, plat, handle.lower()), one=True)
     if c:
         cid = c["id"]
-        db.update("creators", cid, status="active", auto=1)
+        db.update("creators", cid, status="active", auto=1, **({"created": now} if c["found_by"] else {}))   # (see before_pick)
     else:
         cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, permission_note, "
                    "auto, instructions, verified, created, found_by, track, person) VALUES(?,?,?,?,?,?,'active',0,'',1,'',1,?,'rising',?,?)",
@@ -475,6 +503,19 @@ def creator_removed(c):
              (c["user_id"], c["platform"], f"removed-{c['id']}", c["handle"], c["name"], now, now, now))
 
 
+def recheck(user_id, st, now):
+    """The rules got stricter: stop following YouTube picks that wouldn't be made today. Kept ones are yours and stay."""
+    import monitor
+    for r in following(user_id):
+        if r["platform"] != "youtube":
+            continue
+        try:
+            from_youtube(user_id, r["ext_id"], r["viewers"], st, now)
+        except Unfit as e:
+            drop(user_id, r, str(e), now, "dismissed")
+            monitor.notify(user_id, f"Stopped following {r['name'] or r['handle']}: {e}. Clips already made are kept.", "#/creators")
+
+
 def round_for(user_id, now=None):
     now = now or time.time()
     st = db.get_settings(user_id)
@@ -483,6 +524,10 @@ def round_for(user_id, now=None):
     read = sample(user_id, st, now)
     if not read:
         return
+    if st.get("rising_rules") != RULES:
+        db.x("UPDATE rising SET checked=0, score=0, growth=NULL WHERE user_id=? AND status IN ('watching','dropped')", (user_id,))
+        recheck(user_id, st, now)
+        db.set_setting(user_id, "rising_rules", RULES)
     measure(user_id, st, now)
     import monitor
     for r in following(user_id):

@@ -6,6 +6,12 @@
 - Writing "18+" on a clip isn't enough for YouTube, and an app can't switch on YouTube's own age setting, so leaving gambling out is the safe way.
 - Switching automatic posting off for up to 2 days no longer drops the clips that were waiting.
 
+2026-12-22 12 - Better trending picks.
+- The first streamer ClipForge added by itself was a channel streaming 12 hours a day under one title, with few views. Channels like that are now left out, and so are church, rain sound and tournament channels.
+- How many people watch now counts as much as how fast they're growing, and a streamer needs 65 out of 100 (was 60) to be added. A YouTube channel's recent streams need about 30,000 views each.
+- Anyone already added who doesn't meet this on YouTube stops being followed after the update.
+- For a trending streamer, only what they stream from the day before they were added is clipped, never their older streams.
+
 2026-12-22 11 - Clips only post at your recommended times.
 - Publishing has a new "Posting times" card with the 40 hours a week YouTube recommended for your channel, already filled in and switched on. Click a box to add or remove an hour.
 - Everything ClipForge posts by itself now waits for one of those hours, on YouTube and on TikTok. Clips you had already scheduled for another time move to the next free one.
