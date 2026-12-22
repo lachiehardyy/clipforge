@@ -266,3 +266,34 @@ def test_one_alert_when_youtube_signs_out_and_the_clip_is_tried_again(client, mo
     assert cid not in [c["id"] for c in autopost.candidates(uid)]
     job("done", "done", "Uploaded")
     assert not db.get_settings(uid).get("posting_stopped") and len(sent) == 2
+
+
+def test_posting_does_not_wait_for_hooks_being_written(client, monkeypatch):
+    """22 Dec: 4 clips that had passed sat unposted because a new hook was started every minute before posting ran."""
+    uid, cid = _setup(client)
+    _checked(cid, GOOD, ())
+    posted = []
+    monkeypatch.setattr(autopost, "post", lambda u, c, cfg: posted.append(c["id"]))
+    autopost._running.set()                                  # the AI is busy with another clip's hook
+    autopost.sweep()
+    assert posted == [cid]
+
+
+def _checks(cid, *bad):
+    db.update("clips", cid, qa="fail", checks=json.dumps([{"label": b, "ok": False} for b in bad]))
+
+
+def test_clip_of_an_ended_campaign_still_posts_and_is_not_submitted(client):
+    import campaigns
+    import rules
+    uid, cid = _setup(client)
+    cfg = autopost.settings(uid)
+    _checked(cid, GOOD, ())
+    _checks(cid, rules.ENDED)
+    assert cid in [c["id"] for c in autopost.candidates(uid)] and triage.verdict(db.get_clip(cid), cfg)[0] == "wait"
+    camp = db.x("INSERT INTO campaigns(user_id, name, end_date, created) VALUES(?,?,?,?)", (uid, "Over", "2020-01-01", time.time()))
+    db.update("projects", db.get_clip(cid)["project_id"], campaign_id=camp)
+    assert campaigns.on_posted(uid, cid, "youtube", "https://youtube.com/shorts/x") is None
+    _checks(cid, "Required hashtags in caption")
+    assert cid not in [c["id"] for c in autopost.candidates(uid)]
+    assert triage.verdict(db.get_clip(cid), cfg) == ("remove", "It breaks a campaign rule: Required hashtags in caption.")

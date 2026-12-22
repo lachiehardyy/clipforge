@@ -206,6 +206,8 @@ def on_posted(user_id, clip_id, platform, url=None, when=None):
         if url and not s["post_url"]:
             db.update("submissions", s["id"], post_url=url)
         return s["id"]                      # already submitted (or further along): leave it be
+    if not s and camp.get("end_date") and camp["end_date"] < time.strftime("%Y-%m-%d", time.localtime(when or time.time())):
+        return None                         # the campaign is over: nothing to submit
     if not s:
         sid = db.x("INSERT INTO submissions(user_id, campaign_id, clip_id, platform, post_url, status, created) "
                    "VALUES(?,?,?,?,?,?,?)", (user_id, camp["id"], clip_id, platform, url, "planned", time.time()))

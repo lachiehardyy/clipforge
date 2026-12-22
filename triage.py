@@ -72,6 +72,10 @@ def verdict(c, cfg, now=None):
     # (one that passed but never went up, say because YouTube was signed out, is good enough: it stays for you)
     if autopost._len(c) < autopost.MIN_LEN - 0.5:
         return "remove", f"Shorter than {autopost.MIN_LEN} seconds."
+    import rules
+    broken = [b for b in rules.broken_rules(c) if b != "Campaign has started"]
+    if broken:
+        return "remove", "It breaks a campaign rule: " + ", ".join(broken) + "."
     k = autopost.check_of(c)
     if not k or k.get("retry") or autopost.passed(c, cfg):
         return "wait", ""
@@ -111,7 +115,7 @@ def let_go(cid, why, now=None):
 
 
 def sweep(now=None):
-    """Called every minute, just before autopost.sweep. Takes out what can't be posted, and starts at most one new hook,
+    """Called every minute, just after autopost.sweep. Takes out what can't be posted, and starts at most one new hook,
     in the background, never at the same time as a caption check (they share the AI)."""
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
