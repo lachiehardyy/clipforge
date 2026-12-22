@@ -226,6 +226,15 @@ def _m25_rising():
     _add_cols("creators", (("found_by", "TEXT"),))
 
 
+def _m26_resume():
+    """Recordings interrupted by an update start again by themselves (pipeline._resume_interrupted). Campaign videos
+    stopped by the updates of the last days are put back too: nothing else would ever restart them."""
+    _add_cols("projects", (("resumes", "INTEGER DEFAULT 0"),))
+    db.x("UPDATE projects SET status='queued', progress=0 WHERE status='error' AND message='Interrupted' AND created>? "
+         "AND id IN (SELECT video_project_id FROM campaigns WHERE active=1 AND video_project_id IS NOT NULL) "
+         "AND NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id=projects.id)", (time.time() - 3 * 86400,))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -248,7 +257,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (22, "the AI posts or deletes every clip in the Review Queue", _m22_triage),
               (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts),
               (24, "add a streamer by name: their channels belong together", _m24_person),
-              (25, "find trending streamers and follow them", _m25_rising)]
+              (25, "find trending streamers and follow them", _m25_rising),
+              (26, "recordings interrupted by an update start again", _m26_resume)]
 
 
 def migrate():

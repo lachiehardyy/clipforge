@@ -37,10 +37,7 @@ def init(data_dir):
             _discard(p["id"])
         except Exception:
             traceback.print_exc()
-    # anything that was mid-flight when the app closed can't resume
-    for p in db.q("SELECT id FROM projects WHERE status NOT IN ('done','error')"):
-        db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",
-                  message="Interrupted")
+    _resume_interrupted()
     import footage
     footage.init(DATA)
     # several recordings can be worked on at once (stream-first projects share the speech and render limits);
@@ -58,6 +55,39 @@ def init(data_dir):
     _requeue_renders()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
+
+
+MAX_RESUMES = 5         # a recording that was being worked on at this many closes may be what is closing the app
+
+
+def _resume_interrupted():
+    """Recordings that were waiting or being worked on when the app closed (every update restarts it) go back in line by
+    themselves. It isn't a failed try, so it doesn't use up a stream's retries. Returns the project ids put back."""
+    import monitor
+    back = []
+    for p in db.q("SELECT * FROM projects WHERE status NOT IN ('done','error') ORDER BY id"):
+        try:
+            n = db.q("SELECT COUNT(*) AS n FROM clips WHERE project_id=?", (p["id"],), one=True)["n"]
+            if n:            # its clips were already picked: only their videos are left, and _requeue_renders makes those
+                db.update("projects", p["id"], status="done", progress=1.0, message=f"{n} clips ready", error=None)
+                continue
+            stream = db.q("SELECT s.*, c.found_by FROM streams s LEFT JOIN creators c ON c.id=s.creator_id "
+                          "WHERE s.project_id=? ORDER BY s.id LIMIT 1", (p["id"],), one=True)
+            tries = (p["resumes"] or 0) + (1 if p["progress"] else 0)
+            gone = p["live_session"] and not Path(p["source"]).exists()        # a live cut whose file was cleared away
+            if gone or tries > MAX_RESUMES or (stream and monitor.too_old(stream, db.get_settings(p["user_id"]))):
+                db.update("projects", p["id"], status="error", error="The app was closed while this was processing.",
+                          message="Interrupted")
+                continue
+            db.update("projects", p["id"], status="queued", progress=0, error=None, resumes=tries,
+                      message="ClipForge restarted. Starting again by itself…")
+            # the same order as when they were first queued: live cuts, then your picks, then automatic finds
+            prio = 0 if p["live_session"] else 1 if not stream else 7 if stream["found_by"] == "rising" else 5
+            submit(run_project, p["id"], prio=prio)
+            back.append(p["id"])
+        except Exception:
+            traceback.print_exc()
+    return back
 
 
 def _requeue_renders():

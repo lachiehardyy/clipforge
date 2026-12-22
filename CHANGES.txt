@@ -1,3 +1,8 @@
+2026-12-22 10 - Updating no longer loses the streams being clipped.
+- Streams that were waiting or being worked on when ClipForge restarts now start again by themselves. Before, a campaign's video needed "Try again", moments caught live were thrown away, and a stream interrupted by three updates was given up on.
+- A stream whose clips were already picked keeps them, and only the unfinished videos are made again.
+- Campaign videos stopped by updates in the last 3 days (the three Fortnite streams) are started again by this update.
+
 2026-12-22 08 - ClipForge hears words properly: "Jamal", "knight", and no more "her" for a him.
 - The speech AI is now told who is on stream and what they're playing before it listens. On your Lacy and Clix chess clip it now hears "Why would you give me the knight" every time, where it used to write "night".
 - YouTube's own captions are no longer trusted. On the Speed clip they had left out "So, Jamal, how do you feel about being in Japan right now?", which is why the hook was about Japan and never mentioned Jamal. ClipForge now listens to every moment it picks. Only those moments, not the whole stream, so it stays quick.
