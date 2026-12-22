@@ -95,7 +95,7 @@ def test_rules_reject_fallback_hooks_missing_tags_and_made_up_facts(client):
     for cap, why in (({**CAP, "writer": "rules"}, "built-in rules"),
                      ({**CAP, "tags": CAP["tags"][1:]}, "#trending"),
                      ({**CAP, "title": "Chat thought bro was getting robbed"}, "no emoji"),
-                     ({**CAP, "title": "Bro got arrested by police live 💀"}, "not in the transcript"),
+                     ({**CAP, "title": "Bro got arrested by police live 💀"}, "not in the clip"),
                      ({**CAP, "title": "I thought I was getting robbed 💀"}, "I/my")):
         uid, cid = _setup(client, cap=cap)
         r = autopost.run_check(db.get_clip(cid), ask=ask, look=look)

@@ -6,8 +6,9 @@ autopost.py posts the clips that pass its check. This looks after the ones that 
     new hooks, TRIES rounds at once and up to ALL_TRIES in total, hours apart, with Claude once it can be asked again. A
     new hook is checked against the transcript and what is on screen BEFORE the clip is rendered again, so a render is
     only spent on a hook that passed. The finished clip then goes through autopost's full check like any other.
-  * Still no hook that is true: the clip posts without one. No text on the video, and a title that only says whose
-    stream it is (plain()), which can't be wrong.
+  * Still none that the check is sure about: the most engaging one that isn't made up is used (SETTLE). A clip never goes up
+    with a plain title like "Kai on stream" (Lachie: "not okay at all"); without a single usable hook, the AI keeps
+    writing new ones.
   * Gambling (gambling.py) is never posted, so those clips are deleted too.
   * The clip itself isn't good enough (rated under your automatic-posting score, too short, breaks a campaign's rule) or it
     has sat a week without passing: it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
@@ -29,7 +30,9 @@ import autopost
 import db
 
 TRIES = 2            # rounds of new hooks in one go (each round is several hooks)
-ALL_TRIES = 4        # rounds in total; after that the clip posts without a hook
+ALL_TRIES = 4        # rounds in total; after that the best hook so far is used, or one more round is written every AGAIN
+AGAIN = 8 * 3600
+SETTLE = 50          # that best hook: at least this sure it's true and engaging (under 50 the judge calls it wrong)
 LATER = 3 * 3600     # the wait between two goes
 CLAUDE_WAIT = 86400  # a clip younger than this waits for Claude when Claude writes your hooks but has stopped for now
 RENDER_TRIES = 3     # failed renders (LATER apart) before the recording counts as gone
@@ -189,13 +192,14 @@ def _note(c, seen):
     why = next((s["why"] for s in k.get("scores") or [] if s.get("why")), "") or "; ".join(k.get("problems") or [])
     lines = [f"\"{cap.get('main') or cap.get('title') or ''}\" ({why[:240]})"] + [f"\"{h}\" ({w[:160]})" for h, w in seen[-3:]]
     return ("These hooks for this clip were turned down by a fact check: " + "; ".join(lines) + ". Write 10 different ones. "
-            "Each must name the specific thing that really happens in the transcript, so a viewer who watches to the end "
-            "agrees it was true. Don't write \"said that\" without saying about what, and don't guess who did it.")
+            "Each must be about the specific thing that really happens in the clip, said or seen. Exaggerating the reaction "
+            "is fine, inventing an event isn't. Don't write \"said that\" without saying about what, and don't guess who did it.")
 
 
-def _better(c, st, ask, write, seen, judge=None):
+def _better(c, st, ask, write, seen, judge=None, spare=None, look=None):
     """One round of new hooks. -> the clip's new caption with a hook the AI judge accepts, or None. Every hook that
-    failed is added to `seen` with the reason. judge: Claude, reading them all in one request (autopost.claude_judge)."""
+    failed is added to `seen` with the reason. judge: Claude, reading them all in one request (autopost.claude_judge). spare: hooks that
+    weren't sure enough but aren't made up either are added here. look: the clip's stills (seeing.Look)."""
     import rules
     k = autopost.check_of(c) or {}
     proj = db.get_project(c["project_id"]) or {}
@@ -225,49 +229,45 @@ def _better(c, st, ask, write, seen, judge=None):
             continue
         fits.append(new)
     text, screen = c.get("transcript") or "", k.get("screen") or "not known"
-    read = judge(text, screen, [(n["title"], n["main"]) for n in fits], who) if judge and fits else None
+    read = judge(text, screen, [(n["title"], n["main"]) for n in fits], who,
+                 look.jpgs() if look else None) if judge and fits else None
     for i, new in enumerate(fits):
         s = read[i] if read else autopost.score_hook(ask, text, screen, new["title"], new["main"], who, 0.1)
         if s["misleading"] or min(s[x] for x in autopost.SCORE_KEYS) < bar:
             seen.append((new["main"], s["why"]))
+            if spare is not None and _usable([s]):
+                spare.append({**new, "sure": _sure([s])})
             continue
         return new
     return None
 
 
-def _write(st):
+def _sure(scores):
+    return min(s[k] for s in scores for k in autopost.SCORE_KEYS)
+
+
+def _usable(scores):
+    """Good enough for when nothing better was written: not made up, and more right than wrong on every point."""
+    return bool(scores) and not any(s.get("misleading") for s in scores) and _sure(scores) >= SETTLE
+
+
+def _spares(c):
+    """The usable hooks written for this clip so far: the ones kept from earlier rounds, and the one it has now."""
+    out = json.loads(c.get("hook_spare") or "[]")
+    k, cap = autopost.check_of(c) or {}, json.loads(c.get("cap") or "null") or {}
+    if cap.get("writer") == "ai" and _usable(k.get("scores")) and not autopost.blockers(k) \
+            and not any(o["title"] == cap.get("title") for o in out):
+        out.append({**cap, "sure": _sure(k["scores"])})
+    return out
+
+
+def _write(st, look):
     import localai
     import pipeline
     host, model = localai.pick(st, "writer")
     return lambda c, note, ctx: pipeline.clip_hook_and_caption(
-        c.get("transcript") or "", c.get("title") or "", host, model, pipeline._json(c.get("judge")), None, "", ctx, note=note)
-
-
-def plain(c, old=None):
-    """The caption for a good clip nobody could write a true hook for: whose stream it is and nothing else, so there is
-    nothing in it that can be wrong. Its hashtags and credit stay."""
-    import captions
-    import pipeline
-    import rules
-    proj = db.get_project(c["project_id"]) or {}
-    ctx = rules.context_for_project(proj) if proj else {}
-    cr = (ctx or {}).get("who") or {}
-    who = captions.people({k: cr.get(k) for k in ("handle", "name")}, "", "")
-    name = who[0]["call"] if who else captions.clean_name(cr.get("name") or cr.get("handle") or proj.get("creator_name"))
-    try:
-        podcast = pipeline.edit_category(proj, ctx, None, c.get("transcript") or "") == "podcast"
-    except Exception:
-        podcast = False
-    line = (f"{name} on the podcast 🎙️" if podcast else f"{name} on stream 👀") if name else "Straight from the stream 👀"
-    out = {k: v for k, v in (old or {}).items() if k in ("tags", "attribution", "hooks", "read", "people", "summary")}
-    # every hashtag the last check asks for, so it can't fail on one
-    camp = (ctx or {}).get("campaign")
-    tags = [str(t) for t in out.get("tags") or []]
-    need = (rules._hashtags(camp.get("hashtags")) if camp else []) + list(captions.STANDARD_TAGS)
-    if not {t.lower() for t in tags} - set(captions.STANDARD_TAGS):
-        need.append("#podcast" if podcast else "#streamer")
-    out["tags"] = tags + [t for t in need if t.lower() not in {x.lower() for x in tags}]
-    return {**out, "title": line, "main": line, "post_title": line, "alts": ["", ""], "writer": "plain", "plain": line}
+        c.get("transcript") or "", c.get("title") or "", host, model, pipeline._json(c.get("judge")), None, "", ctx, note=note,
+        look=look)
 
 
 def _claude_later(c, now):
@@ -280,20 +280,22 @@ def _claude_later(c, now):
 
 def fix(c, st, ask=None, write=None):
     """New hooks for a clip whose hook failed the check. A hook that passes goes on the clip, which is rendered again if
-    the hook is burned in. If none does, the clip is tried again later, and in the end it posts without a hook."""
+    the hook is burned in. If none does, the clip is tried again later, and in the end the best of them is used."""
     import localai
     import pipeline
+    import seeing
     if (c.get("hook_tries") or 0) >= TRIES and _claude_later(c, time.time()):
         db.update("clips", c["id"], hook_next=time.time() + 3600)
         return False
     judge = autopost.claude_judge(c) if ask is None else None
     ask = ask or autopost.asker(*localai.pick(st, "writer"))
-    write = write or _write(st)
-    seen, new, tries = [], None, c.get("hook_tries") or 0
-    most = TRIES if tries < TRIES else ALL_TRIES
+    look = seeing.clip(c, st)
+    write = write or _write(st, look)
+    seen, new, tries, spare = [], None, c.get("hook_tries") or 0, _spares(c)
+    most = TRIES if tries < TRIES else max(ALL_TRIES, tries + 1)
     while new is None and tries < most:
         try:
-            new = _better(c, st, ask, write, seen, judge)
+            new = _better(c, st, ask, write, seen, judge, spare, look)
         except (TimeoutError, OSError, RuntimeError):
             # the AI is busy, stopped or wrote nothing usable. That says nothing about the clip, and deleting can't be
             # undone, so this round doesn't count: the clip is looked at again in 6 hours (autopost.RECHECK)
@@ -302,21 +304,27 @@ def fix(c, st, ask=None, write=None):
             db.update("clips", c["id"], autocheck=json.dumps(k), hook_tries=tries)
             return False
         tries += 1
-        db.update("clips", c["id"], hook_tries=tries)
+        db.update("clips", c["id"], hook_tries=tries, hook_spare=json.dumps(spare))
     now = db.get_clip(c["id"])
     if not now or now.get("mine") or now.get("decision") or now.get("cap") != c.get("cap") or now["status"] != "ready":
         return False                  # you got to it first
-    if new is None and tries < ALL_TRIES:
-        db.update("clips", c["id"], hook_next=time.time() + LATER)
-        return False
+    if new is None and spare and tries >= ALL_TRIES:
+        new = autopost.settle(max(spare, key=lambda o: o["sure"]))
     if new is None:
-        new = plain(c, json.loads(c.get("cap") or "null"))
+        db.update("clips", c["id"], hook_next=time.time() + (LATER if tries < ALL_TRIES else AGAIN))
+        return False
+    old = json.loads(c.get("cap") or "null") or {}
+    if new["title"] == old.get("title"):          # the hook it already has turned out to be the best one
+        db.update("clips", c["id"], cap=json.dumps(new))
+        return True
     upd = {"cap": json.dumps(new), "title": new["title"]}
     cards = pipeline._json(c.get("cards"), []) or []
+    if old.get("writer") == "plain" and not cards:       # 2026122221 could take the hook off: this one goes back on
+        cards = [{"start": 0.3, "end": 4.0}]
     if not cards:                     # no hook burned onto the video: nothing to render
         db.update("clips", c["id"], **upd)
         return True
-    cards = [] if new["writer"] == "plain" else [{**cards[0], "text": new["title"]}] + cards[1:]
+    cards = [{**cards[0], "text": new["title"]}] + cards[1:]
     _fixing.add(c["id"])
     pipeline.snapshot_current(c["id"])
     db.update("clips", c["id"], cards=json.dumps(cards), status="queued", **upd)
@@ -361,7 +369,7 @@ def bring_back(user_id, st, cfg):
                   (user_id, time.time() - autopost.FRESH + 86400)):
         if c["score"] is None or c["score"] < score_bar(c["project_id"], cfg) or not can_render(c):
             continue
-        db.update("clips", c["id"], let_go=None, let_go_why=None, status="queued", hook_tries=0, hook_next=None,
+        db.update("clips", c["id"], let_go=None, let_go_why=None, status="queued", hook_tries=0, hook_next=None, hook_spare=None,
                   autocheck=None, error=None)
         pipeline.submit(_remake, c, prio=4)
         out.append(c["id"])

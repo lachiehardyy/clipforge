@@ -10,13 +10,14 @@ A clip goes up on its own only when ALL of these hold (otherwise it simply waits
 
 The caption check ("is the AI sure the hook and caption are engaging and true to the clip?"):
   1. Rules: the local AI wrote the hook (not the built-in fallback), it isn't written as "I/my", doesn't copy a line,
-     doesn't name people, numbers or events that aren't in the transcript, ends with an emoji, and the caption has
+     doesn't name people, numbers or events that aren't said or seen in the clip, ends with an emoji, and the caption has
      every standard hashtag (#trending … #youtubeshorts), a niche tag and the campaign's required tags.
-  2. Looking: the built-in vision AI looks at 3 frames of the finished clip and says what is on screen.
+  2. Looking: the built-in vision AI looks at 6 stills of the finished clip and says what is on screen (seeing.py).
   3. Judging: the built-in AI reads the transcript, what is on screen, the hook and the caption, and scores how well the
      hook matches what is said, how well it matches what is on screen, how well the caption matches, and how engaging
      it is. It does this twice; the LOWEST of all those scores is the confidence.
-     When Claude writes the hooks on your Claude plan, Claude does this step too, in one request: the built-in AI
+     Exaggerating what happens is fine; inventing something, or naming the wrong person, isn't.
+     When Claude writes the hooks on your Claude plan, Claude does this step too, in one request, looking at the stills itself: the built-in AI
      turned down good hooks it didn't understand. The built-in AI still does it when Claude isn't available.
   4. A trick question: it also scores a hook that has nothing to do with the clip. If it doesn't score that one low,
      the AI isn't paying attention, so nothing is posted.
@@ -58,7 +59,8 @@ MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
 FRESH = 7 * 86400            # only clips made in the last 7 days (triage.py takes older undecided ones out of the queue)
-CHECK_V = 5                  # 5: a Title Case "A" was read as a name and failed good clips
+CHECK_V = 6                  # 6: exaggeration is fine, and what is seen counts as much as what is said
+                             # 5: a Title Case "A" was read as a name and failed good clips
                              # 4: words read for mishearings and guessed he/she first (pipeline.read_words)
                              # bump when the check changes so old results are redone (2: names + Title Case fixed;
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
@@ -250,8 +252,8 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     hook = (cap.get("title") or "").strip()
     main = (cap.get("main") or "").strip()
     out = []
-    if is_plain(cap):           # no hook, and a title that only says whose stream it is: nothing to check in the words
-        return _other_problems(c, cap, campaign_tags)
+    import seeing
+    names = f"{names or ''} {seeing.facts(cap.get('seen'), text + ' ' + (names or ''))}"      # what is seen counts too
     if cap.get("writer") != "ai":
         out.append("the hook was written by the built-in rules, not the AI")
     # the on-screen hook is shown in Title Case; check the words as the AI wrote them
@@ -263,12 +265,12 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     if not main:
         out.append("there's no caption")
     elif not captions.grounded(captions.untitle(main, text), text + " " + (names or "")):
-        out.append("the caption mentions names, numbers or events that aren't in the transcript")
+        out.append("the caption mentions names, numbers or events that aren't in the clip")
     pt = (cap.get("post_title") or "").strip()
     # the post title is a different line from the hook, so "untitle" can't use the caption to tell which capitals
     # are names; every word is capitalised, so only known names keep their capital
     if pt and not captions.grounded(captions.untitle_names(pt, text + " " + (names or "")), text + " " + (names or "")):
-        out.append("the post title mentions names, numbers or events that aren't in the transcript")
+        out.append("the post title mentions names, numbers or events that aren't in the clip")
     for what, line in (("caption", main), ("post title", pt)):
         why = captions.pronoun_problem(line, text, names)
         if why:
@@ -276,10 +278,14 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     return out + _other_problems(c, cap, campaign_tags)
 
 
-def is_plain(cap):
-    """The caption triage.py writes when no hook passed. Not once anyone changed a word of it."""
-    return cap.get("writer") == "plain" and bool(cap.get("plain")) \
-        and all(cap.get(k) == cap["plain"] for k in ("title", "main", "post_title"))
+def settle(cap):
+    """Mark a caption as the one that goes up: triage.py compared every hook written for the clip and this is the best."""
+    return {**cap, "settled": [cap.get("title"), cap.get("main")]}
+
+
+def is_settled(cap):
+    """Chosen by settle(), and not a word of it changed since."""
+    return bool(cap.get("settled")) and cap["settled"] == [cap.get("title"), cap.get("main")]
 
 
 def _other_problems(c, cap, campaign_tags=()):
@@ -308,42 +314,26 @@ def _other_problems(c, cap, campaign_tags=()):
 
 
 def _frames_for(c, path):
-    import engine
-    d = max(1.0, _len(c))
-    out = []
-    with tempfile.TemporaryDirectory() as td:
-        for k in range(3):
-            t = d * (k + 1) / 4
-            o = Path(td) / f"{k}.jpg"
-            subprocess.run([engine.ffmpeg(), "-v", "error", "-ss", f"{t:.2f}", "-i", str(path), "-frames:v", "1",
-                            "-vf", "scale=-2:448", "-q:v", "4", "-y", str(o)], capture_output=True, timeout=60)
-            if o.exists() and o.stat().st_size:
-                out.append(o.read_bytes())
-    return out
-
-
-def _vision_prompt():
-    return ("These are 3 stills from a short vertical clip of a livestream, in order. Ignore any big caption text "
-            "burned onto the picture. In one or two plain sentences say what is visibly happening: who is on screen, "
-            "what they are doing, the setting, any game or app shown. Don't guess at anything you can't see. "
-            'Reply as JSON only: {"what": "..."}')
+    import seeing
+    return seeing.of_file(path)
 
 
 def _judge_prompt(transcript, screen, hook, main, who=""):
-    return ("You check short-video hooks and captions before they are posted publicly to YouTube Shorts. Be strict: "
-            "a wrong or misleading hook is worse than no post.\n"
+    return ("You check short-video hooks and captions before they are posted publicly to YouTube Shorts. A hook is "
+            "SUPPOSED to be dramatic: exaggerating a reaction, a mood or how big a moment is, slang and jokes are good "
+            "and never lower a score. Only an invented event or fact, or the wrong person, is wrong.\n"
             + (f"Who is in it: {who[:500]}\n" if who else "") +
             f"Transcript of the clip: {transcript[:1800]}\n"
-            f"What is on screen: {screen[:400]}\n"
+            f"What is on screen (a small AI's words for stills; it misses a lot): {screen[:900]}\n"
             f"On-screen hook: {hook}\n"
             f"Post caption: {main}\n\n"
             "Score each from 0 to 100:\n"
-            '- "hook_matches_transcript": does the hook describe what really happens in the transcript?\n'
-            '- "hook_matches_screen": does the hook fit what is on screen (or at least not contradict it)?\n'
+            '- "hook_matches_transcript": is the hook about something that is really said or seen in the clip, even if it is exaggerated?\n'
+            '- "hook_matches_screen": 100 unless the hook contradicts what is on screen. Something that just isn\'t mentioned there is fine.\n'
             '- "caption_matches": does the caption fit the clip?\n'
             '- "engaging": would a Gen Z viewer stop scrolling and watch to the end because of the hook?\n'
-            '- "misleading": true if the hook or caption claims something that did not happen (a crime, injury, '
-            "arrest, money, a person or an event that isn't in the clip), or names a person when it isn't certain it was "
+            '- "misleading": true only if the hook or caption invents something (a crime, injury, '
+            "arrest, money, a person or an event that isn't in the clip at all; exaggeration is NOT misleading), or names a person when it isn't certain it was "
             "them, else false.\n"
             '- "why": one short sentence.\n'
             'Reply with JSON only: {"hook_matches_transcript": 0, "hook_matches_screen": 0, "caption_matches": 0, '
@@ -385,25 +375,27 @@ def _claude_schema():
         "required": ["hooks"], "additionalProperties": False}
 
 
-def _claude_prompt(transcript, screen, hooks, who=""):
+def _claude_prompt(transcript, screen, hooks, who="", pictures=False):
     listed = "\n".join(f"{i}. On-screen hook: {h}\n   Post caption: {m}" for i, (h, m) in enumerate(hooks, 1))
     return ("These hooks were written for one short clip of a livestream or podcast. Decide which are good enough to be "
-            "posted publicly on YouTube Shorts with nobody checking them. A false or misleading hook is worse than no post.\n\n"
+            "posted publicly on YouTube Shorts with nobody checking them. A made-up hook must never go up, but a dramatic one should.\n\n"
             + (f"Who is in it: {who[:500]}\n" if who else "") +
             f"Transcript of the clip (automatic, no speaker names, may mishear words): {transcript[:4000]}\n"
-            f"On screen, as described by a small AI from 3 stills (it misses things and makes mistakes): {screen[:400]}\n\n"
+            + ("The pictures are stills from the clip, in order. Trust them over the description. Big caption text on them "
+               "was added by the editor.\n" if pictures else "") +
+            f"On screen, as described by a small AI from a few stills (it misses things and makes mistakes): {screen[:900]}\n\n"
             f"{listed}\n\n"
-            "Judge each hook on its own. Teasing or exaggerating the mood is normal for Shorts; stating something that "
-            "didn't happen isn't. Streamer slang and in-game events (a heist or a kill in a game) count as what happens.\n"
+            "Judge each hook on its own. A hook is supposed to exaggerate: blowing up a reaction, a mood or how big a moment "
+            "is counts as true, and so does a joke nobody would take literally. Inventing an event or a fact isn't. Streamer slang and in-game events (a heist or a kill in a game) count as what happens.\n"
             "Score from 0 to 100, where 80 or more means you would post it, 50 to 79 that you have a real doubt, and under "
             "50 that it is wrong:\n"
-            '- "hook_matches_transcript": it is true to what happens in the transcript.\n'
+            '- "hook_matches_transcript": it is about something that is really said or seen in the clip.\n'
             '- "hook_matches_screen": it doesn\'t contradict what is on screen. Something the description merely doesn\'t '
             "mention is no contradiction.\n"
             '- "caption_matches": the post caption is true to the clip.\n'
             '- "engaging": a Gen Z viewer would stop scrolling, and it is specific to this clip. A hook that would fit '
             "almost any clip is under 80.\n"
-            '- "misleading": true if the hook or caption claims something that did not happen, or names a person when '
+            '- "misleading": true if the hook or caption invents something that isn\'t in the clip (not when it only exaggerates), or names a person when '
             "it isn't certain it was them.\n"
             '- "why": one short sentence naming the biggest problem, or why it works.\n'
             f'Reply with JSON only: {{"hooks": [...]}} with {len(hooks)} entries, in the same order.')
@@ -411,18 +403,26 @@ def _claude_prompt(transcript, screen, hooks, who=""):
 
 def claude_judge(c):
     """Claude as the judge, when it writes the hooks on your Claude plan and can be asked now; otherwise None.
-    -> judge(transcript, screen, [(hook, caption)], who) -> [scores as from score_hook], or None if Claude didn't answer.
+    -> judge(transcript, screen, [(hook, caption)], who, jpgs) -> [scores as from score_hook], or None if Claude didn't answer.
     (Not with an API key: every check would cost money.)"""
     import claudeplan
     import pipeline
     if pipeline.claude_key_for({"user_id": _owner(c)}) != claudeplan.PLAN or not claudeplan.usable(claudeplan.KEEP_FOR_HOOKS):
         return None
 
-    def judge(text, screen, hooks, who):
+    def judge(text, screen, hooks, who, jpgs=None):
         if not claudeplan.usable(claudeplan.KEEP_FOR_HOOKS):
             return None
         try:
-            got = claudeplan.ask(_claude_prompt(text, screen, hooks, who), _claude_schema(), system=_CLAUDE_SYSTEM).get("hooks")
+            got = None
+            if jpgs and claudeplan.sees():
+                try:
+                    got = claudeplan.ask(_claude_prompt(text, screen, hooks, who, True), _claude_schema(), system=_CLAUDE_SYSTEM,
+                                         images=jpgs).get("hooks")
+                except claudeplan.NoPictures as ex:
+                    print(f"[clipforge] {ex} It gets a description instead")
+            if got is None:
+                got = claudeplan.ask(_claude_prompt(text, screen, hooks, who), _claude_schema(), system=_CLAUDE_SYSTEM).get("hooks")
         except Exception as ex:
             claudeplan.failed(ex)
             print(f"[clipforge] Claude couldn't check a hook ({type(ex).__name__}); the built-in AI does")
@@ -439,6 +439,7 @@ def run_check(c, st=None, ask=None, look=None):
     import localai
     import pipeline
     import rules
+    import seeing
     st = st if st is not None else db.get_settings(_owner(c))
     cfg = settings(st=st)
     cap = json.loads(c.get("cap") or "null") or {}
@@ -451,8 +452,8 @@ def run_check(c, st=None, ask=None, look=None):
     who = who_for(c, proj)
     if res["problems"]:
         return res
-    if is_plain(cap):
-        return {**res, "ok": True, "confidence": 100}
+    if is_settled(cap):         # its hook was judged when it was chosen; a second opinion could only send it round again
+        return {**res, "ok": True, "confidence": int(cap.get("sure") or 0)}
     judge = claude_judge(c) if ask is None else None
     if ask is None or look is None:
         th, tm = localai.pick(st, "writer")
@@ -464,8 +465,7 @@ def run_check(c, st=None, ask=None, look=None):
             res["problems"].append("no vision AI is set up to look at the clip, so ClipForge can't be sure")
             return res
         ask = ask or asker(th, tm)
-        look = look or (lambda jpgs: localai.ask(vh, vm, _vision_prompt(), images=jpgs, temperature=0.1,
-                                                 max_tokens=120, timeout=240))
+        look = look or (lambda jpgs: {"what": seeing.describe(jpgs, st)})
     path = Path(pipeline.DATA) / (c.get("file") or "")
     try:
         jpgs = _frames_for(c, path) if c.get("file") and path.exists() else []
@@ -476,7 +476,7 @@ def run_check(c, st=None, ask=None, look=None):
         res["retry"] = True
         return res
     try:
-        screen = str((look(jpgs) or {}).get("what") or "").strip()[:400]
+        screen = str((look(jpgs) or {}).get("what") or "").strip()[:seeing.MAX_TEXT]
     except Exception as e:
         res["problems"].append(f"the vision AI didn't answer ({type(e).__name__})")
         res["retry"] = True
@@ -488,7 +488,7 @@ def run_check(c, st=None, ask=None, look=None):
     hook, main = cap.get("title") or "", cap.get("main") or ""
     text = c.get("transcript") or ""
     try:
-        read = judge(text, screen, [(hook, main), (DECOY, main)], who) if judge else None
+        read = judge(text, screen, [(hook, main), (DECOY, main)], who, jpgs) if judge else None
         if read:
             res["scores"], decoy, res["judge"] = read[:1], read[1], "claude"
         else:

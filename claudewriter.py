@@ -20,6 +20,7 @@ def _schema():
     return {
         "type": "object",
         "properties": {
+            "on_screen": {"type": "string"},
             "what_happens": {"type": "string"},
             "options": {"type": "array", "items": {
                 "type": "object",
@@ -30,7 +31,7 @@ def _schema():
             "post_title": {"type": "string"},
             "niche": {"type": "string", "enum": captions.NICHE_WORDS},
         },
-        "required": ["what_happens", "options", "top3", "best", "post_title", "niche"],
+        "required": ["on_screen", "what_happens", "options", "top3", "best", "post_title", "niche"],
         "additionalProperties": False,
     }
 
