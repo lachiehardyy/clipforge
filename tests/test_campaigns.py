@@ -172,7 +172,8 @@ def test_claude_is_asked_once_to_submit_fresh_content_rewards_posts(client):
     assert crsubmit.auto_submit_sweep(send=send) == 1
     assert crsubmit.auto_submit_sweep(send=send) == 0                  # once only
     assert len(sent) == 1 and "shorts/aaa" in sent[0] and "contentrewards.com/c/campaigns/abc" in sent[0]
-    assert f"/api/submissions/{fresh['id']}" in sent[0] and "shorts/bbb" not in sent[0]
+    assert f'"submission_id": {fresh["id"]}' in sent[0] and "shorts/bbb" not in sent[0]
+    assert "localhost" not in sent[0] and "only contentrewards.com" in sent[0]
     # too old to submit (past the window): left alone
     late = mk(cr, "https://youtube.com/shorts/ccc")
     db.update("submissions", late["id"], posted_at=time.time() - 40 * 60)
