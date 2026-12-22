@@ -8,7 +8,8 @@ import { ago, heat } from '../services/format';
 
 export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; delete_at: number | null; kept: boolean; confidence: number | null };
 type Check_ = { clip_id: number; title: string; score: number; ok: boolean; confidence: number | null; problems: string[]; screen: string | null; checked: number | null; posted: boolean };
-export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[] };
+export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
+type Triage = { on: boolean; posting: number; checking: number; fixing: number; deleted_today: number };
 
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const left = (t: number) => { const m = Math.max(0, Math.round((t - Date.now() / 1000) / 60)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -52,6 +53,21 @@ export function AutoPosted() {
   );
 }
 
+/** Above the Review Queue: what the AI is doing with the clips in it. */
+export function AiQueue() {
+  const a = useData(() => api<AutoState>('/api/autopost'), [], false);
+  useEffect(() => { const r = setInterval(() => a.reload(), 60000); return () => clearInterval(r); }, [a.reload]);
+  const t = a.data?.triage;
+  if (!t?.on) return null;
+  const doing = [t.posting && `${t.posting} waiting to post`, t.checking && `${t.checking} being checked`, t.fixing && `${t.fixing} getting a new hook`, t.deleted_today && `${t.deleted_today} deleted in the last day`].filter(Boolean).join(' · ');
+  return (
+    <Card className="mb-6 flex flex-wrap items-center gap-2 !py-3">
+      <Sparkles className="size-4 text-brand-300" /><h3 className="font-semibold text-white">The AI is running this queue</h3>
+      <span className="flex-1 text-[12.5px] text-zinc-400">{doing || 'Nothing for it to do right now'}</span>
+    </Card>
+  );
+}
+
 /** Publishing page: the switch and settings for posting top clips by themselves, and the latest caption checks. */
 export function AutoPostCard() {
   const toast = useToast();
@@ -66,6 +82,7 @@ export function AutoPostCard() {
       <div className="flex flex-wrap items-center gap-2"><Rocket className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Post top clips to YouTube Shorts by themselves</h2>
         {s.on ? <Chip tone="ok">On · {s.posted_today} today</Chip> : <Chip>Off</Chip>}</div>
       <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.top_auto_score}+ and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
+      {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and delete clips that still can’t post</Check>}
       {s.on && s.needs.length > 0 && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">Nothing can be posted until: {s.needs.join(' ')}</div>}
       <Muted>Only YouTube. Only clips made after you switched this on. You get a phone alert with the link for every post. The clip stays in ClipForge for {Math.round(+f.top_keep_minutes / 60 * 10) / 10} hours (on top of the Review Queue) so you can delete the post, fix the clip and post it yourself, then it’s deleted. TikTok and Instagram stay in Post by hand.</Muted>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -83,7 +100,7 @@ export function AutoPostCard() {
             <div className="flex flex-wrap items-center gap-2"><span className={k.ok ? 'text-emerald-400' : 'text-red-400'}>{k.ok ? '✓' : '✗'}</span>
               <a href={'#/clip/' + k.clip_id} className="min-w-0 flex-1 truncate text-zinc-100 hover:text-brand-300">{k.title}</a>
               <span className="num" style={{ color: heat(k.score) }}>{k.score}</span>{k.confidence != null && k.confidence > 0 && <Chip>{k.confidence}% sure</Chip>}{k.posted && <Chip tone="ok">posted</Chip>}</div>
-            {!k.ok && k.problems.length > 0 && <div className="mt-0.5 pl-5 text-zinc-400">Not posted: {k.problems.join('; ')}. It’s in the Review Queue as usual.</div>}
+            {!k.ok && k.problems.length > 0 && <div className="mt-0.5 pl-5 text-zinc-400">Not posted: {k.problems.join('; ')}.</div>}
             {k.screen && <div className="mt-0.5 pl-5 text-zinc-500">On screen: {k.screen}</div>}
           </div>))}</div>
       </div>}

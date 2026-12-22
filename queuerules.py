@@ -11,6 +11,10 @@ deleted or rejected: they are still in the Library.
 """
 import db
 
+# still waiting for someone: not taken out by the AI (triage.py) and not already up on YouTube
+WAITING = ("c.let_go IS NULL AND NOT EXISTS (SELECT 1 FROM publishes yp WHERE yp.clip_id=c.id AND "
+           "yp.platform='youtube' AND yp.status='done')")
+
 EXCEPTIONAL = 90     # a clip this good may go past a stream's limit...
 EXTRA = 2            # ...but only this many past it
 
@@ -65,7 +69,7 @@ def held_back(user_id, st=None):
 def awaiting_count(user_id):
     """How many clips are in the Review Queue right now (ready, waiting for you, passed the checks, not held back)."""
     rows = db.q("SELECT c.id FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.decision IS NULL AND c.auto_posted IS NULL AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)", (user_id,))
+                f"AND c.decision IS NULL AND c.auto_posted IS NULL AND {WAITING} AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)", (user_id,))
     if not rows:
         return 0
     hidden = held_back(user_id)

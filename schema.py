@@ -191,6 +191,21 @@ def _m21_auto_submit():
     _add_cols("submissions", (("auto_asked", "REAL"),))
 
 
+def _m22_triage():
+    """The AI finishes the Review Queue (triage.py): when and why it took a clip out, how many times it rewrote the
+    hook, and which clips are yours (you edited, trimmed, decided or put them back), which it leaves alone.
+    Also Lachie's choice of 2026-12-22: post when the AI is 80% sure. The local AI scores in steps of about 10, so the
+    90% he had let through hardly anything but 100%. Any other bar someone picked stays."""
+    _add_cols("clips", (("let_go", "REAL"), ("let_go_why", "TEXT"), ("hook_tries", "INTEGER DEFAULT 0"),
+                        ("mine", "INTEGER DEFAULT 0")))
+    db.x("UPDATE settings SET value='80' WHERE key='top_auto_confidence' AND value='90'")
+
+
+def _m23_fewer_alerts():
+    """Lachie, 2026-12-22: only hear about clips posted to YouTube and submitted to Content Rewards."""
+    db.x("UPDATE settings SET value='0' WHERE key='phone_alerts_all' AND value='1'")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -209,7 +224,9 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (18, "set a scheduled clip's time by hand", _m18_schedule_manual),
               (19, "post a fixed clip in place of its old post", _m19_schedule_redo),
               (20, "editing styles per creator type", _m20_edit_style),
-              (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit)]
+              (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit),
+              (22, "the AI posts or deletes every clip in the Review Queue", _m22_triage),
+              (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts)]
 
 
 def migrate():

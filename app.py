@@ -491,7 +491,7 @@ async def patch_clip(cid: int, request: Request, user=Depends(current_user)):
             prev = json.loads(c.get("cap") or "null") or {}
         except ValueError:
             prev = {}
-        db.update("clips", cid, cap=json.dumps(captions.clean(body["cap"], prev)))
+        db.update("clips", cid, cap=json.dumps(captions.clean(body["cap"], prev)), mine=1)   # your words: the AI leaves this clip to you
     return {"ok": True}
 
 
@@ -513,6 +513,7 @@ async def rerender(cid: int, request: Request, user=Depends(current_user)):
     if c["status"] in ("queued", "rendering"):
         raise HTTPException(400, "This clip is already rendering.")
     body = await request.json()
+    db.update("clips", cid, mine=1, let_go=None, let_go_why=None)      # you're working on it: the AI leaves it to you
     p = db.get_project(c["project_id"])
     lo, hi = _analyzed(p)
     try:

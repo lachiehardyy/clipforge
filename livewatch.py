@@ -379,9 +379,18 @@ def chat_boost(h):
     return round(min(15.0, (r - 1.5) * 4 + h["hype"] * 5), 1)
 
 
+KEEP_UNDECIDED = 2 * 86400      # the most a cut is kept for a clip still waiting in the Review Queue
+
+
+def _undecided(pid):
+    return db.q("SELECT 1 FROM clips WHERE project_id=? AND decision IS NULL AND auto_posted IS NULL AND let_go IS NULL "
+                "AND cleared IS NULL AND status IN ('ready','queued','rendering') LIMIT 1", (pid,), one=True) is not None
+
+
 def tidy_cuts(data_dir=None):
     """Clear up after the clipper. A moment the judge turned down leaves nothing behind (no project, no cut); a cut that
-    became a clip is kept 2 hours (so "Make the video again" works), then deleted. The clip itself stays."""
+    became a clip is kept 2 hours (so "Make the video again" works), then deleted, unless the AI may still have to render
+    the clip again with a new hook (triage.py). The clip itself stays."""
     import pipeline
     for p in db.q("SELECT id, source FROM projects WHERE live_session IS NOT NULL AND status IN ('done','error') AND "
                   "NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id=projects.id)"):
@@ -393,7 +402,7 @@ def tidy_cuts(data_dir=None):
     for f in d.glob("*.mp4"):
         age = time.time() - f.stat().st_mtime
         p = db.q("SELECT id, status FROM projects WHERE source=?", (str(f),), one=True)
-        if (p is None and age > 600) or (p and p["status"] in ("done", "error") and age > KEEP_CUTS):
+        if (p is None and age > 600) or (p and p["status"] in ("done", "error") and age > KEEP_CUTS and not (age < KEEP_UNDECIDED and _undecided(p["id"]))):
             f.unlink(missing_ok=True)
 
 
