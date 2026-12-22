@@ -588,6 +588,7 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     ask = cut_ask(st)
     kept = []
     import gambling
+    import triage
     no = gambling.why_stream(prow) if gate else None
     for c in picks:
         if gate:          # gambling can't be posted, so no time is spent making the clip
@@ -638,7 +639,8 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     kept = _proofread_picks(pid, prow, ctx, st, kept, allw)
     for i, (c, cut, jd, final) in enumerate(kept, base_idx + 1):
         # the on-screen hook and the post caption are written together, by the local AI when there is one
-        cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx)
+        cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx,
+                                    claude=not (gate and triage.goes_anyway(pid, final, st, uid)))
         cap["read"] = WORDS_READ
         cards = []
         if opts.get("cards", True) and cap.get("title"):
@@ -1295,8 +1297,9 @@ def claude_ready(ctx):
     return bool(key) and (claudeplan if key == claudeplan.PLAN else claudewriter).usable()
 
 
-def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note=""):
-    """The hook burned onto the clip and the post caption, from one read of the clip's transcript."""
+def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note="", claude=True):
+    """The hook burned onto the clip and the post caption, from one read of the clip's transcript.
+    claude=False: the built-in AI writes it, for a clip that isn't worth one of the day's Claude requests."""
     style, key = "", None
     try:
         key = (jd or {}).get("picked") or (jd or {}).get("best_fit") or pkey
@@ -1308,7 +1311,7 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     try:
         cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key,
                                 creator_niche=niche, creator=(ctx or {}).get("creator"),
-                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx), note=note)
+                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx) if claude else "", note=note)
     except Exception:
         traceback.print_exc()
         cap = captions.heuristic(text or "", title or "", profile_key=key, creator_niche=niche)
@@ -1724,6 +1727,7 @@ def refresh_review_hooks(render_ids=()):
     downloaded yet it is done with the rules now and again once the AI is there.
     render_ids: clips another startup fix-up changed (e.g. new start/end) and left for this to render, so each clip
     is rendered once, with its new hook."""
+    import triage
     render_ids = {int(i) for i in (render_ids or ())}
     try:
         first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
@@ -1765,14 +1769,18 @@ def refresh_review_hooks(render_ids=()):
                         _redo_submit(c["id"])
                     continue
                 ctx = rules.context_for_project(p)
-                h, m = localai.pick(db.get_settings(p["user_id"]), "writer")
+                ust = db.get_settings(p["user_id"])
+                h, m = localai.pick(ust, "writer")
+                goes = triage.goes_anyway(c["project_id"], c.get("score"), ust, p["user_id"])
+                if goes and c["id"] not in render_ids and c["status"] == "ready":
+                    continue                # triage.py is about to delete it, so a new hook is wasted
                 if want.endswith(":claude") and c["id"] not in render_ids and c["status"] == "ready" \
                         and _hooks_done(c, _hooks_want(h, m)) and not claude_ready(ctx):
                     all_done = False        # Claude has stopped for now: no point remaking it with the same writer as before
                     continue
                 old = _json(c.get("cap"), {}) or {}
                 cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", h, m, _json(c.get("judge")),
-                                            None, "", ctx)
+                                            None, "", ctx, claude=not goes)
                 if old.get("attribution") and not cap.get("attribution"):
                     cap["attribution"] = old["attribution"]
                 cap["hooks"] = _hooks_label(cap)

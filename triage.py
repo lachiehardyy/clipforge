@@ -56,6 +56,18 @@ def waiting(user_id):
     return [c for c in rows if c["id"] not in hidden and c["id"] not in _fixing and not _yours(c)]
 
 
+def score_bar(pid, cfg):
+    """The lowest score that stays in the queue, for a clip of this project."""
+    return int(autopost.score_bar(cfg))
+
+
+def goes_anyway(pid, score, st, user_id):
+    """Will a clip with this score be deleted however good its hook is? Then no Claude request is spent on it."""
+    cfg = autopost.settings(st=st)
+    return score is not None and score < score_bar(pid, cfg) and on(cfg) and _ai_ready(st) \
+        and bool(db.get_connection(user_id, "youtube"))
+
+
 def _clip_is_the_problem(k):
     """A failed check that a new hook can't put right."""
     return next((p for p in k.get("problems") or [] if p.startswith(("misses the quality standard", "shorter than"))), None)
@@ -69,7 +81,7 @@ def verdict(c, cfg, now=None):
     bad = gambling.why(c)
     if bad:
         return "remove", f"Gambling: {bad}. ClipForge never posts gambling."
-    bar = int(autopost.score_bar(cfg))
+    bar = score_bar(c["project_id"], cfg)
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
     if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
@@ -169,9 +181,9 @@ def _note(c, seen):
             "agrees it was true. Don't write \"said that\" without saying about what, and don't guess who did it.")
 
 
-def _better(c, st, ask, write, seen):
+def _better(c, st, ask, write, seen, judge=None):
     """One round of new hooks. -> the clip's new caption with a hook the AI judge accepts, or None. Every hook that
-    failed is added to `seen` with the reason."""
+    failed is added to `seen` with the reason. judge: Claude, reading them all in one request (autopost.claude_judge)."""
     import rules
     k = autopost.check_of(c) or {}
     proj = db.get_project(c["project_id"]) or {}
@@ -189,6 +201,7 @@ def _better(c, st, ask, write, seen):
     if old.get("hooks"):
         cap["hooks"] = old["hooks"]
     import captions
+    fits = []
     for o in (cap.get("options") or [{"text": cap.get("main")}])[:OPTIONS]:
         new = {**cap, "main": o["text"], "title": captions._title_case(o["text"])}
         if new["title"] == old.get("title"):
@@ -197,9 +210,13 @@ def _better(c, st, ask, write, seen):
         if bad:
             seen.append((o["text"], bad[0]))
             continue
-        s = autopost.score_hook(ask, c.get("transcript") or "", k.get("screen") or "not known", new["title"], new["main"], who, 0.1)
+        fits.append(new)
+    text, screen = c.get("transcript") or "", k.get("screen") or "not known"
+    read = judge(text, screen, [(n["title"], n["main"]) for n in fits], who) if judge and fits else None
+    for i, new in enumerate(fits):
+        s = read[i] if read else autopost.score_hook(ask, text, screen, new["title"], new["main"], who, 0.1)
         if s["misleading"] or min(s[x] for x in autopost.SCORE_KEYS) < bar:
-            seen.append((o["text"], s["why"]))
+            seen.append((new["main"], s["why"]))
             continue
         return new
     return None
@@ -218,12 +235,13 @@ def fix(c, st, ask=None, write=None):
     the hook is burned in; if none does, the clip leaves the queue."""
     import localai
     import pipeline
+    judge = autopost.claude_judge(c) if ask is None else None
     ask = ask or autopost.asker(*localai.pick(st, "writer"))
     write = write or _write(st)
     seen, new, tries = [], None, c.get("hook_tries") or 0
     while new is None and tries < TRIES:
         try:
-            new = _better(c, st, ask, write, seen)
+            new = _better(c, st, ask, write, seen, judge)
         except (TimeoutError, OSError, RuntimeError):
             # the AI is busy, stopped or wrote nothing usable. That says nothing about the clip, and deleting can't be
             # undone, so this round doesn't count: the clip is looked at again in 6 hours (autopost.RECHECK)

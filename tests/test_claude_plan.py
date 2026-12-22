@@ -162,3 +162,96 @@ def test_settings_page_routes(client, fake, monkeypatch):
     assert not pipeline.claude_ready({"user_id": uid})
     client.put("/api/settings", json={"claude_plan": ""})
     assert pipeline.claude_key_for({"user_id": uid}) == ""
+
+
+# ---------------------------------------------------------------- Claude as the judge
+
+FINE = {"hook_matches_transcript": 92, "hook_matches_screen": 88, "caption_matches": 90, "engaging": 86, "misleading": False, "why": "fits"}
+WRONG = {**FINE, "hook_matches_transcript": 5, "misleading": True, "why": "nobody was arrested"}
+
+
+def _judges(fake, *hooks):
+    fake.says({"type": "result", "is_error": False, "result": "", "structured_output": {"hooks": list(hooks)}})
+
+
+@pytest.fixture()
+def ready(client, fake, monkeypatch):
+    """A finished clip, Claude switched on, and a built-in judge that turns every hook down."""
+    import autopost
+    import db
+    from test_autopost import _setup
+    uid, cid = _setup(client)
+    client.put("/api/settings", json={"claude_plan": "on"})
+    monkeypatch.setattr(localai, "pick", lambda st, kind="text": ("built-in", kind))
+    local = []
+
+    def ask(host, model, prompt, images=None, **k):
+        if images:
+            return {"what": "A streamer at a desk looks shocked at someone in a costume."}
+        local.append(prompt)
+        return dict(WRONG)
+    monkeypatch.setattr(localai, "ask", ask)
+    yield uid, cid, local, lambda: autopost.run_check(db.get_clip(cid))
+    client.put("/api/settings", json={"claude_plan": ""})
+
+
+def test_claude_checks_the_hook_in_one_request(fake, ready):
+    import autopost
+    uid, cid, local, check = ready
+    _judges(fake, FINE, WRONG)
+    k = check()
+    assert k["ok"] and k["confidence"] == 86 and k["judge"] == "claude" and not local
+    call, = fake.calls()
+    assert autopost.DECOY in call["prompt"] and "looks shocked" in call["prompt"]
+    _judges(fake, FINE, FINE)                      # it liked the made-up hook too: not trusted
+    assert not check()["ok"]
+    _judges(fake, WRONG, WRONG)
+    assert not check()["ok"]
+
+
+def test_the_built_in_ai_checks_when_claude_cannot(fake, ready):
+    uid, cid, local, check = ready
+    _judges(fake, FINE)                            # one answer for two hooks: not usable
+    k = check()
+    assert "judge" not in k and len(local) == 3 and not k["retry"]
+    claudeplan._save(day=claudeplan._today(), n=claudeplan.DAILY_MAX - claudeplan.KEEP_FOR_HOOKS)
+    n = len(fake.calls())
+    assert "judge" not in check() and len(fake.calls()) == n and claudeplan.usable()      # the rest is for writing hooks
+    claudeplan._save(n=0)
+    fake.says({"type": "result", "is_error": True, "result": "overloaded"})
+    assert "judge" not in check() and not claudeplan.usable()
+
+
+def test_claude_picks_the_new_hook_in_one_request(fake, ready):
+    import autopost
+    import db
+    import triage
+    from test_autopost import CAP
+    uid, cid, local, check = ready
+    c = db.get_clip(cid)
+    db.update("clips", cid, cards="[]", autocheck=json.dumps({"ok": False, "confidence": 5, "problems": ["the AI thinks the hook or caption could mislead viewers"],
+              "scores": [WRONG], "screen": "A streamer at a desk", "for": autopost._cap_key(c), "v": autopost.CHECK_V}))
+    hooks = ["Chat was scared of the friend 😭", "Chat was scared of a costume 😭"]
+    _judges(fake, WRONG, FINE)
+    assert triage.fix(db.get_clip(cid), db.get_settings(uid),
+                      write=lambda c, note, ctx: {**CAP, "options": [{"text": h, "kind": "funny"} for h in hooks]})
+    assert json.loads(db.get_clip(cid)["cap"])["main"] == hooks[1] and len(fake.calls()) == 1 and not local
+
+
+def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready):
+    import db
+    import pipeline
+    import triage
+    uid, cid, local, check = ready
+    client.put("/api/settings", json={"top_auto_score": "80"})
+    st, pid = db.get_settings(uid), db.get_clip(cid)["project_id"]
+    assert triage.goes_anyway(pid, 79, st, uid) and not triage.goes_anyway(pid, 80, st, uid)
+    assert not triage.goes_anyway(pid, 40, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
+    pipeline.clip_hook_and_caption(T, "", "h", "writer", ctx={"user_id": uid}, claude=False)
+    assert not fake.calls()
+
+
+def test_a_post_title_that_would_fail_the_check_is_left_out():
+    text, names = "chat what is this sale nobody even looked at it", "Sydeon"
+    assert captions.post_title("Sydeon found the sale nobody checked 😭", text, names) == "Sydeon Found The Sale Nobody Checked 😭"
+    assert captions.post_title("streamer found the sale nobody checked 😭", text, names) == ""
