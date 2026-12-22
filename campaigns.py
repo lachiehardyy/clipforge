@@ -355,8 +355,8 @@ def _same_window(p, t0, t1):
 def start_video(camp):
     """Clip the campaign's chosen video, only between its start and end times, with the campaign's rules.
     The release date doesn't matter here (the 16 December cut-off is for automatic tracking; this video is your pick),
-    and only the chosen window is scanned and fetched, never the whole video. Same quality bar and clips-per-video
-    limit as everything else. Runs once per video + window: saving the campaign again doesn't redo it.
+    and only the chosen window is scanned and fetched, never the whole video. Its quality bar is lower and its clip limit
+    higher than for everything else (queuerules.py). Runs once per video + window: saving the campaign again doesn't redo it.
     -> {"project_id", "started": bool} or None when the campaign has no video."""
     import monitor
     import pipeline

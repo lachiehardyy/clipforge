@@ -1,3 +1,12 @@
+2026-12-22 16 - More clips from campaigns about one video or stream.
+- When a campaign is about one stream (like the Sydeon, QuarterJade and Masayoshi ones), ClipForge now takes every good moment from it: clips rated 65 or more, up to 30 from the video. Those clips also post first.
+- The campaign's own rules still apply, and so do the gambling block and the check that the hook and captions are true.
+- Campaigns that follow a creator's streams, and clips without a campaign, keep the normal high bar.
+- Streams like this that were already clipped are gone through again by themselves after this update, to find the clips that were left out.
+- Fixed: campaigns with no maximum length only got clips of 20 to 25 seconds. They now go up to your longest clip length.
+- Fixed: for these campaigns, moments were thrown out because they had a word in common with clips you rejected before.
+- You can change the numbers or switch this off on the Publishing page.
+
 2026-12-22 15 - ClipForge never posts gambling.
 - Any clip with gambling in it is left out, for every creator: slots, blackjack, casino sites, sports betting. It's never uploaded to YouTube or TikTok, by itself, on a schedule or with a button.
 - ClipForge checks what is said, the hook, caption and title, the stream's title, and whether they're gambling around that moment or all through the stream.
