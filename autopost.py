@@ -39,6 +39,7 @@ import traceback
 from pathlib import Path
 
 import db
+import postplan
 import posttimes
 import rising
 
@@ -461,7 +462,8 @@ def sweep(now=None):
         if ready and posted_today(u["id"], now) < most and posttimes.may_start(st, now) \
                 and posttimes.room(st, now, most, _times_today(u["id"], now)) \
                 and now - _last_post(u["id"]) >= MIN_GAP \
-                and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
+                and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT \
+                and not postplan.due(u["id"], st, now):
             post(u["id"], ready[0], cfg)
             return
         if _running.is_set():

@@ -6,7 +6,9 @@
 
 Each is found by its YouTube address, so this does nothing in a ClipForge that didn't post them. The corrected clip is
 rendered straight away and takes the old post's place once the old post has been deleted on YouTube (postplan.redo).
-It runs once per clip: afterwards the clip has a repost in the plan.
+It runs once per clip: afterwards the clip has a repost in the plan. (Signing in to Claude then rewrote both hooks once
+more, because the hook refresh didn't skip corrected clips. "rewritten" is that line: a repost still waiting with it gets
+its corrected hook back.)
 """
 import json
 import traceback
@@ -15,6 +17,7 @@ import db
 
 FIXES = [
     {"video": "dde4hW4FVd8",
+     "rewritten": "Speed's Stream Went From Thief To Autographs 💀",
      "hook": "Jamal Got Asked About Japan And Said This 😭",
      "caption": "Jamal got asked how Japan is going 😭",
      "post_title": "Jamal On What Japan Is Really Like With Speed 😭",
@@ -44,6 +47,7 @@ FIXES = [
         ("There", 1776.95, 1777.2), ("you", 1777.2, 1777.3), ("go.", 1777.3, 1777.5), ("There", 1778.4, 1778.65),
         ("you", 1778.65, 1778.8), ("go.", 1778.8, 1779.0)]},
     {"video": "H3UcCmMBgEc",
+     "rewritten": "Skydive's One Move Had Lacy's Stream HEATED 😭",
      "hook": "Why Would Clix Give Lacy The Knight? 👀",
      "caption": "Why would Clix give Lacy the knight? 👀",
      "post_title": "Lacy Questioned Clix Giving Him The Knight 😭",
@@ -106,14 +110,19 @@ def _fix(c, fix):
     return bool(postplan.redo(uid, [c["id"]])["redo"])
 
 
+def _to_do(c, fix):
+    r = db.q("SELECT status FROM scheduled_posts WHERE clip_id=? AND replaces_url IS NOT NULL ORDER BY id DESC LIMIT 1",
+             (c["id"],), one=True)
+    return not r or (r["status"] == "waiting" and c["title"] == fix["rewritten"])
+
+
 def sweep():
     """Called every minute by the monitor, before anything is tidied away. -> clip ids being made again"""
     done = []
     for fix in FIXES:
         try:
             c = _clip_of(fix["video"])
-            if c and not db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND replaces_url IS NOT NULL LIMIT 1",
-                              (c["id"],), one=True) and _fix(c, fix):
+            if c and _to_do(c, fix) and _fix(c, fix):
                 done.append(c["id"])
         except Exception:
             traceback.print_exc()

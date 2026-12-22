@@ -1,10 +1,15 @@
-2026-12-22 13 - ClipForge never posts gambling.
+2026-12-22 15 - ClipForge never posts gambling.
 - Any clip with gambling in it is left out, for every creator: slots, blackjack, casino sites, sports betting. It's never uploaded to YouTube or TikTok, by itself, on a schedule or with a button.
 - ClipForge checks what is said, the hook, caption and title, the stream's title, and whether they're gambling around that moment or all through the stream.
 - The AI also looks at 5 pictures from each clip for a casino table, slot machine or betting site before it posts by itself. If it isn't sure what it saw, the clip waits.
 - Gambling clips waiting in the Review Queue are deleted, and new ones aren't made in the first place.
 - Writing "18+" on a clip isn't enough for YouTube, and an app can't switch on YouTube's own age setting, so leaving gambling out is the safe way.
 - Switching automatic posting off for up to 2 days no longer drops the clips that were waiting.
+
+2026-12-22 14 - The corrected Speed/Jamal and Lacy/Clix clips get their right hooks back.
+- When you signed in to Claude, ClipForge rewrote the hooks of waiting clips, and also changed those two corrected ones. They get their corrected hooks back and are made again before they post.
+- From now on, a clip whose hook you wrote or changed yourself is never rewritten.
+- A clip you scheduled goes up before the ones ClipForge picks itself. Before, those could keep it waiting for hours.
 
 2026-12-22 12 - Better trending picks.
 - The first streamer ClipForge added by itself was a channel streaming 12 hours a day under one title, with few views. Channels like that are now left out, and so are church, rain sound and tournament channels.
