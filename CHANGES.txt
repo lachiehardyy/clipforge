@@ -1,3 +1,8 @@
+2026-12-22 14 - The corrected Speed/Jamal and Lacy/Clix clips get their right hooks back.
+- When you signed in to Claude, ClipForge rewrote the hooks of waiting clips, and also changed those two corrected ones. They get their corrected hooks back and are made again before they post.
+- From now on, a clip whose hook you wrote or changed yourself is never rewritten.
+- A clip you scheduled goes up before the ones ClipForge picks itself. Before, those could keep it waiting for hours.
+
 2026-12-22 12 - Better trending picks.
 - The first streamer ClipForge added by itself was a channel streaming 12 hours a day under one title, with few views. Channels like that are now left out, and so are church, rain sound and tournament channels.
 - How many people watch now counts as much as how fast they're growing, and a streamer needs 65 out of 100 (was 60) to be added. A YouTube channel's recent streams need about 30,000 views each.

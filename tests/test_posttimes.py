@@ -112,6 +112,21 @@ def test_scheduled_clips_move_into_posting_times_but_your_own_time_stays(client,
     assert [x[1] for x in launched] == [b, a]
 
 
+def test_scheduled_clips_go_before_top_clips(client, launched, monkeypatch):
+    uid = _on(client, top_auto="1", sched_approved="0")
+    top, mine = db.get_clip(clip(project(uid))), clip(project(uid), decision="approved")
+    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None: [top] if u == uid else [])
+    monkeypatch.setattr(autopost, "passed", lambda c, cfg: True)
+    sid = db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created) VALUES(?,?,?,?,?,?,?)",
+               (uid, mine, "youtube", at(21, 6), "public", "waiting", at(21, 1)))
+    autopost.sweep(at(21, 6, 1))
+    assert launched == []
+    db.update("scheduled_posts", sid, replaces_url="https://youtube.com/shorts/abc")
+    monkeypatch.setattr(postplan, "_redo_blocker", lambda *a: postplan.WAIT_DELETE)
+    autopost.sweep(at(21, 6, 2))
+    assert [x[1] for x in launched] == [top["id"]]             # one that is stuck doesn't hold the others up
+
+
 def test_failed_automatic_posts_try_again_in_a_posting_time(client, launched):
     uid = _on(client)
     cid = clip(project(uid))

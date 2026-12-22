@@ -57,3 +57,40 @@ def test_the_new_hooks_pass_our_own_check():
             assert captions._hook_problem(line, text, "Lacy Clix Speed Jamal Japan") == ""
     ws = fixposts.FIXES[0]["words"]
     assert all(x[1] <= y[1] and x[2] > x[1] for x, y in zip(ws, ws[1:]))
+
+
+def test_a_repost_that_got_another_hook_gets_the_corrected_one_back(client, monkeypatch):
+    uid, (a,) = _setup(client, n=1)
+    made = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, c, **k: made.append(c))
+    _posted(uid, a, "dde4hW4FVd8", [("before", 1700.0), ("told", 1746.9)], 1741.37, 1779.01)
+    assert fixposts.sweep() == [a]
+    fix, right = fixposts.FIXES[0], db.get_clip(a)["title"]
+    db.update("clips", a, status="ready", version=4, title=fix["rewritten"])
+    assert fixposts.sweep() == [a] and made == [a, a] and db.get_clip(a)["title"] == right
+    rows = db.q("SELECT * FROM scheduled_posts WHERE clip_id=? ORDER BY id", (a,))
+    assert [r["status"] for r in rows] == ["cancelled", "waiting"] and rows[1]["min_version"] == 5
+    db.update("clips", a, status="ready", version=5)
+    assert fixposts.sweep() == []
+    db.update("clips", a, title="A hook you typed")
+    assert fixposts.sweep() == []                                # your own change stays
+    db.update("clips", a, title=fix["rewritten"])
+    db.x("UPDATE scheduled_posts SET status='posted' WHERE clip_id=?", (a,))
+    assert fixposts.sweep() == []                                # already up: never again
+    db.x("DELETE FROM publishes WHERE clip_id=?", (a,))
+
+
+def test_new_ways_of_writing_hooks_leave_your_own_hooks_alone(client, monkeypatch):
+    uid, (a, b) = _setup(client, n=2)
+    db.x("UPDATE clips SET decision=NULL WHERE id IN (?,?)", (a, b))
+    db.update("clips", a, mine=1, title="Mine")
+    seen = []
+    monkeypatch.setattr(pipeline, "clip_hook_and_caption", lambda text, title, *x, **k: seen.append(title) or {
+        "title": "New", "main": "new", "writer": "ai", "tags": []})
+    monkeypatch.setattr(pipeline, "_redo_submit", lambda cid: None)
+    first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)["id"]
+    old = db.get_settings(first).get("hooks_version")
+    db.set_setting(first, "hooks_version", "0")
+    pipeline.refresh_review_hooks()
+    db.set_setting(first, "hooks_version", old or "")
+    assert db.get_clip(a)["title"] == "Mine" and "Mine" not in seen and db.get_clip(b)["title"] == "New"

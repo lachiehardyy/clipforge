@@ -1751,7 +1751,7 @@ def refresh_review_hooks(render_ids=()):
                 p = db.get_project(c["project_id"])
                 if not p:
                     continue
-                if c["id"] not in render_ids and _hooks_done(c, want):
+                if c["id"] not in render_ids and (c.get("mine") or _hooks_done(c, want)):      # mine: you wrote or chose its hook
                     if c["status"] != "ready":          # its new hook was written but the render was cut short
                         db.update("clips", c["id"], status="queued")
                         _redo_submit(c["id"])
