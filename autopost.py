@@ -182,7 +182,7 @@ def names_for(c, proj=None):
         proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
         ctx = rules.context_for_project(proj) if proj else {}
         src = (ctx or {}).get("source_title") or proj.get("title") or ""
-        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+        ppl = captions.people((ctx or {}).get("who"), src, c.get("transcript") or "")
         return captions.names_text(ppl, src)
     except Exception:
         traceback.print_exc()
@@ -198,13 +198,14 @@ def who_for(c, proj=None):
         proj = proj if proj is not None else (db.get_project(c["project_id"]) or {})
         ctx = rules.context_for_project(proj) if proj else {}
         src = captions.clean_title((ctx or {}).get("source_title") or proj.get("title") or "")
-        ppl = captions.people((ctx or {}).get("creator"), src, c.get("transcript") or "")
+        ppl = captions.people((ctx or {}).get("who"), src, c.get("transcript") or "")
     except Exception:
         traceback.print_exc()
         return ""
     bits = []
     for p in ppl:
         nick = f' (also called "{p["call"]}")' if p.get("call") and p["call"] != p["name"] else ""
+        nick += "".join(f' (called "{x}" in the transcript)' for x in p.get("spoken") or [])
         bits.append(f"{p['name']}{nick} is " + ("the streamer, it's their channel" if p["role"] == "streamer"
                                                 else "a guest"))
     out = "; ".join(bits)

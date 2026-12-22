@@ -1,3 +1,7 @@
+2026-12-22 18 - Hooks use the streamer names viewers know.
+- In the Fortnite campaign streams everyone calls Sydeon "Sydney", QuarterJade "Jodi" and Masayoshi "John". Hooks, captions and titles now say Sydeon, QuarterJade and Masayoshi. The words on the clip stay exactly as they were said.
+- For campaign videos, ClipForge now knows whose stream it is, and takes the streamers in the campaign's name into account when their name comes up.
+
 2026-12-22 15 - ClipForge never posts gambling.
 - Any clip with gambling in it is left out, for every creator: slots, blackjack, casino sites, sports betting. It's never uploaded to YouTube or TikTok, by itself, on a schedule or with a button.
 - ClipForge checks what is said, the hook, caption and title, the stream's title, and whether they're gambling around that moment or all through the stream.
