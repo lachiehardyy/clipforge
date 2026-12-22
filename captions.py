@@ -570,6 +570,17 @@ def _norm(s):
     return re.sub(r"[^a-z0-9 ]+", " ", s.lower())
 
 
+# "stealing" in the clip is enough for "stole" in the hook: the same event in another tense, not a new claim
+_FAMILIES = [re.compile(rf"\b({f})\b", re.I) for f in (
+    r"steal(s|ing)?|stole|stolen|robs?|robbed|robbing|robbery|heist", r"cheat(s|ed|ing|er|ers)?", r"crash(es|ed|ing)?",
+    r"scam(s|med|ming|mer|mers)?", r"leak(s|ed|ing)?", r"expos(e|es|ed|ing)", r"ban(s|ned|ning)?", r"hack(s|ed|ing|er|ers)?",
+    r"attack(s|ed|ing)?", r"injur(y|ies|ed|e)", r"arrest(s|ed|ing)?", r"divorc(e|ed|ing)", r"cops?|police")]
+
+
+def _same_event(word, text):
+    return any(f.fullmatch(word) and f.search(text) for f in _FAMILIES)
+
+
 def grounded(line, text):
     """True if `line` only states numbers, names and serious claims that are in the transcript `text`."""
     t = " " + re.sub(r"\s+", " ", _norm(text)) + " "
@@ -579,7 +590,7 @@ def grounded(line, text):
         if n and n not in digits_t:
             return False
     for m in RISKY.finditer(line):
-        if f" {_norm(m.group(0)).strip()} " not in t:
+        if f" {_norm(m.group(0)).strip()} " not in t and not _same_event(m.group(0), text):
             return False
     words = re.findall(r"[A-Za-z][A-Za-z'’]*", line)
     starts = {0} | {i + 1 for i, w in enumerate(re.findall(r"[A-Za-z][A-Za-z'’]*|[.!?…]", line)) if w in ".!?…"}
@@ -622,7 +633,7 @@ You are an expert short-form content caption writer specialising in viral TikTok
 Your job is to create short, catchy, engaging captions that make people stop scrolling and want to watch the video.
 
 Understand the content
-Analyse what is happening in the clip before writing. Identify the funniest, most shocking, relatable, unexpected or interesting moment.
+Analyse what is happening in the clip before writing. Look at the picture as well as the words: a face, a reaction, a costume, a fall or something in the game is often the real moment. Identify the funniest, most shocking, relatable, unexpected or interesting moment.
 Do not simply describe the video. Find the most entertaining angle and turn it into a caption.
 
 Adapt to different creators and content
@@ -640,7 +651,7 @@ Caption rules
 - Create curiosity without giving away the entire punchline.
 - Avoid generic, boring or overly professional captions.
 - Avoid repetitive sentence structures.
-- Never invent or exaggerate events that aren't in the clip.
+- Turn up what really happens: a bit of exaggeration is good. Never invent an event, a person or a fact that isn't in the clip.
 - Make every caption feel like it belongs on a viral clipping account.
 
 Output
@@ -682,6 +693,25 @@ The hook you mark best is burned on screen for the first seconds. Its only job i
 - Be specific to THIS clip. "Wait for the reaction" or "Wait for how this goes" fits any video, so it holds nobody: say the reaction to what.
 """
 
+# Lachie, 2026-12-22: "the ai needs to find an engaging hook, even if its slightly exaggerated to what happend the whole
+# point of a visual ai is to examine whats happening then turn the visual into a engaging caption"
+SEEN = """What is seen
+Use what is SEEN as much as what is said. When little is said, the picture is the hook: the look on someone's face, what they do, what is behind them, what happens in the game.
+- Exaggerate the reaction, never the facts. Bro stares at a price: "Bro's soul left his body at that price 💀" is good. "Bro spent his rent on this 💀" is made up.
+- Never name someone because of how they look. Only use the names given to you.
+- Never write a plain label like "Kai on stream" or "Streamer plays a game". There is always an angle.
+"""
+
+PICTURES = ("\n\nThe pictures are stills from this clip, in order. Look at them first: what happens, who reacts and how. Big "
+            "caption text on them was added by the editor, ignore it. Fill in \"on_screen\" with one to three plain sentences "
+            "on what can be seen (no names you recognise from a face).")
+
+
+def seen_lines(seen):
+    return (f"\n\nWhat is seen in the clip (a small AI's words for stills, in order; it can be wrong about details): {seen}"
+            if seen else "")
+
+
 # The post's title (2026-12-20, Lachie's standard: the titles of WClipMedia / Worthy Streamers). The on-screen hook
 # teases; the title says who and what in a way that makes people tap.
 TITLES = """The post title (post_title)
@@ -715,9 +745,9 @@ def _prompt(text, brief, style, retry_note="", who=""):
     return (
         CAPTION_BRIEF
         + "\n\n" + RETENTION
-        + "\n" + TITLES
+        + "\n" + SEEN + "\n" + TITLES
         + "\nClipForge notes: write ABOUT the creator and chat, never as them (\"I\", \"my\"). Don't copy words from the "
-        "transcript. Only use names, numbers and events that are in this transcript or in the names below. One emoji "
+        "transcript. Only use names that are in this transcript or in the names below, and numbers and events that are said or seen in the clip. One emoji "
         "per caption, no hashtags. Never guess whether someone is a he or a she: use their name, \"bro\", \"chat\" or \"they\" "
         "unless the transcript or the names below say it.\n"
         f'Reply with JSON only: {{"what_happens": "...", "options": [10 x {{"text": "...", "kind": one of {"/".join(KINDS)}}}], '
@@ -750,7 +780,7 @@ def _hook_problem(hook, text, names=""):
     if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "we're", "our"):
         return "it was written as the streamer (I/my); write it about them (bro/chat/their name)"
     if not grounded(hook, text + " " + (names or "")):
-        return "it mentioned names, numbers or events that are not in the transcript"
+        return "it mentioned names, numbers or events that are not in the clip"
     if pronoun_problem(hook, text, names):
         return pronoun_problem(hook, text, names)
     tw = re.findall(r"[a-z0-9']+", text.lower())
@@ -821,19 +851,23 @@ def _pick_best(opts):
 
 
 def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None, who="", names="", ask=None,
-        note=""):
+        note="", seen=""):
     """The AI's 10 options, checked, best first. `ask(prompt, attempt)` -> dict overrides the local AI (Claude).
-    `note`: what was wrong with an earlier hook, so the new ones avoid it."""
+    `note`: what was wrong with an earlier hook, so the new ones avoid it. `seen`: what is seen in the clip, in words
+    (a writer that looked at the pictures itself says it in its reply, as "on_screen")."""
+    import seeing
     base = heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
     opts, d, first, best = [], {}, note, None
     for attempt in range(2):            # one retry when none of the options can be used
-        prompt = _prompt(text, brief, style, note, who)
+        prompt = _prompt(text, brief, style, note, who) + seen_lines(seen)
         if ask:
             d = ask(prompt, attempt)
         else:
             d = localai.ask(host, model, prompt, temperature=0.8 if attempt == 0 else 0.9,
                             max_tokens=900, timeout=localai.WRITER_TIMEOUT + 60 if model == "writer" else 150)
-        opts = _options(d, text, names)
+        saw = str(seen or d.get("on_screen") or "").strip()[:seeing.MAX_TEXT]
+        known = f"{names} {seeing.facts(saw, text + ' ' + names)}"      # a hook may use what is seen too
+        opts = _options(d, text, known)
         best = _pick_best(opts)
         if best is not None:
             break
@@ -854,7 +888,9 @@ def llm(text, title, host, model, brief="", style="", profile_key=None, creator_
     out = {"main": hook, "alts": alts, "options": good,
            "tags": hashtags(text, profile_key=profile_key, suggested=d.get("niche"), creator_niche=creator_niche),
            "title": _title_case(hook), "summary": _clean_line(d.get("what_happens"), 200), "writer": "ai"}
-    pt = post_title(d.get("post_title"), text, names)
+    pt = post_title(d.get("post_title"), text, known)
+    if saw:
+        out["seen"] = saw
     if pt:
         out["post_title"] = pt
     return out
@@ -877,11 +913,33 @@ def post_title(raw, text, names=""):
     return out if grounded(untitle_names(out, known), known) else ""
 
 
+def _seen(look):
+    return look.text() if look else ""
+
+
+def _in_words(d, look):
+    """Claude didn't get the pictures itself, so only the description it was given counts as seen."""
+    return {**d, "on_screen": _seen(look)}
+
+
+def _by_plan(prompt, look):
+    """Claude on your plan writes, looking at the clip's stills itself; from the description when that doesn't work."""
+    import claudeplan
+    import claudewriter
+    if look and claudeplan.sees() and look.jpgs():
+        try:
+            return claudeplan.ask(prompt + PICTURES, claudewriter._schema(), images=look.jpgs())
+        except claudeplan.NoPictures as ex:
+            print(f"[clipforge] {ex} It gets a description instead")
+    return _in_words(claudeplan.ask(prompt + seen_lines(_seen(look)), claudewriter._schema()), look)
+
+
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
-             creator=None, source_title="", claude_key="", note=""):
+             creator=None, source_title="", claude_key="", note="", look=None):
     """Hook text + captions for one clip. Claude writes them when your Claude plan or an Anthropic API key is set up in
     Settings (the best writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
-    too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI."""
+    too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI.
+    look: what is seen in the clip (seeing.Look): Claude on your plan gets the stills, the others a description."""
     ppl = []
     try:
         ppl = people(creator, source_title, text)
@@ -896,8 +954,9 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         if writer.usable():
             try:
                 cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
-                          ask=(lambda prompt, attempt: claudeplan.ask(prompt, claudewriter._schema())) if plan
-                          else (lambda prompt, attempt: claudewriter.ask(claude_key, prompt)), note=note)
+                          ask=(lambda prompt, attempt: _by_plan(prompt, look)) if plan
+                          else (lambda prompt, attempt: _in_words(claudewriter.ask(claude_key, prompt + seen_lines(_seen(look))), look)),
+                          note=note)
                 return {**use_known_names(cap, ppl), "model": "claude", "people": [p["call"] for p in ppl]}
             except ValueError as ex:
                 if not plan:
@@ -908,7 +967,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         tries = [(host, model)] + ([(host, "text")] if model == "writer" else [])
         for h, m in tries:
             try:
-                cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names, note=note)
+                cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names, note=note, seen=_seen(look))
                 return {**use_known_names(cap, ppl), "model": m, "people": [p["call"] for p in ppl]}
             except (TimeoutError, RuntimeError, OSError):
                 if m == "writer":         # too slow or crashed: the small model writes hooks for the next while
@@ -919,7 +978,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
 
 
 # set by ClipForge, not by what you type: kept when you edit the caption in the browser
-_KEEP = ("writer", "model", "hooks", "summary", "people", "read")
+_KEEP = ("writer", "model", "hooks", "summary", "people", "read", "seen")
 
 
 def clean(c, old=None):

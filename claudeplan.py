@@ -8,6 +8,7 @@ passes on your Claude sign-in. What it writes counts towards your plan's normal 
   * never runs with an API key, and stops if paid usage credits are ever being used.
 Whenever it isn't available, the built-in AI writes the hooks as before.
 """
+import base64
 import json
 import os
 import shutil
@@ -126,10 +127,30 @@ def status():
             "until": d.get("until") if waiting else None, "last_ok": d.get("last_ok") or 0, "job": dict(_job)}
 
 
+class NoPictures(PlanError):
+    """Claude Code didn't take the pictures. Ask again in words."""
+
+
 # ---------------------------------------------------------------- one request
 
-def _args(cmd, schema, system=SYSTEM):
-    return [cmd, "-p", "--model", MODEL, "--effort", "medium", "--output-format", "stream-json", "--verbose",
+_blind = {"until": 0.0}     # pictures didn't work: words only until then
+
+
+def sees():
+    """Can pictures be sent along?"""
+    return time.time() >= _blind["until"]
+
+
+def _message(prompt, images):
+    """A prompt with pictures, as Claude Code reads it on --input-format stream-json
+    (code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)."""
+    return json.dumps({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+        *({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(j).decode()}}
+          for j in images), {"type": "text", "text": prompt}]}}, ensure_ascii=False) + "\n"
+
+
+def _args(cmd, schema, system=SYSTEM, images=False):
+    return [cmd, "-p", *(["--input-format", "stream-json"] if images else []), "--model", MODEL, "--effort", "medium", "--output-format", "stream-json", "--verbose",
             "--json-schema", json.dumps(schema), "--system-prompt", system,
             # only writing: no tools, plugins, settings, hooks or saved chats
             "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
@@ -214,8 +235,9 @@ def _answer(r):
     return d
 
 
-def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM):
-    """One request on your Claude plan -> the parsed JSON reply. Raises PlanError when it can't be done."""
+def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM, images=None):
+    """One request on your Claude plan -> the parsed JSON reply. Raises PlanError when it can't be done.
+    images: JPEGs for Claude to look at. NoPictures is raised when the request failed and they may be why."""
     cmd = command()
     if not cmd:
         raise PlanError("Claude Code isn't installed on this Mac.", 3600)
@@ -225,7 +247,7 @@ def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM):
         with _lock:
             _save(day=_today(), n=used_today() + 1)
         try:
-            out, err = _run(_args(cmd, schema, system), prompt, timeout)
+            out, err = _run(_args(cmd, schema, system, bool(images)), _message(prompt, images) if images else prompt, timeout)
         except OSError as ex:
             raise PlanError(f"Claude Code couldn't start ({ex.__class__.__name__}).")
     r, info = _parse(out)
@@ -235,6 +257,9 @@ def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM):
         if (r or {}).get("api_error") == "no_credential" or "log in" in why.lower() or "/login" in why.lower():
             _signed.update(at=0.0, ok=False)
             raise PlanError("You're signed out of Claude. Sign in again in Settings → Local AI.")
+        if images and usable():
+            _blind["until"] = time.time() + 6 * 3600
+            raise NoPictures(f"Claude couldn't look at the pictures ({why[:140] or 'no answer'}).")
         raise PlanError(f"Claude couldn't write this one ({why[:140] or 'no answer'}).")
     d = _answer(r)
     _save(last_ok=time.time())

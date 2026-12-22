@@ -269,6 +269,12 @@ def _m30_keep_good_clips():
     _add_cols("clips", (("hook_next", "REAL"), ("render_fails", "INTEGER DEFAULT 0")))
 
 
+def _m31_hook_spare():
+    """The usable hooks written for a clip so far, so the best one can be used (triage.py). Never a plain title."""
+    _add_cols("clips", (("hook_spare", "TEXT"),))
+    db.x("UPDATE clips SET hook_tries=0, hook_next=NULL WHERE json_extract(cap,'$.writer')='plain' AND auto_posted IS NULL")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -296,7 +302,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (27, "post only in the channel's recommended times", _m27_post_times),
               (28, "gambling is never posted", _m28_gambling),
               (29, "clips wrongly taken for gambling are checked again", _m29_gambling_look),
-              (30, "good clips are kept when their text is wrong", _m30_keep_good_clips)]
+              (30, "good clips are kept when their text is wrong", _m30_keep_good_clips),
+              (31, "every clip gets an engaging hook", _m31_hook_spare)]
 
 
 def migrate():

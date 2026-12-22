@@ -95,31 +95,61 @@ def test_failed_hook_is_rewritten_and_rendered_only_when_it_passes(client, monke
     assert autopost.check_of(c) is None                                         # the finished clip is checked in full
 
 
-def test_a_good_clip_is_kept_and_posts_without_a_hook_when_none_passes(client, monkeypatch):
+def test_a_good_clip_never_gets_a_plain_title_the_best_hook_is_used(client, monkeypatch):
     uid, cid = _setup(client)
     db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]))
-    _checked(cid)
+    _checked(cid)                                                               # the hook it has is made up
     jobs = []
     monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
-    write, notes = _writer("Chat was scared of a costume 😭")
+    best, other = "Chat was NOT ready for a costume 😭", "Chat was scared of a costume 😭"
+    write, notes = _writer("A costume had chat stressed 😭", other, best)
     st, cfg = db.get_settings(uid), autopost.settings(uid)
-    assert not triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(BAD), write=write)
+
+    def ask(prompt, t):
+        hook = prompt.split("On-screen hook:")[1][:60].lower()
+        return dict(BAD) if "stressed" in hook else {**GOOD, "engaging": 70 if "not ready" in hook else 55}
+    assert not triage.fix(db.get_clip(cid), st, ask=ask, write=write)
     c = db.get_clip(cid)
     assert len(notes) == triage.TRIES and not c["let_go"] and c["file"] and not jobs
     assert json.loads(c["cap"])["title"] == CAP["title"]                        # still matches what's on the video
     assert triage.verdict(c, cfg)[0] == "later" and triage.verdict(c, cfg, time.time() + triage.LATER + 1)[0] == "fix"
-    assert triage.fix(c, st, ask=lambda p, t: dict(BAD), write=write)
+    assert triage.fix(c, st, ask=ask, write=write)
     c = db.get_clip(cid)
     cap = json.loads(c["cap"])
-    assert len(notes) == triage.ALL_TRIES and json.loads(c["cards"]) == [] and len(jobs) == 1 and not c["let_go"]
-    assert cap["title"] == cap["main"] == cap["post_title"] and "stream" in cap["title"] and cap["tags"] == CAP["tags"]
+    assert len(notes) == triage.ALL_TRIES and len(jobs) == 1 and not c["let_go"]
+    assert cap["main"] == best and json.loads(c["cards"])[0]["text"] == cap["title"]
     triage._fixing.clear()
     db.update("clips", cid, status="ready")
-    res = autopost.run_check(db.get_clip(cid), st, ask=lambda *a: pytest.fail("nothing to judge"), look=lambda j: {})
-    assert res["ok"]
+    res = autopost.run_check(db.get_clip(cid), st, ask=lambda *a: pytest.fail("already judged"), look=lambda j: {})
+    assert res["ok"] and res["confidence"] == 70
     db.update("clips", cid, autocheck=json.dumps(res))
-    assert autopost.passed(db.get_clip(cid), cfg) and autopost.body_for(db.get_clip(cid), cfg)["title"] == cap["title"]
-    assert not autopost.is_plain({**cap, "main": "Kai got arrested 😭"})            # changed by hand: checked like any other
+    assert autopost.passed(db.get_clip(cid), cfg)
+    assert not autopost.is_settled({**cap, "main": "Kai got arrested 😭"})          # changed by hand: checked like any other
+
+
+def test_only_made_up_hooks_means_more_rounds_not_a_plain_title(client):
+    uid, cid = _setup(client)
+    _checked(cid)
+    db.update("clips", cid, hook_tries=triage.ALL_TRIES)
+    write, notes = _writer("Chat was scared of a costume 😭")
+    st = db.get_settings(uid)
+    assert not triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(BAD), write=write)
+    c = db.get_clip(cid)
+    assert len(notes) == 1 and not c["let_go"] and c["hook_next"] > time.time() + triage.LATER
+    assert json.loads(c["cap"])["title"] == CAP["title"]
+    assert triage.fix(c, st, ask=lambda p, t: {**GOOD, "engaging": 60}, write=write)
+    assert autopost.is_settled(json.loads(db.get_clip(cid)["cap"]))
+
+
+def test_the_hook_it_had_is_used_when_that_is_the_best(client):
+    uid, cid = _setup(client)
+    db.update("clips", cid, hook_tries=triage.ALL_TRIES - 1, version=3)
+    _checked(cid, {**GOOD, "hook_matches_screen": 70}, ("the AI is only 70% sure (needs 80%): lowest on the hook matching what's on screen",))
+    st = db.get_settings(uid)
+    assert triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(BAD), write=_writer("Chat was scared of a costume 😭")[0])
+    c = db.get_clip(cid)
+    cap = json.loads(c["cap"])
+    assert cap["title"] == CAP["title"] and autopost.is_settled(cap) and c["status"] == "ready"
 
 
 def test_later_rounds_wait_for_claude(client, monkeypatch):

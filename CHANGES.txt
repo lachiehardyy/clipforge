@@ -1,6 +1,11 @@
+2026-12-22 22 - Every clip gets an engaging hook, written from what's seen as well as what's said.
+- The hook writer now looks at the video. Claude gets 6 stills from each clip, on your own plan. When the built-in AI writes, it works from a description of those stills.
+- Hooks may exaggerate a reaction or a moment. Invented events, and names the AI isn't certain of, are still turned down. The check used to be too strict about this and turned down good hooks.
+- No more plain titles like "Kai on stream". If no hook reaches your confidence setting after 4 rounds, the clip posts with its best one, as long as that isn't made up. If every hook was made up, the AI keeps writing new ones.
+- "Stole" in a hook is fine when the clip says "stealing": it's the same event.
+
 2026-12-22 21 - Good videos are kept when only their text is wrong.
 - A clip rated good enough is no longer deleted because its hook or caption failed the check. ClipForge keeps the video and writes new hooks: up to 4 rounds, a few hours apart, and with Claude once it can be asked again.
-- If no hook is true to the clip after that, it posts without one: nothing on the video but the subtitles, and a simple title like "Kai on stream".
 - The recording a clip was cut from is kept until the clip is posted or deleted, so its text can still be changed. Before, live recordings could be cleared too early.
 - Clips are still deleted for being rated too low, too short, gambling or breaking a campaign's rule.
 - Good clips deleted for their text in the last days are made again and get new hooks, if the stream's replay is still online.

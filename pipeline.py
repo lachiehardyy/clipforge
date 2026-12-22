@@ -641,10 +641,16 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
         kept.append((c, cut, jd, final))
     # misheard words are put right before anything is written from them: the captions, the hook, the title
     kept = _proofread_picks(pid, prow, ctx, st, kept, allw)
+    import seeing
+    goes = [bool(gate and triage.goes_anyway(pid, final, st, uid)) for *_, final in kept]
+    looks = [None if g or not ai_host else seeing.coming(prow, k[0], st) for g, k in zip(goes, kept)]
+    if not claude_ready({**(ctx or {}), "user_id": uid}):
+        for k in filter(None, looks):     # the built-in AI looks at every clip first, so it doesn't swap models for each one
+            k.text()
     for i, (c, cut, jd, final) in enumerate(kept, base_idx + 1):
         # the on-screen hook and the post caption are written together, by the local AI when there is one
         cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx,
-                                    claude=not (gate and triage.goes_anyway(pid, final, st, uid)))
+                                    claude=not goes[i - base_idx - 1], look=looks[i - base_idx - 1])
         cap["read"] = WORDS_READ
         cards = []
         if opts.get("cards", True) and cap.get("title"):
@@ -752,8 +758,10 @@ def read_words(cid):
             db.update("clips", cid, cap=json.dumps(cap))
             return "stuck"
         import proofread
+        import seeing
         h, m = localai.pick(st, "writer")
-        fresh = clip_hook_and_caption(text, proofread.fix_text(c["title"] or "", fixes[0]), h, m, _json(c.get("judge")), None, "", ctx)
+        fresh = clip_hook_and_caption(text, proofread.fix_text(c["title"] or "", fixes[0]), h, m, _json(c.get("judge")), None, "", ctx,
+                                      look=seeing.clip(c, st))
         if cap.get("attribution") and not fresh.get("attribution"):
             fresh["attribution"] = cap["attribution"]
         fresh.update(read=WORDS_READ, hooks=_hooks_label(fresh))
@@ -1301,9 +1309,9 @@ def claude_ready(ctx):
     return bool(key) and (claudeplan if key == claudeplan.PLAN else claudewriter).usable()
 
 
-def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note="", claude=True):
+def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note="", claude=True, look=None):
     """The hook burned onto the clip and the post caption, from one read of the clip's transcript.
-    claude=False: the built-in AI writes it, for a clip that isn't worth one of the day's Claude requests."""
+    look: what is seen in the clip (seeing.py). claude=False: the built-in AI writes it, for a clip that isn't worth one of the day's Claude requests."""
     style, key = "", None
     try:
         key = (jd or {}).get("picked") or (jd or {}).get("best_fit") or pkey
@@ -1315,7 +1323,7 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     try:
         cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key,
                                 creator_niche=niche, creator=(ctx or {}).get("who") or (ctx or {}).get("creator"),
-                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx) if claude else "", note=note)
+                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx) if claude else "", note=note, look=look)
     except Exception:
         traceback.print_exc()
         cap = captions.heuristic(text or "", title or "", profile_key=key, creator_niche=niche)
@@ -1607,8 +1615,9 @@ def write_captions(cid, force=False):
         p = db.get_project(c["project_id"])
         st = db.get_settings(p["user_id"])
         host, model = localai.pick(st, "writer")
+        import seeing
         cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", host, model, _json(c.get("judge")),
-                                    None, "", rules.context_for_project(p))
+                                    None, "", rules.context_for_project(p), look=seeing.clip(c, st))
         db.update("clips", cid, cap=json.dumps(cap))
         run_checks(cid)
     except Exception:
@@ -1815,8 +1824,9 @@ def refresh_review_hooks(render_ids=()):
                     all_done = False        # Claude has stopped for now: no point remaking it with the same writer as before
                     continue
                 old = _json(c.get("cap"), {}) or {}
+                import seeing
                 cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", h, m, _json(c.get("judge")),
-                                            None, "", ctx, claude=not goes)
+                                            None, "", ctx, claude=not goes, look=seeing.clip(c, ust))
                 if old.get("attribution") and not cap.get("attribution"):
                     cap["attribution"] = old["attribution"]
                 cap["hooks"] = _hooks_label(cap)
