@@ -444,6 +444,21 @@ def register(app, current_user, data_dir):
             raise HTTPException(502, err)
         return {"ok": True}
 
+    @app.post("/api/alerts/send")
+    async def alerts_send(request: Request, user=Depends(current_user)):
+        """One alert with its own words, for Claude's daily look at new Content Rewards campaigns. The Bark key stays
+        in ClipForge: the caller only gives the text and the page the alert opens."""
+        b = await request.json()
+        title, message, url = (str(b.get(k) or "").strip() for k in ("title", "message", "url"))
+        if not title or not message:
+            raise HTTPException(400, "An alert needs a title and a message.")
+        if url and not url.startswith("https://"):
+            raise HTTPException(400, "The link has to start with https://")
+        ok, err = await asyncio.to_thread(alerts.push, user["id"], title, message, url, ["moneybag"], 3, None, True)
+        if not ok:
+            raise HTTPException(502, err)
+        return {"ok": True}
+
     @app.post("/api/alerts/bark")
     async def alerts_bark(request: Request, user=Depends(current_user)):
         b = await request.json()

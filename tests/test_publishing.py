@@ -198,6 +198,16 @@ def test_bark_iphone_alerts(client, monkeypatch):
                (cid, uid, "youtube", "done", time.time(), "auto", "https://youtu.be/abc", "Uploaded"))
     alerts.auto_post_result(jid)
     assert sent[-1][1]["title"] == "Posted to YouTube" and sent[-1][1]["url"] == "https://youtu.be/abc"
+    # Claude's daily campaign check: its own words and link, sent even with the other alerts off
+    client.put("/api/settings", json={"phone_alerts": "0", "phone_alerts_all": "0"})
+    page = "https://contentrewards.com/c/discover"
+    r = client.post("/api/alerts/send", json={"title": "2 new campaigns", "message": "Tfue, $1 per 1K", "url": page})
+    assert r.status_code == 200 and "AbCdEf12345XyZ" not in r.text
+    assert (sent[-1][1]["title"], sent[-1][1]["body"], sent[-1][1]["url"]) == ("2 new campaigns", "Tfue, $1 per 1K", page)
+    n = len(sent)
+    assert client.post("/api/alerts/send", json={"title": "x"}).status_code == 400
+    assert client.post("/api/alerts/send", json={"title": "x", "message": "y", "url": "javascript:1"}).status_code == 400
+    assert len(sent) == n
     assert client.delete("/api/alerts/bark").json()["app"] == "ntfy"
     client.put("/api/settings", json={"phone_alerts": "0", "phone_alerts_all": "0"})
 

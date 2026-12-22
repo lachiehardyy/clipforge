@@ -1,3 +1,6 @@
+2026-12-22 02 - A phone alert when Claude finds a good new Content Rewards campaign.
+- Once a day Claude looks through the new campaigns on Content Rewards in your Chrome. If there's one worth clipping, you get one alert, and tapping it opens the campaign. Nothing new and good means no alert. It never joins a campaign for you.
+
 2026-12-22 01 - The AI runs the Review Queue: every clip is posted or deleted. Fewer alerts.
 - Clips that failed the posting check used to stay in the Review Queue for good, because ClipForge only knew how to post a clip, not what to do with the rest.
 - When a clip is good but its hook isn't true to what happens, the AI now writes new hooks, told what was wrong with the last one. A hook has to pass the check before the clip is made again with it, and then the clip posts by itself.
