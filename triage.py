@@ -5,6 +5,7 @@ autopost.py posts the clips that pass its check. This looks after the ones that 
     writes new hooks, up to TRIES times. A new hook is checked against the transcript and what is on screen BEFORE the
     clip is rendered again, so a render is only spent on a hook that passed. The finished clip then goes through
     autopost's full check like any other.
+  * Gambling (gambling.py) is never posted, so those clips are deleted too.
   * No new hook passes, the clip is rated under your automatic-posting score, or it has sat a week without passing: it is
     deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only its title, score, transcript and the
     reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't learn from it.
@@ -63,7 +64,11 @@ def _clip_is_the_problem(k):
 def verdict(c, cfg, now=None):
     """What should happen to a waiting clip: (action, reason). action: 'remove', 'fix' (new hook) or 'wait' (it is about
     to be checked or posted by autopost.py)."""
+    import gambling
     now = now or time.time()
+    bad = gambling.why(c)
+    if bad:
+        return "remove", f"Gambling: {bad}. ClipForge never posts gambling."
     bar = int(autopost.score_bar(cfg))
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."

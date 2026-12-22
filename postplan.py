@@ -7,7 +7,7 @@ your Mac's local time. Picked clips take the earliest free times from now on; wh
 go to tomorrow's, and so on.
 
 You picked them, so the automatic checks (score, caption check, campaign gates) don't apply, and picking a clip
-counts as approving it. They still never go up twice, never closer than 15 minutes to another automatic post, and
+counts as approving it. They still never go up with gambling in them (gambling.py), never twice, never closer than 15 minutes to another automatic post, and
 only during your posting hours: if your Mac was asleep at a clip's time, it goes up at the next chance inside the
 hours. Your phone gets an alert for each one (alerts.scheduled_post_result).
 
@@ -71,6 +71,9 @@ def _why_not(user_id, c):
         return "its video isn't ready (re-render it first)"
     if publishing.duplicate(c["id"], "youtube"):
         return "it's already on YouTube"
+    import gambling
+    if gambling.why(c):
+        return "it has gambling in it, which ClipForge never posts"
     if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
         return "it's already scheduled"
     return None
@@ -313,6 +316,7 @@ def _body(c, privacy):
 
 def sweep(now=None):
     """Called every minute by the monitor: posts at most one due clip per account."""
+    import gambling
     import publishing
     now = now or time.time()
     for u in db.q("SELECT DISTINCT user_id FROM connections WHERE platform='youtube'"):
@@ -334,8 +338,12 @@ def sweep(now=None):
             if not hours and not r.get("manual"):
                 continue                     # times you set by hand go up outside your posting hours too
             c = db.get_clip(r["clip_id"], uid)
+            no = gambling.refusal(c)
+            if no:
+                db.update("scheduled_posts", r["id"], status="skipped", message=no[:300])
+                continue
             if r.get("replaces_url") and c:
-                if _redo_blocker(r, c, uid, st, now):
+                if _redo_blocker(r, c, uid, st, now) or not gambling.may_post(c, st, now):
                     continue
                 try:
                     jid = publishing.start(uid, c, "youtube", {**_body(c, r["privacy"] or "public"), "repost": True},
@@ -352,6 +360,8 @@ def sweep(now=None):
             if publishing.duplicate(c["id"], "youtube"):
                 db.update("scheduled_posts", r["id"], status="skipped", message="Skipped: it's already on YouTube")
                 continue
+            if not gambling.may_post(c, st, now):
+                continue                     # its picture is being checked for gambling first
             try:
                 jid = publishing.start(uid, c, "youtube", _body(c, r["privacy"] or "public"), how=MODE)
             except ValueError as e:

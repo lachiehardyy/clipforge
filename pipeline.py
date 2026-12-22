@@ -587,7 +587,15 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     import trimlearn
     ask = cut_ask(st)
     kept = []
+    import gambling
+    no = gambling.why_stream(prow) if gate else None
     for c in picks:
+        if gate:          # gambling can't be posted, so no time is spent making the clip
+            bad = no or gambling.why({"id": 0, "project_id": pid, "transcript": c.get("text"), "t0": c["start"], "t1": c["end"]}, prow)
+            if bad:
+                if c.get("candidate_id"):
+                    db.update("candidates", c["candidate_id"], status="rejected", reason=f"Gambling: {bad}"[:300])
+                continue
         # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
         # length is a hard rule (widened in whole sentences, never shipped short)
         if allw is None:

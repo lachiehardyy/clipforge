@@ -246,9 +246,14 @@ async def put_settings(request: Request, user=Depends(current_user)):
             continue
         if k in SECRET_KEYS and not v.strip():
             continue  # blank = keep the stored secret
+        before = db.get_settings(user["id"]) if k == "top_auto" else {}
         db.set_setting(user["id"], k, v.strip())
-        if k == "top_auto" and v.strip() == "1":     # only clips made from now on, never the backlog
-            db.set_setting(user["id"], "top_auto_since", str(int(time.time())))
+        if k == "top_auto" and v.strip() != before.get("top_auto"):
+            if v.strip() != "1":
+                db.set_setting(user["id"], "top_auto_paused", str(int(time.time())))
+            elif time.time() - float(before.get("top_auto_paused") or 0) > autopost.PAUSE or not float(before.get("top_auto_since") or 0):
+                # only clips made from now on, never the backlog (a short pause carries on where it was)
+                db.set_setting(user["id"], "top_auto_since", str(int(time.time())))
     return {"ok": True}
 
 

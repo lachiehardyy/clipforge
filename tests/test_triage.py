@@ -6,6 +6,7 @@ import pytest
 
 import autopost
 import db
+import gambling
 import localai
 import pipeline
 import triage
@@ -29,7 +30,8 @@ def _checked(cid, scores=BAD, problems=("the AI thinks the hook or caption could
     conf = min(s[k] for k in autopost.SCORE_KEYS)
     c = db.get_clip(cid)
     db.update("clips", cid, autocheck=json.dumps({"ok": False, "confidence": conf, "problems": list(problems), "scores": [s, s],
-              "screen": "A streamer at a desk", "checked": time.time(), "for": autopost._cap_key(c), "v": autopost.CHECK_V, **kw}))
+              "screen": "A streamer at a desk", "checked": time.time(), "for": autopost._cap_key(c), "v": autopost.CHECK_V, **kw}),
+              gambling=json.dumps({"v": gambling.V, "file": c["file"], "at": time.time(), "yes": False}))
 
 
 def _pending(client):

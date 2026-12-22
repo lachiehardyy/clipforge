@@ -47,7 +47,12 @@ def safe_opts(body):
 
 
 def start(user_id, clip, platform, body, how="manual"):
-    """Create the job and start it. -> job id. Raises ValueError for a duplicate unless body['repost'] is set."""
+    """Create the job and start it. -> job id. Raises ValueError for a duplicate unless body['repost'] is set, and for
+    a clip with gambling in it (gambling.py), whoever asks."""
+    import gambling
+    no = gambling.refusal(clip)
+    if no:
+        raise ValueError(no)
     with _lock:
         d = duplicate(clip["id"], platform)
         if d and not body.get("repost"):
@@ -91,11 +96,16 @@ def finished(jid, when=None):
 
 def retry_sweep(now=None):
     """Start the jobs whose retry time has come (called every minute by the monitor)."""
+    import gambling
     now = now or time.time()
     for r in db.q("SELECT * FROM publishes WHERE status='retrying' AND next_try IS NOT NULL AND next_try<=?", (now,)):
         clip = db.get_clip(r["clip_id"])
         if not clip or not clip.get("file"):
             db.update("publishes", r["id"], status="error", message="The clip file is gone, so it can't be posted.")
+            continue
+        no = gambling.refusal(clip)
+        if no:
+            db.update("publishes", r["id"], status="error", next_try=None, message=no)
             continue
         db.update("publishes", r["id"], status="queued", next_try=None, message="Trying again…")
         _launch(r["id"], r["user_id"], r["platform"], clip, json.loads(r["opts"] or "{}"))
@@ -107,6 +117,10 @@ def retry_now(job):
     clip = db.get_clip(job["clip_id"])
     if not clip or clip["status"] != "ready":
         raise ValueError("The clip isn't ready.")
+    import gambling
+    no = gambling.refusal(clip)
+    if no:
+        raise ValueError(no)
     db.update("publishes", job["id"], status="queued", next_try=None, message="Trying again…",
               max_attempts=max(job.get("max_attempts") or 3, (job.get("attempts") or 0) + 1))
     _launch(job["id"], job["user_id"], job["platform"], clip, json.loads(job.get("opts") or "{}"))
@@ -140,6 +154,7 @@ def auto_gates(user_id, st=None):
 def auto_candidates(user_id, st=None, now=None):
     """Clips that would be posted automatically right now, with the platform. Only if all account gates pass."""
     import bufferpost
+    import gambling
     import permissions
     import rules
     st = st or db.get_settings(user_id)
@@ -161,7 +176,7 @@ def auto_candidates(user_id, st=None, now=None):
         qc = json.loads(c["qc"] or "null") or {}
         if j.get("recommendation") != "publish" or (j.get("total") or 0) < floor or qc.get("ok") is not True:
             continue
-        if c.get("qa") == "fail":
+        if c.get("qa") == "fail" or gambling.why(c):
             continue
         proj = db.get_project(c["project_id"])
         for plat in publish.PLATFORMS:
@@ -280,6 +295,7 @@ def auto_sweep(notify=None, now=None):
     """Called every minute. When a time slot is due, post the best clip that passes every gate to each platform it's
     allowed on. Uses your privacy defaults (private / only me unless you chose otherwise). The phone alert goes out
     when each upload finishes (alerts.auto_post_result)."""
+    import gambling
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -294,7 +310,8 @@ def auto_sweep(notify=None, now=None):
             continue
         by_clip = {}
         for c, plat in auto_candidates(u["id"], st, now):
-            by_clip.setdefault(c["id"], (c, []))[1].append(plat)
+            if c["id"] in by_clip or gambling.may_post(c, st, now):       # waits until the picture has been checked too
+                by_clip.setdefault(c["id"], (c, []))[1].append(plat)
         if not by_clip:
             continue
         c, plats = sorted(by_clip.values(), key=lambda x: _rank(x[0]))[0]
