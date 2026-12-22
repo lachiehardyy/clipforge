@@ -126,9 +126,9 @@ def status():
 
 # ---------------------------------------------------------------- one request
 
-def _args(cmd, schema):
+def _args(cmd, schema, system=SYSTEM):
     return [cmd, "-p", "--model", MODEL, "--effort", "medium", "--output-format", "stream-json", "--verbose",
-            "--json-schema", json.dumps(schema), "--system-prompt", SYSTEM,
+            "--json-schema", json.dumps(schema), "--system-prompt", system,
             # only writing: no tools, plugins, settings, hooks or saved chats
             "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
             "--no-session-persistence"]
@@ -212,7 +212,7 @@ def _answer(r):
     return d
 
 
-def ask(prompt, schema, timeout=TIMEOUT):
+def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM):
     """One request on your Claude plan -> the parsed JSON reply. Raises PlanError when it can't be done."""
     cmd = command()
     if not cmd:
@@ -223,7 +223,7 @@ def ask(prompt, schema, timeout=TIMEOUT):
         with _lock:
             _save(day=_today(), n=used_today() + 1)
         try:
-            out, err = _run(_args(cmd, schema), prompt, timeout)
+            out, err = _run(_args(cmd, schema, system), prompt, timeout)
         except OSError as ex:
             raise PlanError(f"Claude Code couldn't start ({ex.__class__.__name__}).")
     r, info = _parse(out)

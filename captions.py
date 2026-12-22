@@ -223,6 +223,30 @@ _AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Neon"
               "Steiny", "Tate", "Clix", "Adin", "Zias", "Poki", "Jason", "Theo", "Rogan", "JRE"}
 
 
+# How each streamer is spoken about in public (and, for Lacy and Clix, as Lachie says). Anyone not here isn't guessed.
+_HE = {"Kai Cenat", "IShowSpeed", "Adin Ross", "xQc", "Duke Dennis", "Fanum", "Agent 00", "ImDavisss", "Kevin Hart", "Druski",
+       "Lacy", "Clix", "Jynxzi", "CaseOh", "Jason The Ween", "Joe Rogan", "Theo Von", "Bobby Lee", "Andrew Santino", "MrBeast",
+       "Ninja", "Lil Yachty", "TJR"}
+_SHE = {"Pokimane", "Valkyrae"}
+_HE_WORDS = re.compile(r"\b(he|him|his|himself)\b(?!-)", re.I)
+_SHE_WORDS = re.compile(r"\b(she|her|hers|herself)\b(?!-)", re.I)
+
+
+def pronoun_for(name):
+    return "he/him" if name in _HE else "she/her" if name in _SHE else ""
+
+
+def pronoun_problem(line, text, names=""):
+    """Why a line's he/she is a guess, or ''. It's fine when the people in the clip say it, or when it's how the streamer
+    or guest is spoken about ("Lacy Questioned Clix Giving Her The Night": nobody said "her", and Lacy is a he)."""
+    known = {pronoun_for(c) for c, (_call, al) in STREAMERS.items()
+             if any(_has(a, names) for a in [c] + al) or any(_has(a, line) for a in [c] + al)}
+    for rx, mine, other in ((_HE_WORDS, "he/him", "she/her"), (_SHE_WORDS, "she/her", "he/him")):
+        if rx.search(line or "") and not rx.search(text or "") and mine not in known:
+            return f'it guessed "{rx.search(line).group(0).lower()}" for someone; use their name, "bro" or neutral words instead'
+    return ""
+
+
 def _has(alias, text, cased=True):
     flags = 0 if cased else re.I
     return bool(re.search(r"(?<![A-Za-z0-9_])" + re.escape(alias) + r"(?![A-Za-z0-9_])", text or "", flags))
@@ -328,7 +352,8 @@ def people_brief(ppl, source_title=""):
     for p in ppl or []:
         role = "the streamer, it's their channel" if p["role"] == "streamer" else f"guest, {p.get('said') or 'on stream'}"
         call = f'; call them "{p["call"]}"' if p.get("call") and p["call"] != p["name"] else ""
-        lines.append(f"- {p['name']} ({role}{call})")
+        pro = pronoun_for(p["name"])
+        lines.append(f"- {p['name']} ({role}{call}{'; ' + pro if pro else ''})")
     out = ""
     if source_title:
         out += f"Stream title: {source_title[:160]}\n"
@@ -621,7 +646,8 @@ def _prompt(text, brief, style, retry_note="", who=""):
         + "\n" + TITLES
         + "\nClipForge notes: write ABOUT the creator and chat, never as them (\"I\", \"my\"). Don't copy words from the "
         "transcript. Only use names, numbers and events that are in this transcript or in the names below. One emoji "
-        "per caption, no hashtags.\n"
+        "per caption, no hashtags. Never guess whether someone is a he or a she: use their name, \"bro\", \"chat\" or \"they\" "
+        "unless the transcript or the names below say it.\n"
         f'Reply with JSON only: {{"what_happens": "...", "options": [10 x {{"text": "...", "kind": one of {"/".join(KINDS)}}}], '
         f'"top3": [three option numbers, 1 to 10], "best": one option number, "post_title": "...", '
         f'"niche": one of {", ".join(NICHE_WORDS)}}}.\n'
@@ -653,6 +679,8 @@ def _hook_problem(hook, text, names=""):
         return "it was written as the streamer (I/my); write it about them (bro/chat/their name)"
     if not grounded(hook, text + " " + (names or "")):
         return "it mentioned names, numbers or events that are not in the transcript"
+    if pronoun_problem(hook, text, names):
+        return pronoun_problem(hook, text, names)
     tw = re.findall(r"[a-z0-9']+", text.lower())
     joined = " " + " ".join(tw) + " "
     if len(words) >= 4 and " " + " ".join(words) + " " in joined:
@@ -769,7 +797,7 @@ def post_title(raw, text, names=""):
     words = re.findall(r"[a-z0-9']+", line.lower())
     if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "our"):
         return ""
-    if not grounded(untitle(line, text), text + " " + (names or "")):
+    if not grounded(untitle(line, text), text + " " + (names or "")) or pronoun_problem(line, text, names):
         return ""
     return _title_case(_with_emoji(line, text))
 
@@ -816,7 +844,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
 
 
 # set by ClipForge, not by what you type: kept when you edit the caption in the browser
-_KEEP = ("writer", "model", "hooks", "summary", "people")
+_KEEP = ("writer", "model", "hooks", "summary", "people", "read")
 
 
 def clean(c, old=None):

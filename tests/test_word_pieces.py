@@ -83,7 +83,7 @@ def test_speech_in_another_language_comes_back_as_english_words(monkeypatch):
     monkeypatch.setattr(engine, "_read_wav", lambda w, a, b: [0.0] * 16000 * 10)
     calls = []
 
-    def chunk(model, audio, lang, on_frac, task="transcribe"):
+    def chunk(model, audio, lang, on_frac, task="transcribe", hints=""):
         calls.append((lang, task))
         if task == "translate":
             return [("Where's", 0.0, 0.5), ("the", 0.5, 0.7), ("bride?", 0.7, 1.2)], "zh"

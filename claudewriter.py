@@ -82,14 +82,14 @@ def status():
             "last_ok": _state["last_ok"]}
 
 
-def ask(api_key, prompt):
-    """One request -> the parsed JSON reply (same shape the local AI returns)."""
+def ask(api_key, prompt, schema=None):
+    """One request -> the parsed JSON reply (same shape the local AI returns). `schema`: for something other than hooks."""
     import anthropic
     client = anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT)
     r = client.beta.messages.create(
         model=MODEL,
         max_tokens=16000,
-        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": _schema()}},
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema or _schema()}},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",        # if a hook request is ever declined, Anthropic retries it on a fallback model
         messages=[{"role": "user", "content": prompt}],

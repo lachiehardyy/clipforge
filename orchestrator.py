@@ -88,6 +88,7 @@ class Run:
         self.src = None
         self.words, self.energy, self.activity = [], None, []
         self.used_captions = False
+        self._word_ctx = None
         self.captions_cache = {}
         self.better = []
         self.t_first = None
@@ -125,13 +126,27 @@ class Run:
                      "VALUES(?,?,?,?,?,?,?,?,?,?)",
                      (self.pid, kind, key, label, status, attempts or 0, err, f.get("info"), f.get("started"), f.get("finished")))
 
-    def transcribe(self, wav, offset, total, model):
+    def transcribe(self, wav, offset, total, model, hints=""):
         with Limits.asr:
             if self.cancelled():
                 raise engine.Cancelled()
             words, _lang = engine.transcribe(wav, model or None, self.opts.get("language") or None, offset=offset, total=total,
-                                           english=engine.wants_english(self.st))
+                                           english=engine.wants_english(self.st), hints=hints)
         return words
+
+    def hints(self, a, b):
+        """Names and game words the good speech model should expect around [a, b] (see proofread.hints)."""
+        try:
+            import proofread
+            import rules
+            if self._word_ctx is None:
+                ctx = rules.context_for_project(self.p)
+                self._word_ctx = proofread.context(self.words, ctx.get("creator"), self.src.info.get("title") or self.p.get("title") or "",
+                                                   self.src.info.get("chapters"))
+            return proofread.hints(self.words, self._word_ctx, a, b)
+        except Exception:
+            traceback.print_exc()
+            return ""
 
     def set_stage(self, stage):
         db.update("projects", self.pid, stage=stage)
@@ -206,7 +221,7 @@ def run_stream(pid, setp, cancel):
     if src.fmt("final") and src.fmt("final").get("tbr"):
         full_mb = round(src.duration * src.fmt("final")["tbr"] * 1000 / 8 / 1e6)
     run.ingest(mode="stream_first", platform=src.info.get("platform"), title=src.info.get("title"), uploader=src.info.get("uploader"),
-               released=src.info.get("released"),
+               released=src.info.get("released"), chapters=src.info.get("chapters") or [],
                duration=src.duration, methods=src.describe(), label=srcmod.METHOD_LABEL.get(ver["method"]),
                verified=ver, full_download_estimate_mb=full_mb, cfg={k: cfg[k] for k in ("stage1_model", "stage2_model", "section_len",
                                                                                          "quality_threshold", "ctx_before", "ctx_after")},
@@ -379,11 +394,62 @@ def _decide(run, r0, r1, setp, T, exclude=()):
               "how": next((g.get("how") for g in groups if row in g["rows"]), None)}
         db.update("candidates", row["id"], status=status, score=sel["total"], subs=json.dumps(sel["criteria"]),
                   s2=json.dumps(s2), reason=why, t0=sel["start"], t1=sel["end"])
+    _merge_better_words(run, groups)
+    _listen_to_picks(run, items, setp)
     T["deep"] = time.time() - t
     run.ingest(stage2={"reviewed": len(items), "accepted": sum(1 for i in items if i["decision"][0] == "accepted"),
                        "threshold": cfg["quality_threshold"], "seconds": round(T["deep"], 1)})
-    _merge_better_words(run, groups)
     return items
+
+
+LISTEN_PAD = 20.0          # seconds either side of a picked moment that are listened to again (its cut can still move)
+
+
+def _listen_to_picks(run, items, setp):
+    """A stream read from the platform's captions was never really listened to, and those captions get names wrong. The
+    picked moments (only those: a few minutes of sound, not the whole stream) are heard with the good speech model.
+    Automatic captions are replaced by it. Captions the creator uploaded stay, with what was heard kept beside them
+    (second.json) for proofread.py to compare."""
+    if not run.used_captions:
+        return
+    import proofread
+    import tempfile
+    picks = [i for i in items if i["decision"][0] == "accepted"]
+    uploaded = _captions_uploaded(run.src)
+    second = []
+    for k, (a, b) in enumerate(footage.plan_windows([(i["sel"]["start"] - LISTEN_PAD, i["sel"]["end"] + LISTEN_PAD) for i in picks])):
+        setp("analyzing", 0.62, f"Listening closely to the picked moments ({k + 1})…")
+        try:
+            a, b = max(0.0, a), min(b, run.src.duration or b)
+            with tempfile.TemporaryDirectory() as td:
+                wav = Path(td) / "p.wav"
+                got = run.src.audio_wav(a, b, wav, kind="stage2_audio", cancel=run.cancelled)
+                start = got.get("start", a)
+                heard = [w for w in run.transcribe(wav, start, b - start, run.cfg["stage2_model"], run.hints(a, b)) if a <= w["s"] <= b]
+        except engine.Cancelled:
+            raise
+        except Exception as e:
+            print(f"[clipforge] Couldn't listen to {_hms(a)} again, so its captions stay as they were ({e})")
+            continue
+        if uploaded:
+            second += heard
+            run.words = proofread.splice(run.words, proofread.merge_heard(run.words, heard, a, b), a - 0.05, b + 0.1)
+        elif len(heard) >= 0.5 * len(proofread.strip_marks([w for w in run.words if a <= w["s"] <= b])):
+            run.words = proofread.splice(run.words, heard, a, b)
+    try:
+        old = json.loads((run.pdir / "second.json").read_text())
+    except (OSError, ValueError):
+        old = []
+    if second:
+        (run.pdir / "second.json").write_text(json.dumps(sorted(old + second, key=lambda w: w["s"])))
+    (run.pdir / "transcript.json").write_text(json.dumps(run.words))
+
+
+def _captions_uploaded(src):
+    """True when the captions used were uploaded by the creator, not made by YouTube's own speech-to-text."""
+    caps = src.info.get("captions") or {}
+    lang = next((k for k in caps if k.startswith("en")), next(iter(caps), None))
+    return bool(lang) and not caps[lang].get("auto")
 
 
 def _merge_better_words(run, groups):

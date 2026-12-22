@@ -1,3 +1,13 @@
+2026-12-22 08 - ClipForge hears words properly: "Jamal", "knight", and no more "her" for a him.
+- The speech AI is now told who is on stream and what they're playing before it listens. On your Lacy and Clix chess clip it now hears "Why would you give me the knight" every time, where it used to write "night".
+- YouTube's own captions are no longer trusted. On the Speed clip they had left out "So, Jamal, how do you feel about being in Japan right now?", which is why the hook was about Japan and never mentioned Jamal. ClipForge now listens to every moment it picks. Only those moments, not the whole stream, so it stays quick.
+- Captions on YouTube clips now match the voice. The captions some creators upload run seconds behind what is being said, and so did the words on your clips.
+- Streamer names are spelled right (Lacy, not Lacey), "chat" isn't written "Chad", and notes like [In Japanese] no longer show up in the captions.
+- Hooks, captions and titles don't guess he or she. Lacy, Clix, Speed, Kai and others you clip are set, and anyone ClipForge isn't sure about gets their name instead.
+- If you sign in to Claude (Settings, Local AI), Claude also reads each clip's words for ones that sound right but make no sense. The built-in AI wasn't good enough at that job, so it isn't used for it.
+- Clips waiting to post are checked for all of this first, and made again if a word is wrong.
+- The Speed and Jamal clip and the Lacy and Clix knight clip are corrected and made again by this update. Each one posts by itself once you've deleted its old post on YouTube.
+
 2026-12-22 07 - ClipForge finds streamers who are blowing up and adds them for you.
 - Creator Management has a new box, "Trending streamers". ClipForge looks at the most-watched English streams on Kick, Twitch and YouTube through the day and works out who is growing fast. The best one is added by itself, and their streams are clipped like any other creator's.
 - To be picked, a streamer needs at least 2,000 viewers, clear growth, and to have been live on several different days, so one lucky night doesn't count. Gambling, mature, sports, film and 24/7 channels are left out.
