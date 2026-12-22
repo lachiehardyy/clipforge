@@ -22,6 +22,7 @@ from pathlib import Path
 PLAN = "claude-plan"        # stands in for an API key where the writer is chosen (see pipeline.claude_key_for)
 MODEL = "sonnet"            # much stronger than what fits on the Mac, and lighter on the plan's limit than Opus
 DAILY_MAX = 100             # about 30 clips a day: write, check, and a rewrite for some
+KEEP_FOR_LIVE = 8           # of DAILY_MAX, only for a standout moment that is live right now (instant.py)
 KEEP_FOR_HOOKS = 20         # the day's last requests only write hooks; checking them goes back to the built-in AI
 TIMEOUT = 180
 NEAR_LIMIT = 0.9            # the last 10% of the plan is left for you
@@ -30,6 +31,7 @@ INSTALLER = "https://claude.ai/install.sh"
 SYSTEM = "You write on-screen hooks and captions for short video clips. Reply only with the JSON you are asked for."
 
 _lock = threading.RLock()
+_me = threading.local()
 _one = threading.Lock()     # one request at a time: the Mac has little memory
 _signed = {"at": 0.0, "ok": False, "expires": None}
 _job = {"state": "", "message": "", "url": ""}      # installing / signing in, for the Settings page
@@ -114,8 +116,14 @@ def signed_in(fresh=False):
         return ok
 
 
+def urgent(yes):
+    """What this thread asks from now on is (not) for a clip that has to go up right away: it may use KEEP_FOR_LIVE too."""
+    _me.urgent = bool(yes)
+
+
 def usable(spare=0):
     """Claude can be asked right now. spare: how many of today's requests must be left over for something else."""
+    spare = 0 if getattr(_me, "urgent", False) else max(spare, KEEP_FOR_LIVE)
     return time.time() >= float(_load().get("until") or 0) and used_today() < DAILY_MAX - spare and signed_in()
 
 

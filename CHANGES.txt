@@ -1,3 +1,12 @@
+2026-12-22 28 - Standout live moments are posted straight away.
+- When something really good happens on a stream that is live now, the clip no longer waits for a posting time. It goes to YouTube as soon as it's made and checked, and to TikTok right after.
+- It needs a rating of 93. That is the clip's score plus up to 15 points for how hard live chat reacted, because chat is what gives a really funny moment away. You can change the 93, or switch this off, on the Publishing page.
+- The moment has to be less than 2 hours old, and at most 5 clips a day skip the line. They still count towards your most posts a day. The gambling check, the 20-second minimum, campaign rules and the hook and caption check are the same as always.
+- Live moments no longer wait behind long recordings. When both workers were busy, that took 20 minutes to over 2 hours.
+- 8 of Claude's 100 daily requests are kept for these clips, so they get a good hook late in the day too.
+- On long streams ClipForge stopped looking after 15 moments. It now takes up to 10 more, only when chat clearly reacts.
+- The phone alert says how soon after the moment the clip went up.
+
 2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
 - After Content Rewards shows "Clip submitted", Claude leaves a small note in ClipForge's data folder. ClipForge checks for notes every minute, marks that clip submitted and sends the "Submitted to Content Rewards ✅" alert.
 - A note only counts when its post link matches the clip's own post link, so it can't mark the wrong clip. Notes that don't match are kept in a "not matched" folder.

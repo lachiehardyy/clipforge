@@ -84,7 +84,7 @@ def test_waiting_clips_are_in_line_before_the_workers_start(monkeypatch):
     order = []
     monkeypatch.setattr(pipeline, "_resume_interrupted", lambda: order.append("recordings"))
     monkeypatch.setattr(pipeline, "_requeue_renders", lambda: order.append("clips"))
-    monkeypatch.setattr(pipeline, "_worker", lambda: order.append("worker"))
+    monkeypatch.setattr(pipeline, "_worker", lambda *a: order.append("worker"))
     monkeypatch.setattr(pipeline, "_startup_jobs", lambda: None)
     held = pipeline.REDO_HOLD.is_set()
     try:

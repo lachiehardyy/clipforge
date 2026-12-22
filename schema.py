@@ -275,6 +275,11 @@ def _m31_hook_spare():
     db.x("UPDATE clips SET hook_tries=0, hook_next=NULL WHERE json_extract(cap,'$.writer')='plain' AND auto_posted IS NULL")
 
 
+def _m33_instant():
+    """When a standout live moment was posted straight away, outside the posting times (instant.py)."""
+    _add_cols("clips", (("instant", "REAL"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -303,7 +308,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (28, "gambling is never posted", _m28_gambling),
               (29, "clips wrongly taken for gambling are checked again", _m29_gambling_look),
               (30, "good clips are kept when their text is wrong", _m30_keep_good_clips),
-              (31, "every clip gets an engaging hook", _m31_hook_spare)]
+              (31, "every clip gets an engaging hook", _m31_hook_spare),
+              (33, "standout live moments are posted straight away", _m33_instant)]
 
 
 def migrate():
