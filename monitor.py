@@ -83,7 +83,8 @@ def notify(user_id, text, link=""):
     try:
         import subprocess
         import sys
-        if sys.platform == "darwin":
+        import alerts
+        if sys.platform == "darwin" and alerts.wants_all(db.get_settings(user_id)):      # Mac banners follow the same switch
             t = text.replace('"', "'").replace("\\", "")[:180]
             subprocess.Popen(["osascript", "-e", f'display notification "{t}" with title "ClipForge"'],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -844,6 +845,8 @@ def tick():
         traceback.print_exc()
     try:
         import autopost
+        import triage
+        triage.sweep()            # clips that can't post by themselves get a new hook, or leave the Review Queue
         autopost.sweep()          # 85+ clips with a caption the AI is sure about go to YouTube Shorts by themselves
     except Exception:
         traceback.print_exc()

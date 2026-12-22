@@ -3,7 +3,7 @@
 A clip goes up on its own only when ALL of these hold (otherwise it simply waits in the Review Queue as before):
   * its score is 85 or higher (Settings: top_auto_score, never below 80),
   * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
-    already on YouTube, and made in the last 3 days AND after automatic posting was switched on (top_auto_since), so
+    already on YouTube, and made in the last 7 days AND after automatic posting was switched on (top_auto_since), so
     nothing already sitting in ClipForge suddenly goes up,
   * the caption check below is confident (top_auto_confidence, default 85 out of 100).
 
@@ -37,17 +37,19 @@ from pathlib import Path
 import db
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
-            "top_yt_privacy": "public", "top_daily_max": "10"}
+            "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1"}   # queue_auto: see triage.py
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
 MODE = "auto_top"            # publishes.mode for these posts
 MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
-FRESH = 3 * 86400            # only clips made in the last 3 days
+FRESH = 7 * 86400            # only clips made in the last 7 days (triage.py takes older undecided ones out of the queue)
 CHECK_V = 3                  # bump when the check changes so old results are redone (2: names + Title Case fixed;
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
+SIGNED_OUT_WAIT = 3600       # YouTube signed ClipForge out: try one post an hour until you have signed in again
+UNSURE = "the AI is only "
 _lock = threading.Lock()
 _running = threading.Event()
 
@@ -97,7 +99,7 @@ def candidates(user_id, cfg=None, now=None):
     cfg = cfg or settings(user_id)
     now = now or time.time()
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.score>=? AND c.created>=? "
+                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
                 "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) AND COALESCE(c.qa,'')<>'fail' "
                 "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
@@ -110,9 +112,10 @@ def candidates(user_id, cfg=None, now=None):
             continue
         if publishing.duplicate(c["id"], "youtube"):
             continue
-        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') LIMIT 1",
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') "
+                "AND NOT (status='error' AND COALESCE(stage,'')='auth') LIMIT 1",
                 (c["id"],), one=True):
-            continue          # it failed or was cancelled before: left for you
+            continue          # it failed or was cancelled before: left for you (failing to sign in uploads nothing: tried again)
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "youtube")[0]:
             continue
@@ -136,6 +139,20 @@ def check_of(c):
     if k and k.get("v", 1) < CHECK_V:
         return None             # checked by an older, stricter-by-mistake version of the check: check again
     return k
+
+
+def passed(c, cfg):
+    """Did the clip's check pass, at the confidence you ask for now? (A check made when the bar was higher counts again
+    as soon as you lower it, and the other way round.)"""
+    k = check_of(c) or {}
+    if k.get("scores"):
+        return not blockers(k) and (k.get("confidence") or 0) >= confidence_bar(cfg)
+    return bool(k.get("ok"))
+
+
+def blockers(k):
+    """The check's problems other than "not sure enough"."""
+    return [p for p in k.get("problems") or [] if not p.startswith(UNSURE)]
 
 
 # ---------------------------------------------------------------- the caption check
@@ -282,6 +299,21 @@ def _n(v):
         return 0
 
 
+def asker(host, model):
+    import localai
+    return lambda prompt, temp: localai.ask(host, model, prompt, temperature=temp, max_tokens=200,
+                                            timeout=localai.WRITER_TIMEOUT if model == "writer" else 180)
+
+
+SCORE_KEYS = ("hook_matches_transcript", "hook_matches_screen", "caption_matches", "engaging")
+
+
+def score_hook(ask, text, screen, hook, main, who, temp):
+    """One read by the AI judge. -> {the four scores, misleading, why}"""
+    r = ask(_judge_prompt(text, screen, hook, main, who), temp) or {}
+    return {k: _n(r.get(k)) for k in SCORE_KEYS} | {"misleading": bool(r.get("misleading")), "why": str(r.get("why") or "")[:200]}
+
+
 def run_check(c, st=None, ask=None, look=None):
     """Check one clip's hook and caption. -> dict saved on the clip as `autocheck`:
     {ok, confidence, problems, screen, scores, checked, retry}. `ask`/`look` replace the AI in tests."""
@@ -309,8 +341,7 @@ def run_check(c, st=None, ask=None, look=None):
         if not (vh and vm):
             res["problems"].append("no vision AI is set up to look at the clip, so ClipForge can't be sure")
             return res
-        ask = ask or (lambda prompt, temp: localai.ask(th, tm, prompt, temperature=temp, max_tokens=200,
-                                                       timeout=localai.WRITER_TIMEOUT if tm == "writer" else 180))
+        ask = ask or asker(th, tm)
         look = look or (lambda jpgs: localai.ask(vh, vm, _vision_prompt(), images=jpgs, temperature=0.1,
                                                  max_tokens=120, timeout=240))
     path = Path(pipeline.DATA) / (c.get("file") or "")
@@ -335,15 +366,13 @@ def run_check(c, st=None, ask=None, look=None):
     hook, main = cap.get("title") or "", cap.get("main") or ""
     text = c.get("transcript") or ""
     try:
-        runs = [ask(_judge_prompt(text, screen, hook, main, who), t) or {} for t in (0.1, 0.5)]
+        res["scores"] = [score_hook(ask, text, screen, hook, main, who, t) for t in (0.1, 0.5)]
         decoy = ask(_judge_prompt(text, screen, DECOY, main, who), 0.1) or {}
     except Exception as e:
         res["problems"].append(f"the AI didn't answer ({type(e).__name__})")
         res["retry"] = True
         return res
-    keys = ("hook_matches_transcript", "hook_matches_screen", "caption_matches", "engaging")
-    res["scores"] = [{k: _n(r.get(k)) for k in keys} | {"misleading": bool(r.get("misleading")),
-                                                        "why": str(r.get("why") or "")[:200]} for r in runs]
+    keys = SCORE_KEYS
     conf = min(min(s[k] for k in keys) for s in res["scores"])
     res["confidence"] = conf
     res["decoy"] = _n(decoy.get("hook_matches_transcript"))
@@ -358,7 +387,7 @@ def run_check(c, st=None, ask=None, look=None):
                                "scores can't be trusted")
     if conf < bar:
         worst = min(((s[k], k) for s in res["scores"] for k in keys))[1]
-        res["problems"].append(f"the AI is only {conf}% sure (needs {int(bar)}%): lowest on {names[worst]}")
+        res["problems"].append(f"{UNSURE}{conf}% sure (needs {int(bar)}%): lowest on {names[worst]}")
     res["ok"] = not res["problems"]
     return res
 
@@ -405,9 +434,10 @@ def sweep(now=None):
         cands = candidates(u["id"], cfg, now)
         if not cands:
             continue
-        ready = [c for c in cands if (check_of(c) or {}).get("ok")]
+        ready = [c for c in cands if passed(c, cfg)]
         if ready and posted_today(u["id"], now) < int(_num(cfg, "top_daily_max", 1, 50)) \
-                and now - _last_post(u["id"]) >= MIN_GAP:
+                and now - _last_post(u["id"]) >= MIN_GAP \
+                and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
             post(u["id"], ready[0], cfg)
             return
         todo = [c for c in cands if check_of(c) is None or
@@ -510,10 +540,10 @@ def status(user_id):
     if not vis_ok:
         needs.append("Download the built-in vision AI (Settings > AI) so it can look at the clips.")
     checks = []
-    for c in db.q("SELECT c.id, c.title, c.score, c.autocheck, c.auto_posted FROM clips c JOIN projects p ON "
+    for c in db.q("SELECT c.id, c.title, c.score, c.autocheck, c.auto_posted, c.cap, c.version FROM clips c JOIN projects p ON "
                   "p.id=c.project_id WHERE p.user_id=? AND c.autocheck IS NOT NULL ORDER BY c.id DESC LIMIT 8", (user_id,)):
         k = check_of(c) or {}
-        checks.append({"clip_id": c["id"], "title": c["title"], "score": c["score"], "ok": bool(k.get("ok")),
+        checks.append({"clip_id": c["id"], "title": c["title"], "score": c["score"], "ok": passed(c, cfg),
                        "confidence": k.get("confidence"), "problems": k.get("problems") or [], "screen": k.get("screen"),
                        "checked": k.get("checked"), "posted": bool(c["auto_posted"])})
     return {"settings": cfg, "on": on(cfg), "needs": needs, "youtube": bool(yt), "posted_today": posted_today(user_id),

@@ -93,8 +93,8 @@ function AlertsCard() {
   const showNtfy = useNtfy || (!bark && d.enabled && !d.bark_connected);
   const toggles = (
     <div className="flex flex-col gap-2">
-      <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me phone alerts for automatic posts and failed posts</Check>
-      <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else (clips ready to review, streams that failed, campaign reminders)</Check>
+      <Check checked={d.enabled} onChange={v => set({ phone_alerts: v ? '1' : '0' })}>Send me a phone alert when a clip is posted to YouTube or submitted to Content Rewards</Check>
+      <Check checked={d.all} disabled={!d.enabled} onChange={v => set({ phone_alerts_all: v ? '1' : '0' })}>Also send everything else, on the phone and the Mac (failed posts, clips ready to review, campaign reminders)</Check>
     </div>
   );
   return (
