@@ -236,3 +236,33 @@ def test_a_clip_that_passed_but_could_not_be_uploaded_is_not_deleted(client):
     assert triage.verdict(db.get_clip(cid), cfg)[0] == "wait"
     _checked(cid, GOOD, ("the AI thinks the hook or caption could mislead viewers",))
     assert triage.verdict(db.get_clip(cid), cfg)[0] == "remove"
+
+
+def test_one_alert_when_youtube_signs_out_and_the_clip_is_tried_again(client, monkeypatch):
+    import alerts
+    uid, cid = _setup(client)
+    client.put("/api/settings", json={"phone_alerts_all": "0"})
+    sent = []
+    monkeypatch.setattr(alerts, "push", lambda *a, **k: sent.append(a[1]))
+
+    def job(status, stage, msg):
+        db.update("clips", cid, auto_posted=time.time())
+        alerts.auto_post_result(db.x("INSERT INTO publishes(clip_id, user_id, platform, status, stage, message, created, mode) "
+                                     "VALUES(?,?,?,?,?,?,?,?)", (cid, uid, "youtube", status, stage, msg, time.time(), "auto_top")))
+    job("error", "auth", "YouTube token refresh failed (503): try later")          # YouTube's own trouble: not signed out
+    assert sent == [] and not db.get_settings(uid).get("posting_stopped")
+    for _ in range(2):
+        job("error", "auth", "YouTube token refresh failed (400): Token has been expired or revoked.")
+    assert len(sent) == 1 and "sign in to YouTube" in sent[0]
+    assert cid in [c["id"] for c in autopost.candidates(uid)]                      # nothing was uploaded: tried again...
+    _checked(cid, GOOD, ())
+    posted = []
+    monkeypatch.setattr(autopost, "post", lambda u, c, cfg: posted.append(c["id"]))
+    autopost.sweep()
+    assert not posted                                                              # ...but not straight away
+    autopost.sweep(now=time.time() + autopost.SIGNED_OUT_WAIT + 5)
+    assert posted == [cid]
+    job("error", "upload", "The connection failed during the upload")              # may be on YouTube: never again
+    assert cid not in [c["id"] for c in autopost.candidates(uid)]
+    job("done", "done", "Uploaded")
+    assert not db.get_settings(uid).get("posting_stopped") and len(sent) == 2

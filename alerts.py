@@ -208,6 +208,32 @@ def _post_alert(j, st):
     return wants_all(st) or (j["status"] == "done" and j["platform"] == "youtube")
 
 
+def signed_out(j):
+    """This post failed because YouTube no longer accepts ClipForge's sign-in (nothing was uploaded)."""
+    return (j["platform"] == "youtube" and j["status"] == "error" and j.get("stage") == "auth"
+            and bool(re.search(r"failed \(40[013]\)|connection expired|isn't connected", j.get("message") or "")))
+
+
+def posting_state(j):
+    """Remember whether YouTube posting works, and say so on the phone, at most once a day, when it has stopped: the
+    one alert besides posts and submissions (Lachie, 2026-12-22), because only you can sign in again."""
+    import time
+    now = time.time()
+    if j["platform"] == "youtube" and j["status"] == "done":
+        for k in ("posting_stopped", "posting_stopped_told"):
+            db.set_setting(j["user_id"], k, "")
+    if not signed_out(j):
+        return
+    st = db.get_settings(j["user_id"])
+    db.set_setting(j["user_id"], "posting_stopped", str(now))
+    if now - float(st.get("posting_stopped_told") or 0) < 86400:
+        return
+    db.set_setting(j["user_id"], "posting_stopped_told", str(now))
+    push(j["user_id"], "Posting has stopped: sign in to YouTube", "YouTube signed ClipForge out, so no clips can go up. On "
+         "your Mac, open ClipForge > Publishing and connect YouTube again. Waiting clips then post by themselves.",
+         tags=["warning"], priority=4, st=st, force=True)
+
+
 def submitted(sub_id):
     """A campaign clip was marked submitted (by Claude or by you): the alert says so, once it has really happened."""
     import campaigns
@@ -226,6 +252,7 @@ def auto_post_result(job_id):
              (job_id,), one=True)
     if not j or j.get("mode") not in ("auto", "auto_top", "scheduled") or j["status"] not in ("done", "error"):
         return
+    posting_state(j)
     if j["mode"] == "auto_top":
         return top_post_result(j)
     if j["mode"] == "scheduled":

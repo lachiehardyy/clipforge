@@ -48,6 +48,7 @@ CHECK_V = 3                  # bump when the check changes so old results are re
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
+SIGNED_OUT_WAIT = 3600       # YouTube signed ClipForge out: try one post an hour until you have signed in again
 UNSURE = "the AI is only "
 _lock = threading.Lock()
 _running = threading.Event()
@@ -111,9 +112,10 @@ def candidates(user_id, cfg=None, now=None):
             continue
         if publishing.duplicate(c["id"], "youtube"):
             continue
-        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') LIMIT 1",
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') "
+                "AND NOT (status='error' AND COALESCE(stage,'')='auth') LIMIT 1",
                 (c["id"],), one=True):
-            continue          # it failed or was cancelled before: left for you
+            continue          # it failed or was cancelled before: left for you (failing to sign in uploads nothing: tried again)
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "youtube")[0]:
             continue
@@ -434,7 +436,8 @@ def sweep(now=None):
             continue
         ready = [c for c in cands if passed(c, cfg)]
         if ready and posted_today(u["id"], now) < int(_num(cfg, "top_daily_max", 1, 50)) \
-                and now - _last_post(u["id"]) >= MIN_GAP:
+                and now - _last_post(u["id"]) >= MIN_GAP \
+                and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
             post(u["id"], ready[0], cfg)
             return
         todo = [c for c in cands if check_of(c) is None or

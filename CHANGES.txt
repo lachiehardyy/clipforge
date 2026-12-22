@@ -6,7 +6,7 @@
 - A clip caught live keeps its recording for up to 2 days while it waits, so its hook can still be changed. Older live clips whose recording is already gone are deleted if their hook failed the check.
 - If you had "How sure the AI must be" at 90%, it's now 80%. The AI scores in steps of about 10, so 90% let through almost nothing but a perfect score.
 - Clips already posted to YouTube no longer show as waiting.
-- Alerts: your phone only hears about a clip that was posted to YouTube, or submitted to Content Rewards (sent once it's really submitted). Everything else, including failed posts, stays in ClipForge's own notifications. To get the rest back, tick "Also send everything else" on the Publishing page.
+- Alerts: your phone only hears about a clip that was posted to YouTube, or submitted to Content Rewards (sent once it's really submitted). Everything else, including failed posts, stays in ClipForge's own notifications. The one exception: if YouTube signs ClipForge out and nothing can post, you get an alert (at most one a day) to sign in again, and the waiting clips post after that. To get the rest back, tick "Also send everything else" on the Publishing page.
 - You can switch the queue part off on the Publishing page ("Keep the Review Queue clear").
 
 2026-12-21 01 - Top clips post to YouTube by themselves again.
