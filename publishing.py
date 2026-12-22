@@ -22,6 +22,7 @@ import publish
 
 MODES = ("manual_review", "campaign_auto", "full_manual")
 ACTIVE = ("queued", "uploading", "processing", "retrying", "done")
+AUTO_MODES = ("auto", "auto_top", "auto_tt", "scheduled")     # posts ClipForge makes by itself
 MIN_AUTO_OUTCOMES = 30
 INSTAGRAM_NOTE = ("Instagram isn't connected: its official API needs a Business or Creator account linked to a Facebook "
                   "app, and the video at a public web address. Export the clip and post it in the Instagram app, then "
@@ -97,8 +98,12 @@ def finished(jid, when=None):
 def retry_sweep(now=None):
     """Start the jobs whose retry time has come (called every minute by the monitor)."""
     import gambling
+    import posttimes
     now = now or time.time()
     for r in db.q("SELECT * FROM publishes WHERE status='retrying' AND next_try IS NOT NULL AND next_try<=?", (now,)):
+        if r["mode"] in AUTO_MODES and not posttimes.may_start(db.get_settings(r["user_id"]), now, posttimes.LAST_TIKTOK) \
+                and not db.q("SELECT 1 FROM scheduled_posts WHERE job_id=? AND manual=1", (r["id"],), one=True):
+            continue                  # waits for your next posting time, unless you chose this post's time yourself
         clip = db.get_clip(r["clip_id"])
         if not clip or not clip.get("file"):
             db.update("publishes", r["id"], status="error", message="The clip file is gone, so it can't be posted.")
@@ -233,9 +238,13 @@ def _midnight(now):
 
 
 def slots(st, now=None):
-    """Today's posting times (epoch seconds), evenly spread: the first at the start of the window."""
+    """Today's posting times (epoch seconds), evenly spread: the first at the start of the window. With posting times
+    switched on (posttimes.py), they're spread over today's chosen hours instead."""
+    import posttimes
     now = now or time.time()
     n = daily_target(st)
+    if posttimes.on(st):
+        return posttimes.slots(st, now, n)
     a, b = window(st)
     base = _midnight(now)
     step = (b - a) * 3600 / n
@@ -258,8 +267,10 @@ def schedule_state(user_id, st=None, now=None):
     """Where today's plan stands, in plain words, for the Publishing page."""
     st = st or db.get_settings(user_id)
     now = now or time.time()
-    target = daily_target(st)
+    import posttimes
     sl = slots(st, now)
+    target = len(sl)                     # your posting times can hold fewer than daily_posts
+    first = posttimes.clock(posttimes.next_start(st, _midnight(now) + 86400 - 1)) if posttimes.on(st) else f"{window(st)[0]}:00"
     done = posted_today(user_id, now)
     due = sum(1 for t in sl if t <= now)
     ready = len({c["id"] for c, _ in auto_candidates(user_id, st, now)}) if mode(st) == "campaign_auto" else 0
@@ -273,7 +284,7 @@ def schedule_state(user_id, st=None, now=None):
         note = ("Automatic posting is waiting on the checks marked ✗ above, so nothing will be posted yet. "
                 "Until they all pass, ClipForge posts 0 a day, not your target.")
     elif done >= target:
-        note = f"Today's target is reached ({done} of {target}). The next posts go out tomorrow from {window(st)[0]}:00."
+        note = f"Today's target is reached ({done} of {target}). The next posts go out from {first}{'' if posttimes.on(st) else ' tomorrow'}."
     elif ready == 0:
         note = (f"No clips pass every check right now, so the next slot will be skipped until one does. "
                 f"ClipForge never lowers the bar to reach {target} a day.")
@@ -282,7 +293,7 @@ def schedule_state(user_id, st=None, now=None):
                 f"to go today. Expect fewer than {target} unless more good clips come in from your campaigns.")
     else:
         note = f"On track: {ready} clips ready for the {target - done} slots left today."
-    return {"target": target, "window": list(window(st)), "slots": sl, "posted_today": done, "ready_now": ready,
+    return {"target": target, "post_times": posttimes.on(st), "window": list(window(st)), "slots": sl, "posted_today": done, "ready_now": ready,
             "next_post": nxt, "note": note}
 
 
@@ -296,10 +307,11 @@ def auto_sweep(notify=None, now=None):
     allowed on. Uses your privacy defaults (private / only me unless you chose otherwise). The phone alert goes out
     when each upload finishes (alerts.auto_post_result)."""
     import gambling
+    import posttimes
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
-        if mode(st) != "campaign_auto":
+        if mode(st) != "campaign_auto" or not posttimes.may_start(st, now):
             continue
         jobs = _auto_jobs_today(u["id"], now)
         done = len(jobs)

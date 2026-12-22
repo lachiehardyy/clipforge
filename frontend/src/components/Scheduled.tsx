@@ -7,7 +7,7 @@ import { api } from '../services/api';
 import { heat } from '../services/format';
 
 type Item = { id: number; clip_id: number; title: string; score: number | null; version: number; has_thumb: boolean; at: number; privacy: string; status: 'waiting' | 'posting' | 'posted' | 'failed' | 'skipped'; message: string | null; url: string | null; late: boolean; manual: boolean; why: string | null; replaces: string | null };
-export type SchedState = { items: Item[]; window: [number, number]; per_day: number; mode: string; youtube: boolean; waiting: number; approved_on: boolean; privacy: string };
+export type SchedState = { items: Item[]; window: [number, number]; per_day: number; post_times: boolean; mode: string; youtube: boolean; waiting: number; approved_on: boolean; privacy: string };
 type Plan = { times: { clip_id: number; title: string; score: number | null; at: number }[]; skipped: { clip_id: number; title: string; why: string }[] };
 
 const hour = (h: number) => h === 0 || h === 24 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} am` : `${h - 12} pm`;
@@ -43,7 +43,7 @@ export function ScheduleModal({ ids, onClose, onDone }: { ids: number[]; onClose
   return (
     <Modal title={`Schedule ${ids.length} clip${ids.length === 1 ? '' : 's'} to YouTube Shorts`} onClose={onClose}>
       {err ? <p className="text-sm text-red-300">{err}</p> : !plan ? <Loading /> : <div className="flex flex-col gap-4">
-        {info && <Muted>Each clip gets its own time from your posting plan: {info.per_day} a day, evenly spread from {hour(info.window[0])} to {hour(info.window[1])} (change them on the Publishing page, the same times Campaign automation uses). When today’s times are used up, the rest go tomorrow. Your phone gets a Bark alert as each one goes up.</Muted>}
+        {info && <Muted>Each clip gets its own time from your posting plan: {info.per_day} a day, {info.post_times ? 'shared over your posting times' : `evenly spread from ${hour(info.window[0])} to ${hour(info.window[1])}`} (change them on the Publishing page, the same times Campaign automation uses). When today’s times are used up, the rest go tomorrow. Your phone gets a Bark alert as each one goes up.</Muted>}
         {info && !info.youtube && <p className="text-sm text-amber-300">YouTube isn’t connected yet. Connect it on the Publishing page first.</p>}
         {plan.times.length > 0 && <ol className="flex max-h-[340px] flex-col divide-y divide-ink-800 overflow-y-auto rounded-xl border border-ink-700">{plan.times.map(t => (
           <li key={t.clip_id} className="flex items-center gap-3 px-3 py-2">
@@ -95,11 +95,11 @@ function Hours({ d, save }: { d: SchedState; save: (b: Record<string, string>) =
   return (
     <div className="flex flex-wrap items-end gap-3">
       <Field label="Clips to post a day" className="w-[140px]"><Input type="number" min={1} max={24} value={f.daily_posts} onChange={e => setF({ ...f, daily_posts: e.target.value })} /></Field>
-      <Field label="Post from" className="w-[130px]"><Select value={f.post_from} onChange={e => setF({ ...f, post_from: e.target.value })} options={HOURS.slice(0, 24)} /></Field>
-      <Field label="Post until" className="w-[130px]"><Select value={f.post_until} onChange={e => setF({ ...f, post_until: e.target.value })} options={HOURS.slice(1)} /></Field>
+      {!d.post_times && <><Field label="Post from" className="w-[130px]"><Select value={f.post_from} onChange={e => setF({ ...f, post_from: e.target.value })} options={HOURS.slice(0, 24)} /></Field>
+      <Field label="Post until" className="w-[130px]"><Select value={f.post_until} onChange={e => setF({ ...f, post_until: e.target.value })} options={HOURS.slice(1)} /></Field></>}
       <Button onClick={() => { if (+f.post_until <= +f.post_from) { toast('“Post until” must be later than “Post from”.', true); return; } save(f); }}>Save times</Button>
       <Field label="Visibility for approved clips" className="w-[200px]"><Select value={d.privacy} onChange={e => save({ sched_privacy: e.target.value })} options={PRIV} /></Field>
-      <Muted className="w-full">These are the same posting times as Campaign automation. New times apply to clips you schedule from now on; clips already scheduled keep theirs.</Muted>
+      <Muted className="w-full">{d.post_times ? 'Clips go up in the posting times you picked above. ' : ''}These are the same posting times as Campaign automation. New times apply to clips you schedule from now on; clips already scheduled keep theirs.</Muted>
     </div>
   );
 }
@@ -163,7 +163,7 @@ export function ScheduledPosts({ settings, hideEmpty, refresh }: { settings?: bo
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-700 px-4 py-3">
         <CalendarClock className="size-4 text-brand-300" /><h3 className="flex-1 font-semibold text-white">Scheduled for YouTube Shorts</h3>
         <Chip tone={d.waiting ? 'brand' : undefined}>{d.waiting} waiting</Chip>
-        <span className="text-[12.5px] text-zinc-500">{d.per_day} a day, {hour(d.window[0])} to {hour(d.window[1])}</span>
+        <span className="text-[12.5px] text-zinc-500">{d.per_day} a day, {d.post_times ? 'in your posting times' : `${hour(d.window[0])} to ${hour(d.window[1])}`}</span>
       </div>
       {settings && <div className="flex flex-col gap-3 border-b border-ink-700 px-4 py-3">
         <Check checked={d.approved_on} onChange={v => set({ sched_approved: v ? '1' : '0' })}>Post approved clips by themselves: every clip you approve gets the next free time and goes up on YouTube Shorts, with a Bark alert</Check>

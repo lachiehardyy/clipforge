@@ -11,6 +11,8 @@ counts as approving it. They still never go up with gambling in them (gambling.p
 only during your posting hours: if your Mac was asleep at a clip's time, it goes up at the next chance inside the
 hours. Your phone gets an alert for each one (alerts.scheduled_post_result).
 
+With posting times on (posttimes.py), the times come from those hours of the week instead of post_from to post_until.
+
 Approving a clip schedules it too (Settings: sched_approved, on by default, "Post approved clips by themselves"
 on the Publishing page). Clips approved in the last week that aren't on YouTube yet are picked up the first time.
 A clip you take off the schedule is never put back by itself.
@@ -21,6 +23,7 @@ import json
 import time
 
 import db
+import posttimes
 
 MODE = "scheduled"            # publishes.mode for these posts
 LEAD = 120                    # a time must be at least this far away (seconds) to be handed out
@@ -282,7 +285,7 @@ def post_now(user_id, sid):
     if c.get("decision") != "approved":
         import rules
         rules.record_feedback(c, user_id, "approved", "Posted from the schedule")
-    db.update("scheduled_posts", sid, status="posting", job_id=jid, posted=time.time(), message="Uploading…")
+    db.update("scheduled_posts", sid, status="posting", manual=1, job_id=jid, posted=time.time(), message="Uploading…")
     return jid
 
 
@@ -297,6 +300,8 @@ def cancel(user_id, sid):
 
 def _in_hours(st, now):
     import publishing
+    if posttimes.on(st):
+        return posttimes.may_start(st, now)
     a, b = publishing.window(st)
     lt = time.localtime(now)
     h = lt.tm_hour + lt.tm_min / 60
@@ -325,6 +330,7 @@ def sweep(now=None):
         except Exception:
             import traceback
             traceback.print_exc()
+        retime(u["user_id"], db.get_settings(u["user_id"]), now)
     for u in db.q("SELECT DISTINCT user_id FROM scheduled_posts WHERE status='waiting' AND at<=?", (now,)):
         uid = u["user_id"]
         st = db.get_settings(uid)
@@ -383,6 +389,19 @@ def job_finished(job):
     return db.q("SELECT * FROM scheduled_posts WHERE id=?", (r["id"],), one=True)
 
 
+def retime(user_id, st, now):
+    """Waiting clips whose time isn't one of your posting times (it was given out before they were switched on or
+    changed) get the next free one. Times you set by hand stay, and so do redos, which wait for the old post to go."""
+    if not posttimes.on(st):
+        return
+    rows = [r for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND COALESCE(manual,0)=0 "
+                            "AND replaces_url IS NULL ORDER BY at, id", (user_id,)) if not posttimes.inside(st, r["at"])]
+    if not rows:
+        return
+    for r, t in zip(rows, _free(st, _taken(user_id), now, len(rows))):
+        db.update("scheduled_posts", r["id"], at=t)
+
+
 def left_today(user_id, now=None):
     import publishing
     now = now or time.time()
@@ -391,7 +410,7 @@ def left_today(user_id, now=None):
     return (r or {}).get("n") or 0
 
 
-def _why_waiting(r, now, hours, gap_left):
+def _why_waiting(r, now, hours, gap_left, st):
     """For a clip whose time has come but that hasn't gone up yet: why, in plain words."""
     if r["status"] != "waiting":
         return None
@@ -404,7 +423,7 @@ def _why_waiting(r, now, hours, gap_left):
     if r["at"] > now:
         return None
     if not hours and not r.get("manual"):
-        return "Waiting for your posting hours"
+        return "Waiting for your next posting time" if posttimes.on(st) else "Waiting for your posting hours"
     if gap_left > 0:
         return f"Next in about {max(1, int(gap_left // 60) + 1)} min (posts stay 15 min apart)"
     return "Going up within a minute"
@@ -433,9 +452,9 @@ def listing(user_id, now=None):
                       "privacy": r["privacy"], "status": r["status"], "message": msg, "url": r["url"],
                       "late": r["status"] == "waiting" and r["at"] < now - 120, "manual": bool(r.get("manual")),
                       "replaces": r.get("replaces_url"),
-                      "why": _why_waiting(r, now, hours, gap_left)})
+                      "why": _why_waiting(r, now, hours, gap_left, st)})
     a, b = publishing.window(st)
-    return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "approved_on": approved_on(st),
+    return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "post_times": posttimes.on(st), "approved_on": approved_on(st),
             "privacy": privacy_of(st),
             "mode": publishing.mode(st), "youtube": bool(db.get_connection(user_id, "youtube")),
             "waiting": sum(1 for i in items if i["status"] == "waiting")}

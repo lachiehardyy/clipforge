@@ -235,6 +235,15 @@ def _m26_resume():
          "AND NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id=projects.id)", (time.time() - 3 * 86400,))
 
 
+def _m27_post_times():
+    """Lachie, 2026-12-22: everything posts only in the channel's recommended times. On for accounts that exist now."""
+    import json
+    import posttimes
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], "post_times", json.dumps(posttimes.RECOMMENDED))
+        db.set_setting(u["id"], "post_times_on", "1")
+
+
 def _m28_gambling():
     """Gambling is never posted (gambling.py): what the vision AI saw is kept per clip. Automatic posting that was switched
     off to wait for this carries on with the clips it had when you switch it back on (app.put_settings)."""
@@ -267,6 +276,7 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (24, "add a streamer by name: their channels belong together", _m24_person),
               (25, "find trending streamers and follow them", _m25_rising),
               (26, "recordings interrupted by an update start again", _m26_resume),
+              (27, "post only in the channel's recommended times", _m27_post_times),
               (28, "gambling is never posted", _m28_gambling)]
 
 
