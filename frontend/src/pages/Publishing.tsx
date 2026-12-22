@@ -195,6 +195,57 @@ function ConnCard({ c, s, reload }: { c: Connection; s: Settings; reload: () => 
   );
 }
 
+type Tt = { connected: boolean; account: string | null; problem: string | null; auto: boolean; last_day: number; max_day: number; key_page: string; channels_page: string; choose?: { id: string; name: string }[] };
+
+/** TikTok through Buffer's free plan: no TikTok developer app. The old way (your own app) is tucked away below. */
+function TikTokCard({ c, s, reload }: { c: Connection; s: Settings; reload: () => void }) {
+  const toast = useToast();
+  const d = useData(() => api<Tt>('/api/tiktok-buffer'), [], false);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [choose, setChoose] = useState<{ id: string; name: string }[]>([]);
+  if (!d.data) return <Card><Loading /></Card>;
+  const t = d.data;
+  const connect = async (channel?: string) => {
+    setBusy(true);
+    try {
+      const r = await api<Tt>('/api/tiktok-buffer', { method: 'POST', body: { key: key.trim(), channel } });
+      setChoose(r.choose || []);
+      if (!r.choose) { setKey(''); toast('TikTok is connected'); reload(); }
+      d.reload();
+    } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); }
+  };
+  const own = c.connected && !t.connected;
+  const link = 'font-semibold text-brand-300', b = 'text-white';
+  return (
+    <Card className="flex flex-col gap-3">
+      <div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">TikTok</h2>{t.problem ? <Chip tone="bad">Needs you</Chip> : c.connected ? <Chip tone="ok">Connected as {c.account}</Chip> : <Chip>Not connected</Chip>}</div>
+      {t.problem && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">{t.problem} <a className={link} href={t.channels_page} target="_blank" rel="noopener">Open Buffer</a></div>}
+      {t.connected && <>
+        <Check checked={t.auto} onChange={async v => { try { await api('/api/settings', { method: 'PUT', body: { tt_auto: v ? '1' : '0' } }); d.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>Post to TikTok by itself: every clip ClipForge puts on YouTube goes to TikTok too</Check>
+        <Muted>{t.last_day} posted in the last 24 hours (TikTok allows {t.max_day}). Posts are public. Clips from a campaign get TikTok’s “Paid partnership” label, which TikTok requires for paid clips.</Muted>
+      </>}
+      {!t.connected && !own && <>
+        <Muted>Free, and you don’t need a TikTok developer app. Buffer is a posting service TikTok has approved: it holds the TikTok sign-in, and ClipForge hands it your clips.</Muted>
+        <ol className="flex list-decimal flex-col gap-2 pl-5 text-[13.5px] text-zinc-300">
+          <li>Open <a className={link} href="https://buffer.com" target="_blank" rel="noopener">buffer.com</a> and sign up. Stay on the <strong className={b}>Free</strong> plan.</li>
+          <li>Open <a className={link} href={t.channels_page} target="_blank" rel="noopener">Buffer’s channels page</a>, pick <strong className={b}>TikTok</strong>, sign in to your TikTok and allow it.</li>
+          <li>Open <a className={link} href={t.key_page} target="_blank" rel="noopener">Buffer’s API page</a>, make a new key with <strong className={b}>every box ticked</strong>, and copy it.</li>
+          <li>Paste the key here and press <strong className={b}>Connect</strong>.</li>
+        </ol>
+      </>}
+      {(!t.connected || t.problem) && !own && <div className="flex gap-2">
+        <Input className="flex-1" type="password" autoComplete="off" placeholder={t.connected ? 'Only if you made a new Buffer key' : 'Buffer key'} value={key} onChange={e => setKey(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && key.trim()) connect(); }} />
+        <Button variant="primary" busy={busy} disabled={!t.connected && !key.trim()} onClick={() => connect()}>{t.connected ? 'Check again' : 'Connect'}</Button>
+      </div>}
+      {choose.length > 0 && <div className="flex flex-wrap items-center gap-2 text-[13px] text-zinc-300">Which TikTok account?{choose.map(x => <Button key={x.id} size="sm" disabled={busy} onClick={() => connect(x.id)}>{x.name}</Button>)}</div>}
+      {t.connected && <div><Button variant="danger" onClick={async () => { if (!confirm('Disconnect TikTok?')) return; await api('/api/connections/tiktok', { method: 'DELETE' }); d.reload(); reload(); }}>Disconnect</Button></div>}
+      {!t.connected && <Collapse title="Use your own TikTok developer app instead (hard)" open={own}><ConnCard c={c} s={s} reload={() => { d.reload(); reload(); }} /></Collapse>}
+      <Collapse title="Is this private?"><Muted>The key is stored encrypted on this Mac and only ever sent to Buffer. Buffer gets the clips you post and their captions. You can delete the key in Buffer at any time.</Muted></Collapse>
+    </Card>
+  );
+}
+
 export default function Publishing() {
   const toast = useToast();
   const loc = useLocation();
@@ -210,8 +261,9 @@ export default function Publishing() {
   const reload = () => { conns.reload(); s.reload(); };
   return (
     <>
-      <PageHeader title="Publishing" sub="Connect your own accounts through each platform’s official API, and see everything ClipForge has published. Nothing is posted without your approval, except top clips if you switch that on below. Your keys and sign-ins stay on this Mac, encrypted." />
-      <div className="mb-8 grid gap-4 lg:grid-cols-2">{conns.data.map(c => <ConnCard key={c.platform} c={c} s={s.data!} reload={reload} />)}
+      <PageHeader title="Publishing" sub="Connect your own accounts, and see everything ClipForge has published. Nothing is posted without your approval, except top clips if you switch that on below. Your keys and sign-ins stay on this Mac, encrypted." />
+      <div className="mb-8 grid gap-4 lg:grid-cols-2">{conns.data.filter(c => c.platform !== 'tiktok').map(c => <ConnCard key={c.platform} c={c} s={s.data!} reload={reload} />)}
+        <TikTokCard c={conns.data.find(c => c.platform === 'tiktok')!} s={s.data} reload={reload} />
         <Card className="flex flex-col gap-2"><div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">Instagram Reels</h2><Chip>Post by hand</Chip></div>
           <Muted>Instagram’s official Content Publishing API needs a Business or Creator account linked to a Facebook Page, a Meta app, and the video at a public web address, which an app running on your Mac doesn’t have. So ClipForge doesn’t upload to Instagram: export the clip, post it in Instagram, then press “I posted it” in the Publish window to keep track.</Muted></Card>
       </div>
@@ -225,7 +277,7 @@ export default function Publishing() {
           <div key={p.id} className="flex flex-wrap items-center gap-3 py-2.5 text-[13px]">
             <Chip tone={p.status === 'done' ? 'ok' : p.status === 'error' ? 'bad' : p.status === 'cancelled' ? undefined : 'warn'}>{PLAT[p.platform] || p.platform}</Chip>
             <a href={'#/clip/' + p.clip_id} className="min-w-0 flex-1 truncate text-zinc-100 hover:text-brand-300">{p.title || 'Clip ' + p.clip_id}</a>
-            {p.mode === 'auto' && <Chip tone="brand">automatic</Chip>}{p.mode === 'scheduled' && <Chip tone="brand">scheduled</Chip>}{p.mode === 'by_hand' && <Chip>by hand</Chip>}
+            {p.mode === 'auto' && <Chip tone="brand">automatic</Chip>}{p.mode === 'auto_tt' && <Chip tone="brand">automatic</Chip>}{p.mode === 'scheduled' && <Chip tone="brand">scheduled</Chip>}{p.mode === 'by_hand' && <Chip>by hand</Chip>}
             <span className={p.status === 'error' ? 'text-red-300' : 'text-zinc-400'}>{p.message}</span>
             {(p.attempts ?? 0) > 1 && <span className="text-zinc-500">try {p.attempts} of {p.max_attempts}</span>}
             {p.url && <a className="text-brand-300" href={p.url} target="_blank" rel="noopener">Open post</a>}

@@ -31,6 +31,10 @@ class PublishError(Exception):
     pass
 
 
+class TryLater(Exception):
+    """The service is busy or out of reach for now, and nothing was posted: worth another try later."""
+
+
 def _err(r, what):
     try:
         j = r.json()
@@ -276,6 +280,14 @@ def run_publish(pub_id, user_id, platform, file_path, opts):
     try:
         settings = db.get_settings(user_id)
         db.update("publishes", pub_id, status="uploading", message="Signing in…", stage=stage)
+        import bufferpost
+        if platform == "tiktok" and bufferpost.connection(user_id):       # TikTok through Buffer, no developer app
+            def note(s, msg):
+                nonlocal stage
+                stage = s
+                db.update("publishes", pub_id, stage=s, message=msg)
+            bufferpost.run(pub_id, user_id, file_path, opts, note)
+            return
         token = fresh_token(platform, user_id, settings)
         stage = "upload"
         db.update("publishes", pub_id, message="Uploading…", stage=stage)
@@ -297,7 +309,7 @@ def run_publish(pub_id, user_id, platform, file_path, opts):
     except PublishError as e:
         db.update("publishes", pub_id, status="error", message=str(e), updated=time.time())
     except Exception as e:  # network errors etc.
-        retry = stage == "auth" and attempts < (row.get("max_attempts") or 3) and isinstance(e, (requests.ConnectionError, requests.Timeout))
+        retry = stage == "auth" and attempts < (row.get("max_attempts") or 3) and isinstance(e, (requests.ConnectionError, requests.Timeout, TryLater))
         if retry:
             wait = RETRY_WAIT[min(attempts - 1, len(RETRY_WAIT) - 1)]
             db.update("publishes", pub_id, status="retrying", next_try=time.time() + wait, updated=time.time(),

@@ -884,6 +884,11 @@ def tick():
     except Exception:
         traceback.print_exc()
     try:
+        import bufferpost
+        bufferpost.sweep()        # what went up on YouTube goes to TikTok too, when TikTok is connected through Buffer
+    except Exception:
+        traceback.print_exc()
+    try:
         import postplan
         postplan.sweep()          # clips you picked and scheduled go up at their times
     except Exception:

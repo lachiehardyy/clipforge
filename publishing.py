@@ -69,11 +69,17 @@ def _launch(jid, user_id, platform, clip, opts):
 
 def _run(jid, user_id, platform, path, opts):
     publish.run_publish(jid, user_id, platform, path, opts)
+    finished(jid)
+
+
+def finished(jid, when=None):
+    """Once a job is done or has failed: campaign tracking and alerts. `when`: the moment it really went up. A TikTok
+    post that Buffer is still working on comes back here later (bufferpost.check)."""
     try:                                       # a campaign clip that went up waits to be submitted to the campaign
-        j = db.q("SELECT clip_id, status, url FROM publishes WHERE id=?", (jid,), one=True)
+        j = db.q("SELECT clip_id, user_id, platform, status, url FROM publishes WHERE id=?", (jid,), one=True)
         if j and j["status"] == "done":
             import campaigns
-            campaigns.on_posted(user_id, j["clip_id"], platform, j["url"])
+            campaigns.on_posted(j["user_id"], j["clip_id"], j["platform"], j["url"], when)
     except Exception as e:
         print("campaign submission tracking failed:", e)
     try:
@@ -133,9 +139,11 @@ def auto_gates(user_id, st=None):
 
 def auto_candidates(user_id, st=None, now=None):
     """Clips that would be posted automatically right now, with the platform. Only if all account gates pass."""
+    import bufferpost
     import permissions
     import rules
     st = st or db.get_settings(user_id)
+    via_buffer = bool(bufferpost.connection(user_id))     # then TikTok gets every YouTube post by itself (bufferpost.sweep)
     if not all(g["ok"] for g in auto_gates(user_id, st)):
         return []
     now = now or time.time()
@@ -157,6 +165,8 @@ def auto_candidates(user_id, st=None, now=None):
             continue
         proj = db.get_project(c["project_id"])
         for plat in publish.PLATFORMS:
+            if plat == "tiktok" and via_buffer:
+                continue
             if not db.get_connection(user_id, plat) or duplicate(c["id"], plat):
                 continue
             if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' LIMIT 1",

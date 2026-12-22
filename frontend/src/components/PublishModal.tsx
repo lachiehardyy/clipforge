@@ -40,7 +40,7 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
       const tick = async () => {
         const rows = (await api<Publish[]>(`/api/clips/${clip.id}/publishes`)).slice(0, platforms.length);
         setResults(rows);
-        if (rows.every(p => ['done', 'error', 'retrying', 'cancelled'].includes(p.status))) { window.clearInterval(timer.current); setBusy(false); }
+        if (rows.every(p => ['done', 'error', 'retrying', 'cancelled', 'processing'].includes(p.status))) { window.clearInterval(timer.current); setBusy(false); }
       };
       await tick(); timer.current = window.setInterval(() => tick().catch(() => {}), 2000);
     } catch (ex) { const m = (ex as Error).message; if (/already/.test(m)) setDupe(true); setErr(m); setBusy(false); }
@@ -80,7 +80,7 @@ export default function PublishModal({ clip, cap, onClose }: { clip: Clip; cap: 
         {manualOnly && <div className="rounded-xl border border-ink-700 bg-ink-850 p-3 text-[13px] text-zinc-300">Publishing is set to <strong>full manual</strong>: ClipForge doesn’t upload anything. Post it yourself with the steps below. (Change this in Publishing → Mode.)</div>}
         {!manualOnly && <>
         {plat('youtube', 'YouTube Shorts', <><Field label="Visibility"><Select value={ytPriv} onChange={e => setYtPriv(e.target.value)} options={[['private', 'Private'], ['unlisted', 'Unlisted'], ['public', 'Public']]} /></Field><Muted>Until Google approves your API project, YouTube keeps API uploads private.</Muted></>)}
-        {plat('tiktok', 'TikTok', <><Field label="How"><Select value={ttMode} onChange={e => setTtMode(e.target.value)} options={[['direct', 'Post now'], ['draft', 'Send to my TikTok drafts']]} /></Field>
+        {plat('tiktok', 'TikTok', conns.tiktok?.via_buffer ? <Muted>Goes up through Buffer, public for everyone. TikTok allows 5 hashtags, so ClipForge keeps the 5 that matter most.</Muted> : <><Field label="How"><Select value={ttMode} onChange={e => setTtMode(e.target.value)} options={[['direct', 'Post now'], ['draft', 'Send to my TikTok drafts']]} /></Field>
           <Field label="Who can watch"><Select value={ttPriv} onChange={e => setTtPriv(e.target.value)} options={[['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']]} /></Field><Muted>Until TikTok approves your app, direct posts are limited to “Only me”.</Muted></>)}
         {needsApproval && <Check checked={approve} onChange={setApprove}>Approve this clip (manual review: only approved clips are uploaded)</Check>}
         {dupe && <Check checked={repost} onChange={setRepost}>Post it again anyway (a second copy)</Check>}
