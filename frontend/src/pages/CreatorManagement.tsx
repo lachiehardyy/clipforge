@@ -1,5 +1,6 @@
 import { Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { AddByName } from '../components/AddByName';
 import { creatorStatus, postsChip, StreamsList } from '../components/creators';
 import { ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Chip, Collapse, Empty, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Textarea } from '../components/ui';
@@ -77,13 +78,14 @@ export default function CreatorManagement() {
     <>
       <PageHeader title="Creator Management" sub="Add the creators you clip. ClipForge checks them, clips every new stream once, and sends the best clips to your Review Queue."
         right={<Button onClick={async () => { await api('/api/creators/scan', { method: 'POST' }); toast('Checking every active creator…'); }} disabled={!creators.data.some(c => c.status === 'active')}><RefreshCw className="size-4" />Check all now</Button>} />
+      <AddByName reload={reload} />
       <Card className="mb-6">
         <form className="flex flex-col gap-3" onSubmit={async e => {
           e.preventDefault(); setErr(''); setBusy(true);
           try { const r = await api<Creator>('/api/creators', { method: 'POST', body: { name, platform: plat } }); setName(''); toast(r.warning ? 'Added. ' + r.warning : 'Added. ClipForge is checking them now.'); reload(); }
           catch (ex) { setErr((ex as Error).message); } finally { setBusy(false); }
         }}>
-          <h2 className="font-semibold text-white">Add a creator</h2>
+          <h2 className="font-semibold text-white">Or add one channel by its link</h2>
           <div className="flex flex-wrap gap-3">
             <Input className="min-w-[260px] flex-1" value={name} maxLength={200} onChange={e => setName(e.target.value)} placeholder="Channel name or link, e.g. kick.com/name, twitch.tv/name, youtube.com/@name" aria-label="Creator name or link" />
             <Select className="w-44" value={plat} onChange={e => setPlat(e.target.value)} options={[['', 'Detect from link'], ['kick', 'Kick'], ['twitch', 'Twitch'], ['youtube', 'YouTube']]} aria-label="Platform" />

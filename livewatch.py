@@ -39,6 +39,7 @@ COVERED = 0.8              # a replay whose stream was watched live for 80% or m
 _checked = {}              # creator id -> last time we looked for a live stream
 _paused = set()            # creators you stopped watching: not restarted until they go offline
 _lock = threading.Lock()
+_start_lock = threading.Lock()
 DATA = None
 
 
@@ -323,7 +324,9 @@ def ensure(creator, st=None, force=False):
     st = st or db.get_settings(creator["user_id"])
     if not on(st) or creator.get("status") != "active" or not creator.get("auto", 1):
         return None
-    w = watching(creator["id"])
+    import monitor
+    mine = monitor.person_ids(creator["id"])     # live on Kick and Twitch at once: one of them is watched
+    w = next(filter(None, map(watching, mine)), None)
     if w:
         return w.id
     with _lock:
@@ -345,9 +348,9 @@ def ensure(creator, st=None, force=False):
         busy = sum(1 for x in live._sessions.values() if isinstance(x, Watch))
     if busy >= MAX_WATCHES:
         return None                              # their replay is clipped afterwards instead
-    if watching(creator["id"]):
-        return watching(creator["id"]).id
-    return start(creator, st)
+    with _start_lock:                            # two channels of one streamer checked at the same moment
+        w = next(filter(None, map(watching, mine)), None)
+        return w.id if w else start(creator, st)
 
 
 _polling = threading.Lock()
@@ -415,7 +418,9 @@ def replay_plan(stream, st):
     if not st0 or not dur:
         return None
     st1 = st0 + dur
-    rows = db.q("SELECT * FROM live_sessions WHERE creator_id=? AND kind='creator'", (stream["creator_id"],))
+    import monitor
+    ids = monitor.person_ids(stream["creator_id"])       # also when it was watched on another of their channels
+    rows = db.q(f"SELECT * FROM live_sessions WHERE creator_id IN ({','.join('?' * len(ids))}) AND kind='creator'", ids)
     hit = []
     for r in rows:
         w0 = r["created"]

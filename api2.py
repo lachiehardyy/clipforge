@@ -6,11 +6,12 @@ import time
 import traceback
 from datetime import datetime
 
-from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 import clip_profiles
 import db
+import finder
 import groups
 import keepawake
 import monitor
@@ -18,6 +19,7 @@ import queuerules
 import permissions
 import rules
 
+_adding = threading.Lock()
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -116,6 +118,57 @@ def register(app, current_user, clip_json, project_json, DATA, media):
     def _scan_bg(cid):
         threading.Thread(target=monitor.scan_creator, args=(cid, True), daemon=True).start()
 
+    def _existing(user, a):
+        """The creator you already have for this channel, or None."""
+        return db.q("SELECT * FROM creators WHERE user_id=? AND platform=? AND (LOWER(handle)=? OR (channel_id IS NOT NULL "
+                    "AND channel_id=?))", (user["id"], a["platform"], a["handle"].lower(), a.get("channel_id") or ""), one=True)
+
+    def _add_found(user, person, a, verified=1):
+        """Add one channel found by name. It gets the campaign, clip profile, watermark and instructions of the same
+        streamer's channels you already have. Next to a Kick or Twitch channel, only a YouTube channel's live streams
+        are clipped: its videos are mostly cut from the same streams."""
+        sib = db.q("SELECT * FROM creators WHERE user_id=? AND person=? ORDER BY campaign_id IS NULL, id",
+                   (user["id"], person))
+        like = sib[0] if sib else {}
+        track = "streams" if a["platform"] == "youtube" and any(c["platform"] != "youtube" for c in sib) else None
+        return db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, permission_note, "
+                    "auto, campaign_id, profile_id, watermark_id, instructions, verified, created, clip_profile, track, person) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (user["id"], a["name"][:80], a["platform"], a["handle"], a["url"], a.get("channel_id"), "active", 0, "", 1,
+                     like.get("campaign_id"), like.get("profile_id"), like.get("watermark_id"), like.get("instructions") or "",
+                     verified, time.time(), like.get("clip_profile"), track, person))
+
+    @app.post("/api/creators/by-name")
+    def add_by_name(body: dict = Body(...), user=Depends(current_user)):
+        """Just a streamer's name: find their Kick, Twitch and YouTube channels, add the ones that are surely theirs, and
+        return the rest for you to pick from (finder.py)."""
+        names = finder.split_names(str(body.get("name") or ""))
+        if len(names) != 1:
+            raise HTTPException(400, "Type one streamer's name.")
+        if re.search(r"\.(com|tv|be)(/|$)", names[0], re.I):
+            raise HTTPException(400, "That's a link. Paste it in the box below instead.")
+        got = finder.find(names[0])
+        person = finder.norm(got["name"])
+        added, already, maybe = [], [], []
+        with _adding:
+            fresh = []
+            for a in got["accounts"]:
+                have = _existing(user, a)
+                if have:
+                    if a["sure"] or a.get("quiet"):
+                        db.update("creators", have["id"], person=person)
+                    already.append(a)
+                else:
+                    (fresh if a["sure"] else maybe).append(a)
+            for a in fresh:                        # Kick and Twitch come before YouTube
+                cid = _add_found(user, person, a)
+                added.append(dict(a, id=cid))
+        for a in added:
+            _scan_bg(a["id"])
+        missing = [p for p in finder.PLATFORMS if p not in got["failed"] and not any(a["platform"] == p for a in got["accounts"])]
+        return {"name": got["name"], "person": person, "added": added, "already": already, "maybe": maybe,
+                "missing": missing, "failed": [p for p in got["failed"] if not any(a["platform"] == p for a in got["accounts"])]}
+
     @app.post("/api/creators")
     async def add_creator(request: Request, user=Depends(current_user)):
         body = await request.json()
@@ -132,6 +185,12 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         if problem and problem[0] == "notfound":
             raise HTTPException(400, problem[1])
         info = info or {}
+        if body.get("person"):           # one of the channels "Add by name" found, which you picked yourself
+            cid = _add_found(user, str(body["person"])[:80], {
+                "platform": plat, "handle": handle, "url": url, "channel_id": info.get("channel_id"),
+                "name": info.get("name") or handle.lstrip("@")}, verified)
+            _scan_bg(cid)
+            return creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
         cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, "
                    "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created, clip_profile) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

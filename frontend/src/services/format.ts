@@ -1,4 +1,6 @@
 const TZ = 'Australia/Perth';
+/** 1234567 -> "1.2M" */
+export const compact = (n: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 const pad = (n: number) => String(n).padStart(2, '0');
 export function fmt(sec: number | null | undefined, precise = false) {
   const s0 = precise ? Math.round(Math.max(0, sec || 0) * 10) / 10 : Math.floor(Math.max(0, sec || 0));

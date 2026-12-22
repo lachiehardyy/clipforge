@@ -206,6 +206,12 @@ def _m23_fewer_alerts():
     db.x("UPDATE settings SET value='0' WHERE key='phone_alerts_all' AND value='1'")
 
 
+def _m24_person():
+    """Which channels belong to the same streamer (added by name), so a stream they broadcast on Kick, Twitch and
+    YouTube at once is clipped only once."""
+    _add_cols("creators", (("person", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -226,7 +232,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (20, "editing styles per creator type", _m20_edit_style),
               (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit),
               (22, "the AI posts or deletes every clip in the Review Queue", _m22_triage),
-              (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts)]
+              (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts),
+              (24, "add a streamer by name: their channels belong together", _m24_person)]
 
 
 def migrate():
