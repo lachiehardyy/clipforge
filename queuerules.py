@@ -8,7 +8,14 @@ Two rules, both about the score you see on the clip (the verdict made after the 
 Clips are checked as they are made (below-bar clips are never rendered), and the queue applies the same rules to what
 is already there, so older clips made before these rules hold back instead of flooding it. Clips held back are not
 deleted or rejected: they are still in the Library.
+
+A campaign about one chosen video (Campaigns > "One video") has its own, easier rules: there is only that video to clip,
+and it pays by views, so ClipForge makes as many clips from it as the campaign's own rules allow (Lachie, 2026-12-22).
+Settings: video_more, video_score, video_confidence, video_max (defaults in autopost.py). Campaigns that take clips from
+many streams, and clips without a campaign, keep the normal rules.
 """
+import time
+
 import db
 
 # still waiting for someone: not taken out by the AI (triage.py) and not already up on YouTube
@@ -19,11 +26,42 @@ EXCEPTIONAL = 90     # a clip this good may go past a stream's limit...
 EXTRA = 2            # ...but only this many past it
 
 
-def limits(st):
-    """-> (quality bar, clips per stream; 0 = no limit), from Settings."""
+def limits(st, project_id=None):
+    """-> (quality bar, clips per stream; 0 = no limit), from Settings. A project made from a one-video campaign's video
+    gets the easier ones."""
     import orchestrator
     cfg = orchestrator.config(st)
-    return int(round(cfg["quality_threshold"])), int(cfg["max_per_stream"])
+    bar, cap = int(round(cfg["quality_threshold"])), int(cfg["max_per_stream"])
+    if project_id and one_video(project_id, st):
+        return _easier(st, bar, cap)
+    return bar, cap
+
+
+def _easier(st, bar, cap):
+    import autopost
+    cfg = autopost.settings(st=st)
+    return min(bar, int(autopost.score_bar(cfg, True))), (max(cap, int(autopost.video_max(cfg))) if cap else 0)
+
+
+def video_projects(user_id, st=None):
+    """Ids of the projects made from the chosen video of a campaign that is still running (empty when switched off).
+    A video given to a campaign by hand counts too when the campaign follows no creators (a podcast campaign whose
+    approved videos are files, say): it's those videos or nothing."""
+    st = st if st is not None else db.get_settings(user_id)
+    if st.get("video_more") == "0":
+        return set()
+    today = time.strftime("%Y-%m-%d")
+    return {r["id"] for r in db.q(
+        "SELECT p.id FROM projects p JOIN campaigns k ON k.id=p.campaign_id WHERE p.user_id=? AND k.active=1 "
+        "AND (COALESCE(k.end_date,'')='' OR k.end_date>=?) AND ((COALESCE(k.video_url,'')<>'' "
+        "AND (p.id=k.video_project_id OR json_extract(p.options,'$.campaign_video')=1)) "
+        "OR (COALESCE(k.video_url,'')='' AND p.creator_id IS NULL AND p.stream_id IS NULL AND p.live_session IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM creators c WHERE c.campaign_id=k.id)))", (user_id, today))}
+
+
+def one_video(project_id, st=None):
+    p = db.q("SELECT user_id FROM projects WHERE id=? AND campaign_id IS NOT NULL", (project_id,), one=True)
+    return bool(p) and project_id in video_projects(p["user_id"], st)
 
 
 def over_cap(kept, score, cap):
@@ -41,7 +79,9 @@ def held_back(user_id, st=None):
     """-> set of clip ids that are waiting for review but don't belong in the queue: under the bar, or past their
     stream's limit. Clips you approved count towards the limit; clips you made yourself from a rejected moment always show."""
     import groups
-    bar, cap = limits(st if st is not None else db.get_settings(user_id))
+    st = st if st is not None else db.get_settings(user_id)
+    normal = limits(st)
+    easier, videos = _easier(st, *normal), video_projects(user_id, st)
     rows = db.q("SELECT c.id, c.project_id, c.score, c.decision, c.reasons FROM clips c JOIN projects p ON p.id=c.project_id "
                 "WHERE p.user_id=? AND (c.decision IS NULL OR c.decision='approved')", (user_id,))
     if not rows:
@@ -59,6 +99,7 @@ def held_back(user_id, st=None):
         for r in waiting:
             if r["score"] is None:          # not judged yet: decided once it is
                 continue
+            bar, cap = easier if r["project_id"] in videos else normal
             if r["score"] < bar or over_cap(kept, r["score"], cap):
                 hidden.add(r["id"])
             else:

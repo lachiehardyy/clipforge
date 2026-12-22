@@ -69,7 +69,7 @@ def verdict(c, cfg, now=None):
     bad = gambling.why(c)
     if bad:
         return "remove", f"Gambling: {bad}. ClipForge never posts gambling."
-    bar = int(autopost.score_bar(cfg))
+    bar = int(autopost.score_bar(cfg, autopost._video(c, cfg)))
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
     if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
@@ -122,6 +122,7 @@ def let_go(cid, why, now=None):
 def sweep(now=None):
     """Called every minute, just after autopost.sweep. Takes out what can't be posted, and starts at most one new hook,
     in the background, never at the same time as a caption check (they share the AI)."""
+    import queuerules
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -138,6 +139,8 @@ def sweep(now=None):
                 todo.append(c)
             elif c["id"] in can_post and autopost.check_of(c) is None:
                 unchecked = True
+        videos = queuerules.video_projects(u["id"], cfg)
+        todo.sort(key=lambda c: c["project_id"] not in videos)
         # first checks come first: they may pass as they are
         if todo and not unchecked and not _fixing and not autopost._running.is_set():
             autopost._running.set()
@@ -179,7 +182,8 @@ def _better(c, st, ask, write, seen):
     camp = (ctx or {}).get("campaign")
     tags = rules._hashtags(camp.get("hashtags")) if camp else []
     names, who = autopost.names_for(c, proj), autopost.who_for(c, proj)
-    bar = autopost.confidence_bar(autopost.settings(st=st))
+    cfg = autopost.settings(st=st)
+    bar = autopost.confidence_bar(cfg, autopost._video(c, cfg))
     old = json.loads(c.get("cap") or "null") or {}
     cap = write(c, _note(c, seen), ctx)
     if cap.get("writer") != "ai":
