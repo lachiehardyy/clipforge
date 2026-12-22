@@ -5,6 +5,7 @@ A clip goes up on its own only when ALL of these hold (otherwise it simply waits
   * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
     already on YouTube, and made in the last 7 days AND after automatic posting was switched on (top_auto_since), so
     nothing already sitting in ClipForge suddenly goes up,
+  * there's no gambling in it: not said, not on screen, not in the stream around it (gambling.py),
   * the caption check below is confident (top_auto_confidence, default 85 out of 100).
 
 The caption check ("is the AI sure the hook and caption are engaging and true to the clip?"):
@@ -54,6 +55,7 @@ CHECK_V = 4                  # 4: words read for mishearings and guessed he/she 
                              # bump when the check changes so old results are redone (2: names + Title Case fixed;
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
+PAUSE = 2 * 86400            # switched off for less than this and on again: the clips that were waiting still count
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
 SIGNED_OUT_WAIT = 3600       # YouTube signed ClipForge out: try one post an hour until you have signed in again
 UNSURE = "the AI is only "
@@ -100,6 +102,7 @@ def _len(c):
 
 def candidates(user_id, cfg=None, now=None):
     """Clips that may be posted (or checked) now, best first. Doesn't look at the caption check."""
+    import gambling
     import publishing
     import queuerules
     import rules
@@ -115,6 +118,8 @@ def candidates(user_id, cfg=None, now=None):
     hidden = queuerules.held_back(user_id)
     out = []
     for c in rows:
+        if gambling.why(c):
+            continue          # never posted; triage.py takes it out of the queue
         if c["id"] in hidden or _len(c) < MIN_LEN - 0.5 or rules.broken_rules(c):
             continue
         if publishing.duplicate(c["id"], "youtube"):
@@ -440,6 +445,7 @@ def body_for(c, cfg):
 def sweep(now=None):
     """Called every minute by the monitor. Posts at most one clip per sweep, and checks at most one clip at a time (in
     the background, the AI is slow). Posting needs no AI, so it never waits for a check or a hook being written."""
+    import gambling
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -450,6 +456,8 @@ def sweep(now=None):
         if not cands:
             continue
         ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
+        # the picture is checked for gambling in the background, best clip first; until then the clip waits
+        ready = [c for c in ready if gambling.may_post(c, st, now)]
         most = int(_num(cfg, "top_daily_max", 1, 50))
         if ready and posted_today(u["id"], now) < most and posttimes.may_start(st, now) \
                 and posttimes.room(st, now, most, _times_today(u["id"], now)) \

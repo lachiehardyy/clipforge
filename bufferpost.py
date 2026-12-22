@@ -372,6 +372,7 @@ def check(job, now=None):
 
 def candidates(user_id, conn, now=None):
     """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, oldest first."""
+    import gambling
     import rules
     now = now or time.time()
     out = []
@@ -385,6 +386,8 @@ def candidates(user_id, conn, now=None):
             continue
         c = db.get_clip(r["clip_id"], user_id)
         if not c or c.get("status") != "ready" or not c.get("file") or c.get("cleared") or c.get("decision") == "rejected":
+            continue
+        if gambling.why(c):
             continue
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "tiktok")[0]:

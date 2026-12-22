@@ -244,6 +244,14 @@ def _m27_post_times():
         db.set_setting(u["id"], "post_times_on", "1")
 
 
+def _m28_gambling():
+    """Gambling is never posted (gambling.py): what the vision AI saw is kept per clip. Automatic posting that was switched
+    off to wait for this carries on with the clips it had when you switch it back on (app.put_settings)."""
+    _add_cols("clips", (("gambling", "TEXT"),))
+    for r in db.q("SELECT user_id FROM settings WHERE key='top_auto' AND value<>'1'"):
+        db.set_setting(r["user_id"], "top_auto_paused", str(int(time.time())))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -268,7 +276,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (24, "add a streamer by name: their channels belong together", _m24_person),
               (25, "find trending streamers and follow them", _m25_rising),
               (26, "recordings interrupted by an update start again", _m26_resume),
-              (27, "post only in the channel's recommended times", _m27_post_times)]
+              (27, "post only in the channel's recommended times", _m27_post_times),
+              (28, "gambling is never posted", _m28_gambling)]
 
 
 def migrate():
