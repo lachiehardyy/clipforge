@@ -1,0 +1,164 @@
+"""Claude writes hooks through your own Claude plan (Claude Code on this Mac), with no API key: limits, sign-in, fallback.
+Uses a stand-in `claude` command, so nothing is sent anywhere."""
+import json
+import os
+import stat
+import sys
+import time
+
+import captions
+import claudeplan
+import localai
+import pytest
+
+T = ("Yo why you looking at me like that. Bro you smell like outside. I been outside all day bro, I just came from the "
+     "gym. Nah chat he really smell like outside. That's crazy bro I'm going home. Sit down sit down I'm playing.")
+KAI = {"name": "Kai Cenat", "handle": "kaicenat"}
+TITLE = "SPEED PULLED UP TO THE STREAM 😭 ft IShowSpeed"
+
+FAKE = """#!%s
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1:3] == ["auth", "status"]:
+    print(open(here + "/auth.json").read()); sys.exit()
+prompt = sys.stdin.read()
+with open(here + "/calls.jsonl", "a") as f:
+    f.write(json.dumps({"args": sys.argv[1:], "prompt": prompt, "cwd": os.listdir("."),
+                        "env": [k for k in os.environ if k.upper().startswith(("ANTHROPIC", "CLAUDE"))]}) + "\\n")
+if os.path.exists(here + "/slow"):
+    time.sleep(30)
+print("not json")
+print(open(here + "/reply.jsonl").read())
+"""
+
+
+def _reply(texts):
+    return {"what_happens": "Kai roasted Speed.", "options": [{"text": t, "kind": "funny"} for t in texts],
+            "top3": [1, 2, 3], "best": 1, "niche": "irl"}
+
+
+GOOD = _reply(["No way Kai said that to Speed 😭", "Speed almost left over this 😭", "Kai violated Speed 💀"])
+
+
+class Fake:
+    def __init__(self, d):
+        self.d = d
+        self.auth(loggedIn=True, authMethod="claude.ai", loginExpiresAt="2027-01-20T00:00:00.000Z")
+        self.says({"type": "result", "is_error": False, "result": "", "structured_output": GOOD})
+
+    def auth(self, **a):
+        (self.d / "auth.json").write_text(json.dumps(a))
+        claudeplan._signed.update(at=0.0, ok=False, expires=None)
+
+    def says(self, *lines):
+        (self.d / "reply.jsonl").write_text("\n".join(json.dumps(x) for x in lines))
+
+    def calls(self):
+        f = self.d / "calls.jsonl"
+        return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+
+@pytest.fixture()
+def fake(tmp_path, monkeypatch):
+    exe = tmp_path / "claude"
+    exe.write_text(FAKE % sys.executable)
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(claudeplan, "command", lambda: str(exe))
+    monkeypatch.setattr(localai, "DATA", tmp_path / "data")
+    monkeypatch.setattr(claudeplan, "_job", {"state": "", "message": "", "url": ""})
+    monkeypatch.setattr(localai, "ask", lambda *a, **k: _reply(["Speed was NOT ready for this 💀"]))
+    return Fake(tmp_path)
+
+
+def _write():
+    return captions.generate(T, "", "h", "writer", creator=KAI, source_title=TITLE, claude_key=claudeplan.PLAN)
+
+
+def test_the_plan_writes_the_hook_without_any_key_or_tools(fake, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-would-be-billed")
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    cap = _write()
+    assert cap["model"] == "claude" and cap["main"].startswith("No way Kai")
+    (c,) = fake.calls()
+    assert c["env"] == [] and c["cwd"] == []            # no key leaks in, and it runs in an empty folder
+    assert c["args"][c["args"].index("--tools") + 1] == "" and TITLE in c["prompt"]
+    assert claudeplan.used_today() == 1 and claudeplan.status()["expires"].startswith("2027")
+
+
+def test_an_answer_that_is_only_text_still_counts(fake):
+    fake.says({"type": "result", "is_error": False, "result": "```json\n" + json.dumps(GOOD) + "\n```"})
+    assert _write()["model"] == "claude"
+
+
+@pytest.mark.parametrize("auth", [{"loggedIn": False, "authMethod": "none"}, {"loggedIn": True, "authMethod": "api_key"}])
+def test_not_used_when_signed_out_or_signed_in_with_a_billed_key(fake, auth):
+    fake.auth(**auth)
+    assert _write()["model"] == "writer" and not fake.calls()
+
+
+def test_stops_near_the_limit_and_on_paid_credits(fake):
+    ok = {"type": "result", "is_error": False, "result": "", "structured_output": GOOD}
+    reset = time.time() + 7200
+
+    def limit(**i):
+        claudeplan._save(until=0, error="")
+        fake.says({"type": "rate_limit_event", "rate_limit_info": {"resetsAt": reset, **i}}, ok)
+        assert _write()["model"] == "claude"            # the answer that came with the warning is still used
+        return claudeplan.usable()
+    assert limit(status="allowed", utilization=0.5)
+    assert limit(status="allowed_warning", utilization=0.8)
+    assert not limit(status="allowed_warning", utilization=0.93)
+    assert abs(claudeplan.status()["until"] - reset) < 5
+    assert not limit(status="allowed", isUsingOverage=True) and "paid" in claudeplan.status()["error"]
+    n = len(fake.calls())
+    assert _write()["model"] == "writer" and len(fake.calls()) == n
+
+
+def test_limit_reached_keeps_the_long_pause(fake):
+    reset = time.time() + 7200
+    fake.says({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset}},
+              {"type": "result", "is_error": True, "result": "You've hit your session limit"})
+    assert _write()["model"] == "writer"
+    assert abs(claudeplan.status()["until"] - reset) < 5 and "limit" in claudeplan.status()["error"]
+
+
+def test_daily_share(fake):
+    claudeplan._save(day=claudeplan._today(), n=claudeplan.DAILY_MAX)
+    assert _write()["model"] == "writer" and not fake.calls()
+    claudeplan._save(day="2020-01-01")
+    assert _write()["model"] == "claude" and claudeplan.used_today() == 1
+
+
+def test_signed_out_slow_and_broken_answers_fall_back(fake, monkeypatch):
+    fake.says({"type": "result", "is_error": True, "api_error": "no_credential", "result": "Not logged in · Please run /login"})
+    assert _write()["model"] == "writer" and "Sign in again" in claudeplan.status()["error"]
+    claudeplan._save(until=0)
+    fake.says({"type": "result", "is_error": False, "result": "sorry, no"})
+    assert _write()["model"] == "writer" and not claudeplan.usable()
+    claudeplan._save(until=0)
+    (fake.d / "slow").touch()
+    t = time.time()
+    with pytest.raises(claudeplan.PlanError):
+        claudeplan.ask("x", {}, timeout=1)
+    assert time.time() - t < 10
+
+
+def test_hooks_that_do_not_fit_one_clip_do_not_pause_claude(fake):
+    fake.says({"type": "result", "is_error": False, "result": "", "structured_output": _reply(["Drake got arrested 💀"])})
+    assert _write()["model"] == "writer" and claudeplan.usable()
+
+
+def test_settings_page_routes(client, fake, monkeypatch):
+    import db
+    import pipeline
+    assert client.get("/api/ai/status").json()["claude"]["plan"]["on"] is False
+    monkeypatch.setattr(claudeplan, "_setup", lambda: claudeplan._job.update(state="done"))
+    assert client.post("/api/ai/claude-plan/setup").status_code == 200
+    p = client.get("/api/ai/status").json()["claude"]["plan"]
+    assert p["on"] and p["signed_in"]
+    uid = db.q("SELECT id FROM users ORDER BY id DESC LIMIT 1", one=True)["id"]
+    assert pipeline.claude_key_for({"user_id": uid}) == claudeplan.PLAN and pipeline.claude_ready({"user_id": uid})
+    claudeplan._save(until=time.time() + 600)
+    assert not pipeline.claude_ready({"user_id": uid})
+    client.put("/api/settings", json={"claude_plan": ""})
+    assert pipeline.claude_key_for({"user_id": uid}) == ""

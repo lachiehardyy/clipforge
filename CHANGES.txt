@@ -1,3 +1,10 @@
+2026-12-22 03 - Claude can write your hooks with the Claude plan you already have. No API key, no extra cost.
+- Settings → Local AI → "Best hook writer: Claude" → "Sign in with Claude". ClipForge installs Claude Code (Anthropic's own app) if it's missing and opens Claude's sign-in page. You press approve once. No Terminal.
+- ClipForge never sees your Claude sign-in. It asks Claude Code on your Mac to write the hook, caption and post title, and gets the text back.
+- It counts towards your plan's normal usage limit. So ClipForge asks at most 40 times a day, stops when 90% of the limit is used until it resets, and stops if Claude ever moves on to paid usage credits.
+- When Claude isn't available (limit reached, signed out, no internet), the built-in AI writes the hooks as before. Claude asks you to sign in again now and then; the Settings page shows about when.
+- The API key box is still there, under "Or pay per clip with an API key".
+
 2026-12-22 02 - A phone alert when Claude finds a good new Content Rewards campaign.
 - Once a day Claude looks through the new campaigns on Content Rewards in your Chrome. If there's one worth clipping, you get one alert, and tapping it opens the campaign. Nothing new and good means no alert. It never joins a campaign for you.
 

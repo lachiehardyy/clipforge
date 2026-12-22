@@ -226,9 +226,11 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         dm, dev = engine.default_model()
         jobs = db.q("SELECT j.kind, j.status, COUNT(*) AS n FROM jobs j JOIN projects p ON p.id=j.project_id "
                     "WHERE p.user_id=? GROUP BY j.kind, j.status", (user["id"],))
+        import claudeplan
         import claudewriter
         claude = {**claudewriter.status(), "key_set": bool(st.get("anthropic_api_key")),
-                  "enabled": st.get("claude_writer") != "off"}
+                  "enabled": st.get("claude_writer") != "off",
+                  "plan": {**claudeplan.status(), "on": st.get("claude_plan") == "on"}}
         return {"builtin": {**localai.status(), "enabled": st.get("builtin_ai") != "off"}, "claude": claude,
                 "ollama": ollama_status(), "recommended": RECOMMENDED, "system": system_info(),
                 "selected": {"text": st.get("ollama_model") or "", "vision": st.get("vision_model") or "",
@@ -260,6 +262,14 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         threading.Thread(target=run, daemon=True).start()
         return {"state": "running"}
 
+    @app.post("/api/ai/claude-plan/setup")
+    def claude_plan_setup(user=Depends(current_user)):
+        """Install Claude Code if it's missing, then open Anthropic's sign-in page. Runs in the background."""
+        import claudeplan
+        db.set_setting(user["id"], "claude_plan", "on")
+        db.set_setting(user["id"], "claude_writer", "")
+        return claudeplan.start_setup()
+
     @app.post("/api/ai/builtin/install")
     def builtin_install(user=Depends(current_user)):
         """Set up the built-in AI and download its two small models in the background (about 3.8 GB)."""
@@ -282,6 +292,10 @@ def register(app, current_user, clip_json, project_json, user_for_token, data_di
         if not model:
             raise HTTPException(400, "Pick a model to test.")
         t0 = time.time()
+        if model == "claude-plan":
+            import claudeplan
+            ok, msg, secs = await asyncio.to_thread(claudeplan.test)
+            return {"ok": True, "reply": msg, "seconds": secs} if ok else {"ok": False, "error": msg}
         if model == "claude":
             import claudewriter
             key = (str(request_body.get("key") or "").strip() or db.get_settings(user["id"]).get("anthropic_api_key") or "")

@@ -1107,16 +1107,29 @@ def creator_niche(creator_id, campaign=None):
 
 
 def claude_key_for(ctx):
-    """The Anthropic API key when Claude is set to write hooks, else ''."""
+    """How Claude is set to write hooks: claudeplan.PLAN (your Claude plan), an Anthropic API key, or '' when it isn't."""
     try:
         uid = (ctx or {}).get("user_id")
         if not uid:
             first = db.q("SELECT id FROM users ORDER BY id LIMIT 1", one=True)
             uid = first and first["id"]
         st = db.get_settings(uid) if uid else {}
-        return (st.get("anthropic_api_key") or "").strip() if st.get("claude_writer") != "off" else ""
+        if st.get("claude_writer") == "off":
+            return ""
+        if st.get("claude_plan") == "on":
+            import claudeplan
+            return claudeplan.PLAN
+        return (st.get("anthropic_api_key") or "").strip()
     except Exception:
         return ""
+
+
+def claude_ready(ctx):
+    """Claude is set up and can write right now (signed in, not paused, not at its daily share)."""
+    import claudeplan
+    import claudewriter
+    key = claude_key_for(ctx)
+    return bool(key) and (claudeplan if key == claudeplan.PLAN else claudewriter).usable()
 
 
 def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note=""):
@@ -1557,7 +1570,7 @@ def refresh_review_hooks(render_ids=()):
             return
         st = db.get_settings(first["id"])
         host, model = localai.pick(st, "writer")
-        want = _hooks_want(host, model, bool(claude_key_for({"user_id": first["id"]})))
+        want = _hooks_want(host, model, claude_ready({"user_id": first["id"]}))
         have = str(st.get("hooks_version") or "")
         if have in _best_hooks(want):
             for cid in render_ids:          # hooks are up to date: just render what was handed over
@@ -1590,6 +1603,10 @@ def refresh_review_hooks(render_ids=()):
                     continue
                 ctx = rules.context_for_project(p)
                 h, m = localai.pick(db.get_settings(p["user_id"]), "writer")
+                if want.endswith(":claude") and c["id"] not in render_ids and c["status"] == "ready" \
+                        and _hooks_done(c, _hooks_want(h, m)) and not claude_ready(ctx):
+                    all_done = False        # Claude has stopped for now: no point remaking it with the same writer as before
+                    continue
                 old = _json(c.get("cap"), {}) or {}
                 cap = clip_hook_and_caption(c["transcript"] or "", c["title"] or "", h, m, _json(c.get("judge")),
                                             None, "", ctx)
