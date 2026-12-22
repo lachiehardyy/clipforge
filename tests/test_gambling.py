@@ -89,11 +89,11 @@ def test_moments_caught_live_share_what_the_stream_was_about(client):
 def test_what_the_vision_ai_has_to_say(client):
     uid, cid = _setup(client)
 
-    def run(stills, describe="A man on a video call.", table="No"):
+    def run(stills, describe="A man on a video call.", table="No", game="A chat website."):
         """stills: the answer about each of the 5 stills."""
         n = iter(stills)
         def ask(jpg, q):
-            return next(n) if q == gambling.PROMPT else describe if q == gambling.DESCRIBE else table
+            return next(n) if q == gambling.PROMPT else describe if q == gambling.DESCRIBE else game if q == gambling.GAME else table
         gambling.look(db.get_clip(cid), {}, ask=ask)
         return gambling.seen(db.get_clip(cid))["yes"]
 
@@ -102,13 +102,33 @@ def test_what_the_vision_ai_has_to_say(client):
     assert run([Y, Y, N, N, N]) is False                                           # a purple video call, 22 Dec
     assert run([N, Y, N, N, N], describe='A live stream on a website called "Rainbet."') is True
     assert run([N, Y, N, N, N], table="Yes, it is a card table with a dealer.") is True
-    assert run([Y, N, Y, Y]) is True and "blackjack table" in gambling.why(db.get_clip(cid))
+    assert run([Y, N, Y, Y, Y], game="The game on the screen is CloudRally.") is False     # a neon arcade game, 22 Dec
+    assert run([N, Y, N, N, N], game="The game on the screen is Blackjack.") is True
+    assert run([Y, N, Y, Y, N], table="Yes.") is True and "blackjack table" in gambling.why(db.get_clip(cid))
     assert run([N, N, {}, N, N]) is None                                           # not a clear answer: looked at again
     assert run([N, N]) is None                                                     # the AI stopped halfway
     # a new version of the video is looked at again
     _looked(cid, True)
     db.update("clips", cid, file=_video("projects/auto/again.mp4"))
     assert gambling.seen(db.get_clip(cid)) is None
+
+
+def test_clips_the_first_picture_check_got_wrong_come_back(client, tmp_path):
+    import schema
+    pid = project(me(client))
+    rec = tmp_path / "cut.mp4"
+    rec.write_bytes(b"x")
+    pic, words = "Gambling: the picture shows a casino or betting site.", 'Gambling: "hit or stay" is in the clip.'
+    a, b, gone = clip(pid, text=TEXT), clip(pid, text=TEXT), clip(project(me(client)), text=TEXT)
+    db.update("projects", pid, source=str(rec))
+    for c, why in ((a, pic), (b, words), (gone, pic)):
+        db.update("clips", c, let_go=time.time(), let_go_why=why, cleared=time.time(), cleared_why="let_go", file=None,
+                  gambling=json.dumps({"v": 1, "file": "x", "yes": True}))
+    schema._m29_gambling_look()
+    c = db.get_clip(a)
+    assert (c["let_go"], c["cleared"], c["gambling"], c["status"]) == (None, None, None, "queued")
+    assert db.get_clip(b)["let_go"] and db.get_clip(gone)["let_go"]
+    db.update("clips", a, status="ready")
 
 
 def test_nothing_uploads_it(client, monkeypatch):

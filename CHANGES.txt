@@ -1,3 +1,7 @@
+2026-12-22 19 - Normal games are no longer mistaken for gambling.
+- The picture check took a neon arcade game in a LosPollosTV clip for a casino and removed the clip. Now, whenever the AI thinks it sees gambling, it's asked again in other words, and only a clear casino, betting site or card table counts.
+- Clips removed by that mistake are made and checked again, if their recording is still on your Mac.
+
 2026-12-22 15 - ClipForge never posts gambling.
 - Any clip with gambling in it is left out, for every creator: slots, blackjack, casino sites, sports betting. It's never uploaded to YouTube or TikTok, by itself, on a schedule or with a button.
 - ClipForge checks what is said, the hook, caption and title, the stream's title, and whether they're gambling around that moment or all through the stream.

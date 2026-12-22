@@ -1,6 +1,8 @@
 """Numbered schema migrations. Each runs once, in order, and is recorded in schema_version. A migration must be safe to re-run if it was interrupted.
 Add new ones to the end of MIGRATIONS; never edit or reorder one that has shipped."""
+import json
 import time
+from pathlib import Path
 
 import db
 
@@ -252,6 +254,16 @@ def _m28_gambling():
         db.set_setting(r["user_id"], "top_auto_paused", str(int(time.time())))
 
 
+def _m29_gambling_look():
+    """The first picture check took a neon arcade game for a casino. Clips taken out because of it are made and checked
+    again, when the recording they were cut from is still there."""
+    for c in db.q("SELECT c.id, c.gambling, p.source FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.let_go IS NOT NULL "
+                  "AND c.cleared_why='let_go' AND c.let_go_why LIKE 'Gambling: the picture shows%'"):
+        if json.loads(c["gambling"] or "{}").get("v") == 1 and Path(c["source"] or "").is_file():
+            db.update("clips", c["id"], let_go=None, let_go_why=None, cleared=None, cleared_why=None, gambling=None,
+                      autocheck=None, status="queued")       # pipeline._requeue_renders makes the video at this start
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -277,7 +289,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (25, "find trending streamers and follow them", _m25_rising),
               (26, "recordings interrupted by an update start again", _m26_resume),
               (27, "post only in the channel's recommended times", _m27_post_times),
-              (28, "gambling is never posted", _m28_gambling)]
+              (28, "gambling is never posted", _m28_gambling),
+              (29, "clips wrongly taken for gambling are checked again", _m29_gambling_look)]
 
 
 def migrate():
