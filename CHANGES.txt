@@ -1,6 +1,10 @@
-2026-12-22 03 - Claude only uses Content Rewards in your Chrome.
+2026-12-22 04 - Claude only uses Content Rewards in your Chrome.
 - When ClipForge hands a new post to Claude, it now says to use only contentrewards.com in Chrome, in a tab Claude opens itself, and never ClipForge or any other tab. Claude no longer marks the clip as submitted in ClipForge.
 - The Claude task to connect is now "Submit new posts to Content Rewards (new)": open it at claude.ai/code/routines, add an API trigger, and paste its address and token on the Publishing page.
+2026-12-22 03 - Clips that passed post straight away, even while the AI is writing hooks.
+- Writing new hooks for other clips held up posting: clips that had already passed waited until all the hooks were done. Posting no longer waits for that.
+- A clip whose campaign has ended can still post to your channel like any other clip. Before, it got stuck in the Review Queue. It isn't submitted, because the campaign is over.
+- A clip that breaks one of its campaign's rules is deleted like the others that can't post.
 
 2026-12-22 02 - A phone alert when Claude finds a good new Content Rewards campaign.
 - Once a day Claude looks through the new campaigns on Content Rewards in your Chrome. If there's one worth clipping, you get one alert, and tapping it opens the campaign. Nothing new and good means no alert. It never joins a campaign for you.
