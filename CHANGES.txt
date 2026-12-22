@@ -1,3 +1,11 @@
+2026-12-22 07 - ClipForge finds streamers who are blowing up and adds them for you.
+- Creator Management has a new box, "Trending streamers". ClipForge looks at the most-watched English streams on Kick, Twitch and YouTube through the day and works out who is growing fast. The best one is added by itself, and their streams are clipped like any other creator's.
+- To be picked, a streamer needs at least 2,000 viewers, clear growth, and to have been live on several different days, so one lucky night doesn't count. Gambling, mature, sports, film and 24/7 channels are left out.
+- It adds one a day at most and follows 3 at once (you can change that). Nobody is added while 8 or more streams are waiting to be clipped, and their streams wait behind the creators you picked yourself.
+- After two weeks, a streamer who has lost half their viewers is no longer followed. Press "Always keep" to keep one, or "Not this one" to never see them again. A creator you remove is never added back.
+- Their clips post to YouTube by themselves if they pass the usual check. These streamers haven't given you permission, so there's a switch under Options to make their clips wait for your OK.
+- YouTube works straight away with the account you connected. Kick needs about a week to learn what's normal. Twitch needs free app keys in Settings.
+
 2026-12-22 06 - Add streamers by just typing their name.
 - Creator Management has a new box, "Add streamers by name". Type one name or a whole list, and ClipForge finds their Kick, Twitch and YouTube channels and starts watching them. No links needed.
 - Channels are added by themselves only when there's proof they're really theirs (verified with a big following, or linked from another channel of theirs). Fan pages and clips channels are left out. If ClipForge isn't sure, it shows you the channel with its follower count and you press one button to add it.

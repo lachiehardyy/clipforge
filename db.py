@@ -78,7 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id);
 CREATE INDEX IF NOT EXISTS idx_seg_source ON segments(source_key);
 """
 
-TABLES = {"users", "permissions", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
+TABLES = {"rising", "users", "permissions", "projects", "clips", "publishes", "creators", "streams", "campaigns", "profiles",
           "watermarks", "feedback", "clip_versions", "notifications", "candidates", "jobs", "segments",
           "trends", "performance", "score_versions", "submissions", "live_sessions", "scheduled_posts"}
 

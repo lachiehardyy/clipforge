@@ -2,6 +2,7 @@ import { Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { AddByName } from '../components/AddByName';
 import { creatorStatus, postsChip, StreamsList } from '../components/creators';
+import { Rising } from '../components/Rising';
 import { ProfileChip, ProfileSelect } from '../components/profiles';
 import { Button, Card, Chip, Collapse, Empty, ErrorText, Field, Input, Loading, Muted, PageHeader, Select, Textarea } from '../components/ui';
 import { useData } from '../hooks/useData';
@@ -26,7 +27,7 @@ function CreatorCard({ c, L, reload }: { c: Creator; L: Lookups; reload: () => v
     <Card>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-semibold text-white">{c.name || c.handle}</h3><Chip>{PLAT[c.platform]}</Chip>{postsChip(c)}{creatorStatus(c)}{usedCp && <ProfileChip name={usedCp.name} color={usedCp.color} icon={usedCp.icon} />}</div>
+          <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-semibold text-white">{c.name || c.handle}</h3><Chip>{PLAT[c.platform]}</Chip>{c.found_by && <Chip title="ClipForge added them because they were trending">Trending pick</Chip>}{postsChip(c)}{creatorStatus(c)}{usedCp && <ProfileChip name={usedCp.name} color={usedCp.color} icon={usedCp.icon} />}</div>
           <a href={c.url} target="_blank" rel="noopener" className="text-[13px] text-zinc-500 hover:text-zinc-300">{c.url}</a>
           <Muted className="mt-1">Checked {ago(c.last_check)}{c.status === 'active' && c.next_scan ? ` · next ${when(c.next_scan)} Perth time` : ''}{c.processed ? ` · ${c.processed} processed` : ''}</Muted>
           {c.last_status === 'error' && <p className="mt-1 text-[13px] text-red-300">{c.last_error || 'The last check failed.'}{c.fails ? ` Retrying automatically (attempt ${c.fails}).` : ''}</p>}
@@ -79,6 +80,7 @@ export default function CreatorManagement() {
       <PageHeader title="Creator Management" sub="Add the creators you clip. ClipForge checks them, clips every new stream once, and sends the best clips to your Review Queue."
         right={<Button onClick={async () => { await api('/api/creators/scan', { method: 'POST' }); toast('Checking every active creator…'); }} disabled={!creators.data.some(c => c.status === 'active')}><RefreshCw className="size-4" />Check all now</Button>} />
       <AddByName reload={reload} />
+      <Rising reload={reload} />
       <Card className="mb-6">
         <form className="flex flex-col gap-3" onSubmit={async e => {
           e.preventDefault(); setErr(''); setBusy(true);

@@ -681,7 +681,8 @@ def queue_stream(sid, force_rights=False, manual=False):
                    (c["user_id"], s["title"], s["url"], "url", "queued", 0, "Waiting to start…", json.dumps(opts), now(),
                     c["id"], sid, ctx.get("campaign_id"), ctx.get("profile_id"), c["name"] or c["handle"], c["platform"]))
         db.update("streams", sid, project_id=pid, status="processing", error=None)
-    pipeline.submit(pipeline.run_project, pid, prio=1 if manual else 5)   # automatic finds wait behind things you started
+    # automatic finds wait behind things you started, and trending creators behind the ones you picked
+    pipeline.submit(pipeline.run_project, pid, prio=1 if manual else 7 if c.get("found_by") == "rising" else 5)
     return pid
 
 
@@ -886,6 +887,11 @@ def tick():
     try:
         import livewatch
         threading.Thread(target=livewatch.poll, daemon=True, name="live-poll").start()   # creators who just went live
+    except Exception:
+        traceback.print_exc()
+    try:
+        import rising
+        threading.Thread(target=rising.sweep, daemon=True, name="rising").start()        # streamers who are blowing up
     except Exception:
         traceback.print_exc()
     try:
