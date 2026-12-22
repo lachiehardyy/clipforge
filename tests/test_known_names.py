@@ -45,3 +45,40 @@ def test_a_campaign_videos_streamer_and_names_reach_the_check(client):
     assert captions._hook_problem("no way Sydeon did that again", c["transcript"], names) == ""
     assert 'called "Sydney" in the transcript' in autopost.who_for(c)
     assert rules.context_for_project(db.get_project(pid))["creator"] is None
+
+
+POLLOS = {"name": "LosPollosTV - Videos sorted by Date", "handle": "lospollostv"}
+SAID = "Wow, that's so cool. Alright, so, Louis, my game that I'm making. You ever seen that guy that restores broken PlayStations?"
+
+
+def test_the_channels_own_streamer_is_on_camera():
+    """Clip 240: "Marlon Dropped A Retro Gaming Bomb" on LosPollosTV's stream. Marlon is somebody else."""
+    ppl = captions.people(POLLOS, "LATE NIGHT VIBES - NO INTRO", SAID)
+    assert [(p["call"], p["role"]) for p in ppl] == [("LosPollosTV", "streamer")]
+    brief, names = captions.people_brief(ppl, ""), captions.names_text(ppl, "")
+    assert "The person on camera is LosPollosTV" in brief and "Marlon" not in brief + names
+    assert captions._hook_problem("Marlon dropped a retro gaming bomb", SAID, names)
+    assert captions._hook_problem("LosPollosTV dropped a retro gaming bomb", SAID, names) == ""
+    assert captions.people({"handle": "marlon"}, "", "")[0]["call"] == "Marlon"
+
+
+def test_no_streamer_goes_by_somebody_elses_name():
+    """Every way of writing a name has to look like that name. The few that don't are their own channels."""
+    own = {"PowerfulJRE", "JRE", "N3ON"}
+    seen = {}
+    for canon, (call, aliases) in captions.STREAMERS.items():
+        full = "".join(ch for ch in canon.lower() if ch.isalnum())
+        for a in {call, *aliases} - own:
+            n = "".join(ch for ch in a.lower() if ch.isalnum())
+            assert n in full or full in n or n[:4] in full or (a, canon) == ("Doc", "Dr Disrespect"), (a, canon)
+            assert seen.setdefault(n, canon) == canon, a
+
+
+def test_a_word_in_a_title_is_not_a_person():
+    def who(title):
+        return [p["call"] for p in captions.people(POLLOS, title, "")][1:]
+    for title in ("Retro Speed Run", "MAX BET", "Case Opening w/ Max", "Late Night Vibes - No Intro", "Chill Stream With Chris"):
+        assert who(title) == [], title
+    assert who("KAI x SPEED") == ["Kai", "Speed"] and who("chess w/ Clix") == ["Clix"] and who("ft. Druski") == ["Druski"]
+    ppl = captions.people(POLLOS, "", "xQc called me yesterday")
+    assert "xQc (only talked about, may not be there" in captions.people_brief(ppl)
