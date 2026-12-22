@@ -465,7 +465,7 @@ def untitle(line, *refs):
         if first[0]:
             first[0] = False
             return w
-        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+        if w in _OK_CAPS or (len(w) > 1 and (w.isupper() or not w[1:].islower())):      # (a lone "A" is just "a")
             return w
         low = w.lower().replace("’", "'")
         base = re.sub(r"'s$", "", low)
@@ -489,7 +489,7 @@ def untitle_names(line, names):
         if first[0]:
             first[0] = False
             return w
-        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+        if w in _OK_CAPS or (len(w) > 1 and (w.isupper() or not w[1:].islower())):      # (a lone "A" is just "a")
             return w
         return w if re.sub(r"'s$", "", w.replace("’", "'")).lower() in known else w.lower()
     return re.sub(r"[A-Za-z][A-Za-z'’]*", fix, line)

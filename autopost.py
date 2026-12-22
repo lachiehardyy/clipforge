@@ -53,7 +53,8 @@ MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
 FRESH = 7 * 86400            # only clips made in the last 7 days (triage.py takes older undecided ones out of the queue)
-CHECK_V = 4                  # 4: words read for mishearings and guessed he/she first (pipeline.read_words)
+CHECK_V = 5                  # 5: a Title Case "A" was read as a name and failed good clips
+                             # 4: words read for mishearings and guessed he/she first (pipeline.read_words)
                              # bump when the check changes so old results are redone (2: names + Title Case fixed;
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this

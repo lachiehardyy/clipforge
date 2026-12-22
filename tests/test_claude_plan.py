@@ -255,3 +255,11 @@ def test_a_post_title_that_would_fail_the_check_is_left_out():
     text, names = "chat what is this sale nobody even looked at it", "Sydeon"
     assert captions.post_title("Sydeon found the sale nobody checked 😭", text, names) == "Sydeon Found The Sale Nobody Checked 😭"
     assert captions.post_title("streamer found the sale nobody checked 😭", text, names) == ""
+
+
+def test_a_title_case_a_is_not_a_name():
+    text = "You can tag team this to help Sydney out. I'm broke. Let's go and get an egg for Sydney."
+    hook = "Sydney's money problems became a team mission 😭"
+    assert captions._hook_problem(captions.untitle(captions._title_case(hook), hook, text), text) == ""
+    assert captions.post_title("The plan to help broke Sydney took a turn 😂", text) == "The Plan To Help Broke Sydney Took A Turn 😂"
+    assert "Drake" in captions.untitle("Sydney Became A Drake Fan 😭", hook, text)      # a made-up name is still caught
