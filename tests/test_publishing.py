@@ -151,7 +151,12 @@ def test_phone_alert_after_automatic_post(client, monkeypatch):
     alerts.auto_post_result(jid)
     assert sent[-1][1]["title"] == "Posted to YouTube" and sent[-1][1]["click"] == "https://youtu.be/abc"
     db.update("publishes", jid, status="error", message="quota")
-    alerts.auto_post_result(jid)
+    n = len(sent)
+    alerts.auto_post_result(jid)                        # a failure stays in the app...
+    assert len(sent) == n
+    client.put("/api/settings", json={"phone_alerts_all": "1"})
+    alerts.auto_post_result(jid)                        # ...unless you asked for everything
+    client.put("/api/settings", json={"phone_alerts_all": "0"})
     assert "failed" in sent[-1][1]["title"] and sent[-1][1]["priority"] == 4
     manual = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) VALUES(?,?,?,?,?,?)",
                   (cid, uid, "tiktok", "done", time.time(), "manual"))
@@ -177,9 +182,13 @@ def test_bark_iphone_alerts(client, monkeypatch):
     uid = me(client)
     assert client.post("/api/alerts/bark", json={"url": "hello"}).status_code == 400
     r = client.post("/api/alerts/bark", json={"url": "Copied: https://api.day.app/AbCdEf12345XyZ/This%20is%20a%20test"})
-    assert r.status_code == 200 and r.json()["app"] == "bark" and r.json()["enabled"] and r.json()["all"]
+    assert r.status_code == 200 and r.json()["app"] == "bark" and r.json()["enabled"] and not r.json()["all"]
     assert sent[-1][0] == "https://api.day.app/push" and sent[-1][1]["device_key"] == "AbCdEf12345XyZ"
     import monitor
+    n = len(sent)
+    monitor.notify(uid, "3 clips ready to review from TJR: stream", "#/p/1")
+    assert len(sent) == n                               # connecting doesn't turn on every alert
+    client.put("/api/settings", json={"phone_alerts_all": "1"})
     monitor.notify(uid, "3 clips ready to review from TJR: stream", "#/p/1")
     assert sent[-1][1]["body"].startswith("3 clips ready") and sent[-1][1]["level"] == "active" and "url" not in sent[-1][1]
     monitor.notify(uid, "Gave up on a stream from TJR after 3 tries: boom")

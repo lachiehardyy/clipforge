@@ -201,6 +201,11 @@ def _m22_triage():
     db.x("UPDATE settings SET value='80' WHERE key='top_auto_confidence' AND value='90'")
 
 
+def _m23_fewer_alerts():
+    """Lachie, 2026-12-22: only hear about clips posted to YouTube and submitted to Content Rewards."""
+    db.x("UPDATE settings SET value='0' WHERE key='phone_alerts_all' AND value='1'")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -220,7 +225,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (19, "post a fixed clip in place of its old post", _m19_schedule_redo),
               (20, "editing styles per creator type", _m20_edit_style),
               (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit),
-              (22, "the AI posts or removes every clip in the Review Queue", _m22_triage)]
+              (22, "the AI posts or deletes every clip in the Review Queue", _m22_triage),
+              (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts)]
 
 
 def migrate():

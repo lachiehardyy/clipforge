@@ -83,7 +83,8 @@ def notify(user_id, text, link=""):
     try:
         import subprocess
         import sys
-        if sys.platform == "darwin":
+        import alerts
+        if sys.platform == "darwin" and alerts.wants_all(db.get_settings(user_id)):      # Mac banners follow the same switch
             t = text.replace('"', "'").replace("\\", "")[:180]
             subprocess.Popen(["osascript", "-e", f'display notification "{t}" with title "ClipForge"'],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,15 +1,15 @@
-"""The AI finishes the Review Queue by itself: every clip is posted or taken out, nothing piles up undecided.
+"""The AI finishes the Review Queue by itself: every clip is posted or deleted, nothing piles up undecided.
 
 autopost.py posts the clips that pass its check. This looks after the ones that don't:
   * The clip is good but its hook isn't (untrue, vague, or the AI isn't sure enough): the AI is told what was wrong and
     writes new hooks, up to TRIES times. A new hook is checked against the transcript and what is on screen BEFORE the
     clip is rendered again, so a render is only spent on a hook that passed. The finished clip then goes through
     autopost's full check like any other.
-  * No new hook passes, the clip is rated under your automatic-posting score, or it has sat undecided for a week: it is
-    taken out of the queue with the reason. That isn't a rejection (ClipForge doesn't learn from it). It stays under
-    "Taken out by the AI" for KEEP_HOURS, where you can put it back; then its video is deleted.
+  * No new hook passes, the clip is rated under your automatic-posting score, or it has sat a week without passing: it is
+    deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only its title, score, transcript and the
+    reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't learn from it.
 
-Left alone: clips you edited, trimmed, scheduled, made yourself or put back (clips.mine), and everything while automatic
+Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything while automatic
 posting or the AI isn't set up, because then nothing could be posted and the queue is yours.
 Switch: "queue_auto" (Publishing page), on by default when automatic posting is on.
 """
@@ -24,7 +24,6 @@ import db
 
 TRIES = 2            # rounds of new hooks (each round is several hooks)
 OPTIONS = 3          # hooks checked per round
-KEEP_HOURS = 48
 GONE = "Its hook needed changing, but the stream's video is no longer available to make it again."
 _fixing = set()      # clips whose new hook is being rendered right now
 
@@ -49,6 +48,8 @@ def waiting(user_id):
                 "AND c.decision IS NULL AND c.auto_posted IS NULL AND c.score IS NOT NULL AND c.file IS NOT NULL "
                 f"AND c.cleared IS NULL AND {queuerules.WAITING} AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
+                "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
+                "('queued','uploading','processing','retrying')) "
                 "ORDER BY c.score DESC, c.id", (user_id,))
     hidden = queuerules.held_back(user_id)
     return [c for c in rows if c["id"] not in hidden and c["id"] not in _fixing and not _yours(c)]
@@ -66,8 +67,9 @@ def verdict(c, cfg, now=None):
     bar = int(autopost.score_bar(cfg))
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
-    if now - (c.get("created") or now) > autopost.FRESH:
+    if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
         return "remove", "It waited a week without being posted."
+    # (one that passed but never went up, say because YouTube was signed out, is good enough: it stays for you)
     if autopost._len(c) < autopost.MIN_LEN - 0.5:
         return "remove", f"Shorter than {autopost.MIN_LEN} seconds."
     k = autopost.check_of(c)
@@ -99,25 +101,13 @@ def _sentence(s):
 
 
 def let_go(cid, why, now=None):
-    """Take a clip out of the queue, unless you decided on it, edited it or it was posted in the meantime."""
+    """Take a clip out of the queue and delete its video, unless you decided on it, edited it or it was posted in the meantime."""
     db.x("UPDATE clips SET let_go=?, let_go_why=? WHERE id=? AND let_go IS NULL AND decision IS NULL AND auto_posted IS NULL "
          "AND COALESCE(mine,0)=0", (now or time.time(), why[:300], cid))
-
-
-def put_back(c):
-    """You want this one: back in the queue, and the AI won't take it out again."""
-    import pipeline
-    db.update("clips", c["id"], let_go=None, let_go_why=None, mine=1)
-    if c.get("cleared") and c.get("cleared_why") == "let_go":       # its video was already deleted: make it again
-        db.update("clips", c["id"], cleared=None, cleared_why=None, status="queued")
-        pipeline.submit(pipeline.render_clip_row, c["id"], prio=0)
-
-
-def expired(now=None):
-    """Taken-out clips whose video can go."""
-    now = now or time.time()
-    return db.q("SELECT * FROM clips WHERE let_go IS NOT NULL AND let_go<? AND file IS NOT NULL AND cleared IS NULL "
-                "AND decision IS NULL AND status NOT IN ('queued','rendering')", (now - KEEP_HOURS * 3600,))
+    c = db.get_clip(cid)
+    if c and c.get("let_go") and not c.get("cleared"):
+        import storage
+        storage._clear_clip(c, "let_go")
 
 
 def sweep(now=None):
@@ -226,11 +216,11 @@ def fix(c, st, ask=None, write=None):
         try:
             new = _better(c, st, ask, write, seen)
         except (TimeoutError, OSError, RuntimeError):
-            # the AI is busy, stopped or wrote nothing usable: leave the clip for 6 hours (autopost.RECHECK) before the
-            # next round. It still counts, so a clip the AI can't write for doesn't stay forever.
+            # the AI is busy, stopped or wrote nothing usable. That says nothing about the clip, and deleting can't be
+            # undone, so this round doesn't count: the clip is looked at again in 6 hours (autopost.RECHECK)
             traceback.print_exc()
             k = {**(autopost.check_of(c) or {}), "retry": True, "checked": time.time()}
-            db.update("clips", c["id"], autocheck=json.dumps(k), hook_tries=tries + 1)
+            db.update("clips", c["id"], autocheck=json.dumps(k), hook_tries=tries)
             return False
         tries += 1
         db.update("clips", c["id"], hook_tries=tries)
@@ -275,7 +265,7 @@ def _render(before):
 # ---------------------------------------------------------------- for the dashboard
 
 def state(user_id, now=None):
-    """What the AI is doing with the queue, and what it took out in the last KEEP_HOURS (newest first)."""
+    """What the AI is doing with the queue, and how many clips it deleted in the last 24 hours."""
     now = now or time.time()
     st = db.get_settings(user_id)
     cfg = autopost.settings(st=st)
@@ -285,9 +275,6 @@ def state(user_id, now=None):
         for c in waiting(user_id):
             act, _why = verdict(c, cfg, now)
             n["fixing" if act == "fix" else "posting" if autopost.passed(c, cfg) else "checking"] += act != "remove"
-    out = db.q("SELECT c.id, c.title, c.score, c.version, c.thumb, c.let_go, c.let_go_why, c.cleared FROM clips c JOIN projects p "
-               "ON p.id=c.project_id WHERE p.user_id=? AND c.let_go IS NOT NULL AND c.let_go>=? ORDER BY c.let_go DESC, c.score DESC",
-               (user_id, now - KEEP_HOURS * 3600))
-    return {"on": active, **n, "taken_out": [
-        {"id": c["id"], "title": c["title"], "score": c["score"], "version": c["version"], "has_thumb": bool(c["thumb"]),
-         "at": c["let_go"], "why": c["let_go_why"], "until": c["let_go"] + KEEP_HOURS * 3600} for c in out]}
+    r = db.q("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.let_go>=?",
+             (user_id, now - 86400), one=True)
+    return {"on": active, **n, "deleted_today": r["n"]}

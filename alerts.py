@@ -99,13 +99,13 @@ def state(user_id):
 
 
 def connect_bark(user_id, text):
-    """Save the iPhone's Bark address, switch alerts on for everything, and send a test. Returns (ok, error)."""
+    """Save the iPhone's Bark address, switch alerts on, and send a test. Returns (ok, error)."""
     srv, key = parse_bark(text)
     for k, v in (("bark_server", srv), ("bark_key", key), ("phone_app", "bark"),
-                 ("phone_alerts", "1"), ("phone_alerts_all", "1")):
+                 ("phone_alerts", "1")):
         db.set_setting(user_id, k, v)
-    return push(user_id, "ClipForge is connected", "Your iPhone will now get a notification for new clips to "
-                "review, posts and anything that goes wrong.", tags=["white_check_mark"], wait=True)
+    return push(user_id, "ClipForge is connected", "Your iPhone will now get a notification when a clip is "
+                "posted to YouTube or submitted to Content Rewards.", tags=["white_check_mark"], wait=True)
 
 
 def disconnect_bark(user_id):
@@ -198,6 +198,28 @@ def forward(user_id, text, link=""):
         pass
 
 
+def wants_all(st):
+    """False (the default since 2026-12-22): the phone and Mac only hear about a clip that went up on YouTube or was
+    submitted to Content Rewards. Everything else stays in ClipForge's own notifications."""
+    return st.get("phone_alerts_all") == "1"
+
+
+def _post_alert(j, st):
+    return wants_all(st) or (j["status"] == "done" and j["platform"] == "youtube")
+
+
+def submitted(sub_id):
+    """A campaign clip was marked submitted (by Claude or by you): the alert says so, once it has really happened."""
+    import campaigns
+    import crsubmit
+    s = db.q("SELECT s.*, c.name AS cname, c.submit_url, c.url, k.title AS ctitle FROM submissions s JOIN campaigns c "
+             "ON c.id=s.campaign_id LEFT JOIN clips k ON k.id=s.clip_id WHERE s.id=?", (sub_id,), one=True)
+    if not s or not crsubmit.is_content_rewards(campaigns.submit_page(s)):
+        return
+    push(s["user_id"], "Submitted to Content Rewards ✅", f"“{(s.get('ctitle') or 'Your clip')[:90]}”\nCampaign: {s['cname']}",
+         click=s.get("post_url") or "", tags=["white_check_mark"], force=True)
+
+
 def auto_post_result(job_id):
     """After an automatic post finishes (or fails), tell the user in the app and on their phone."""
     j = db.q("SELECT pb.*, c.title AS ctitle FROM publishes pb LEFT JOIN clips c ON c.id=pb.clip_id WHERE pb.id=?",
@@ -240,7 +262,8 @@ def auto_post_result(job_id):
         text = f"Automatic post of '{name}' to {plat} failed: {(j.get('message') or '')[:160]}"
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
-    push(j["user_id"], title, msg, click=click or j.get("url") or "", tags=tags, priority=prio, st=st, copy=copy)
+    if _post_alert(j, st):
+        push(j["user_id"], title, msg, click=click or j.get("url") or "", tags=tags, priority=prio, st=st, copy=copy)
 
 
 def top_post_result(j):
@@ -274,7 +297,8 @@ def top_post_result(j):
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     # always sent, even if "phone alerts" were switched off: you asked to know about every automatic post
-    push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
+    if _post_alert(j, st):
+        push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
 
 
 def scheduled_post_result(j):
@@ -298,7 +322,8 @@ def scheduled_post_result(j):
         tags, prio, click = ["warning"], 4, ""
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
-    push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
+    if _post_alert(j, st):
+        push(j["user_id"], title, msg, click=click, tags=tags, priority=prio, st=st, wait=False, force=True)
 
 
 def submit_info(user_id, clip_id, platform):

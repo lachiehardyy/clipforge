@@ -277,7 +277,7 @@ def register(app, current_user, data_dir):
             f["note"] = str(b.get("note") or "")[:300]
         if "platform" in b:
             f["platform"] = b["platform"] if b["platform"] in ("tiktok", "youtube", "instagram") else None
-        st = b.get("status")
+        st, fresh = b.get("status"), False
         if st:
             if st not in campaigns.STATUSES:
                 raise HTTPException(400, "Unknown status.")
@@ -288,12 +288,16 @@ def register(app, current_user, data_dir):
                 f = {}
             elif st == "submitted":
                 f.update(status=st, submitted_at=time.time())
+                fresh = r["status"] in ("planned", "posted")
             elif st == "paid":
                 f.update(status=st, paid_at=time.time())
             else:
                 f["status"] = st
         if f:
             db.update("submissions", sid, **f)
+        if fresh:
+            import alerts
+            alerts.submitted(sid)
         return campaigns.submission_json(db.q("SELECT * FROM submissions WHERE id=?", (sid,), one=True), camp)
 
     @app.delete("/api/submissions/{sid}")
@@ -400,16 +404,6 @@ def register(app, current_user, data_dir):
         import autopost
         import triage
         return {**autopost.status(user["id"]), "recent": autopost.recent(user["id"]), "triage": triage.state(user["id"])}
-
-    @app.post("/api/clips/{cid}/put-back")
-    def put_back(cid: int, user=Depends(current_user)):
-        """A clip the AI took out of the Review Queue goes back in, and stays until you decide."""
-        import triage
-        c = db.get_clip(cid, user["id"])
-        if not c:
-            raise HTTPException(404, "Clip not found.")
-        triage.put_back(c)
-        return {"ok": True}
 
     @app.post("/api/clips/{cid}/autopost-keep")
     async def autopost_keep(cid: int, request: Request, user=Depends(current_user)):

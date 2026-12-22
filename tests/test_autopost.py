@@ -180,6 +180,10 @@ def test_failed_upload_goes_back_to_the_queue(client, monkeypatch):
     sent = []
     monkeypatch.setattr(alerts, "push", lambda *a, **k: sent.append((a, k)))
     alerts.auto_post_result(jid)
+    assert sent == []                       # the phone only hears about clips that went up...
+    client.put("/api/settings", json={"phone_alerts_all": "1"})
+    alerts.auto_post_result(jid)            # ...unless "send everything else" is on
+    client.put("/api/settings", json={"phone_alerts_all": "0"})
     assert sent and "failed" in sent[0][0][1] and db.get_clip(cid)["auto_posted"] is None
     assert cid not in [x["id"] for x in autopost.candidates(uid)]       # not tried again by itself
 

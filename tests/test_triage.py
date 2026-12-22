@@ -8,7 +8,6 @@ import autopost
 import db
 import localai
 import pipeline
-import storage
 import triage
 from test_autopost import CAP, GOOD, _setup, _video
 
@@ -46,7 +45,7 @@ def _writer(*hooks):
     return write, notes
 
 
-def test_clips_under_the_posting_score_leave_the_queue_and_can_be_put_back(client):
+def test_clips_under_the_posting_score_are_deleted(client):
     uid, cid = _setup(client, score=79)
     client.put("/api/settings", json={"top_auto_score": "80"})
     assert cid in _pending(client)
@@ -55,11 +54,9 @@ def test_clips_under_the_posting_score_leave_the_queue_and_can_be_put_back(clien
     assert c["let_go"] and "Rated 79" in c["let_go_why"] and c["decision"] is None
     assert not db.q("SELECT 1 FROM feedback WHERE clip_id=?", (cid,))           # not a rejection: nothing learned
     assert cid not in _pending(client)
-    out = client.get("/api/autopost").json()["triage"]["taken_out"]
-    assert [x["id"] for x in out] == [cid]
-    client.post(f"/api/clips/{cid}/put-back")
-    triage.sweep()
-    assert cid in _pending(client) and db.get_clip(cid)["let_go"] is None       # yours now: never taken out again
+    assert c["file"] is None and c["cleared_why"] == "let_go"                    # its video is gone straight away
+    assert client.get("/api/autopost").json()["triage"]["deleted_today"] >= 1
+    assert cid in [x["id"] for x in client.get("/api/library?status=let_go&limit=200").json()["clips"]]
 
 
 def test_a_check_at_80_passes_once_the_bar_is_80(client):
@@ -130,8 +127,7 @@ def test_failed_render_puts_the_old_hook_back(client, monkeypatch):
     fn, a = jobs[0]
     fn(*a)                                                                      # the footage is gone, so this fails
     c = db.get_clip(cid)
-    assert (c["cap"], c["cards"], c["title"], c["file"], c["status"]) == \
-        (before["cap"], before["cards"], before["title"], before["file"], "ready")
+    assert (c["cap"], c["cards"], c["title"]) == (before["cap"], before["cards"], before["title"])
     assert c["let_go"] and "no longer available" in c["let_go_why"] and not triage._fixing
 
 
@@ -160,16 +156,12 @@ def test_posted_clips_are_not_waiting(client):
     assert cid not in _pending(client) and queuerules.awaiting_count(uid) == n - 1
 
 
-def test_video_deleted_after_two_days_only(client):
-    uid, cid = _setup(client)
-    db.update("clips", cid, file=_video("projects/auto/gone.mp4"))
-    triage.let_go(cid, "x", now=time.time() - 47 * 3600)
-    storage.tidy(force=True)
-    assert db.get_clip(cid)["file"]
-    db.update("clips", cid, let_go=time.time() - 49 * 3600)
-    storage.tidy(force=True)
-    c = db.get_clip(cid)
-    assert c["file"] is None and c["cleared_why"] == "let_go"
+def test_a_clip_being_uploaded_is_never_deleted(client):
+    uid, cid = _setup(client, score=70)
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) VALUES(?,?,?,?,?,?)",
+         (cid, uid, "tiktok", "uploading", time.time(), "manual"))
+    triage.sweep()
+    assert db.get_clip(cid)["let_go"] is None and db.get_clip(cid)["file"]
 
 
 def test_update_lowers_only_the_90_bar(client):
@@ -208,3 +200,39 @@ def test_live_recording_is_kept_while_its_clip_may_need_a_new_hook(client, tmp_p
     triage.let_go(cid, "x")
     livewatch.tidy_cuts(tmp_path)
     assert not cut.exists()
+
+
+def test_alerts_only_for_youtube_posts_and_content_rewards(client, monkeypatch):
+    import alerts
+    import schema
+    uid, cid = _setup(client)
+    db.set_setting(uid, "phone_alerts_all", "1")
+    schema._m23_fewer_alerts()
+    sent = []
+    monkeypatch.setattr(alerts, "push", lambda *a, **k: sent.append(a[1]))
+    alerts.forward(uid, "3 clips ready to review")
+    for plat, status, want in (("youtube", "error", 0), ("tiktok", "done", 0), ("youtube", "done", 1)):
+        for mode in ("auto", "auto_top", "scheduled"):
+            sent.clear()
+            alerts.auto_post_result(db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) "
+                                         "VALUES(?,?,?,?,?,?)", (cid, uid, plat, status, time.time(), mode)))
+            assert len(sent) == want, (plat, status, mode, sent)
+    sent.clear()
+    for url, want in (("https://contentrewards.com/x", 1), ("https://reachclipping.com/x", 0)):
+        camp = db.x("INSERT INTO campaigns(user_id, name, submit_url, created) VALUES(?,?,?,?)", (uid, "BWW", url, time.time()))
+        sid = db.x("INSERT INTO submissions(user_id, campaign_id, clip_id, platform, status, posted_at, created) "
+                   "VALUES(?,?,?,?,?,?,?)", (uid, camp, cid, "youtube", "posted", time.time(), time.time()))
+        for _ in range(2):                                                      # marked twice: one alert
+            assert client.patch(f"/api/submissions/{sid}", json={"status": "submitted"}).status_code == 200
+        assert len(sent) == want
+        sent.clear()
+
+
+def test_a_clip_that_passed_but_could_not_be_uploaded_is_not_deleted(client):
+    uid, cid = _setup(client)
+    db.update("clips", cid, created=time.time() - 9 * 86400)
+    cfg = autopost.settings(uid)
+    _checked(cid, GOOD, ())
+    assert triage.verdict(db.get_clip(cid), cfg)[0] == "wait"
+    _checked(cid, GOOD, ("the AI thinks the hook or caption could mislead viewers",))
+    assert triage.verdict(db.get_clip(cid), cfg)[0] == "remove"

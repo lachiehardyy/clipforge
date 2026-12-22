@@ -1,4 +1,4 @@
-import { Archive, ExternalLink, Pencil, Pin, PinOff, Rocket, Smartphone, Sparkles, Undo2 } from 'lucide-react';
+import { ExternalLink, Pencil, Pin, PinOff, Rocket, Smartphone, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, Card, Check, Chip, Field, Input, LinkButton, Muted, Select } from './ui';
 import { useData } from '../hooks/useData';
@@ -9,8 +9,7 @@ import { ago, heat } from '../services/format';
 export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; delete_at: number | null; kept: boolean; confidence: number | null };
 type Check_ = { clip_id: number; title: string; score: number; ok: boolean; confidence: number | null; problems: string[]; screen: string | null; checked: number | null; posted: boolean };
 export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
-type TakenOut = { id: number; title: string; score: number; version: number; has_thumb: boolean; at: number; why: string | null; until: number };
-type Triage = { on: boolean; posting: number; checking: number; fixing: number; taken_out: TakenOut[] };
+type Triage = { on: boolean; posting: number; checking: number; fixing: number; deleted_today: number };
 
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const left = (t: number) => { const m = Math.max(0, Math.round((t - Date.now() / 1000) / 60)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -54,35 +53,17 @@ export function AutoPosted() {
   );
 }
 
-/** Above the Review Queue: what the AI is doing with the clips in it, and the ones it took out (put back in one tap). */
-export function AiQueue({ onChange }: { onChange?: () => void }) {
-  const toast = useToast();
+/** Above the Review Queue: what the AI is doing with the clips in it. */
+export function AiQueue() {
   const a = useData(() => api<AutoState>('/api/autopost'), [], false);
-  const [open, setOpen] = useState(false);
   useEffect(() => { const r = setInterval(() => a.reload(), 60000); return () => clearInterval(r); }, [a.reload]);
   const t = a.data?.triage;
-  if (!t || (!t.on && !t.taken_out.length)) return null;
-  const doing = [t.posting && `${t.posting} waiting to post`, t.checking && `${t.checking} being checked`, t.fixing && `${t.fixing} getting a new hook`].filter(Boolean).join(' · ');
-  const back = async (id: number) => { try { await api(`/api/clips/${id}/put-back`, { method: 'POST' }); toast('Back in the queue. The AI will leave it for you to decide.'); a.reload(); onChange?.(); } catch (ex) { toast((ex as Error).message, true); } };
+  if (!t?.on) return null;
+  const doing = [t.posting && `${t.posting} waiting to post`, t.checking && `${t.checking} being checked`, t.fixing && `${t.fixing} getting a new hook`, t.deleted_today && `${t.deleted_today} deleted in the last day`].filter(Boolean).join(' · ');
   return (
-    <Card className="mb-6 !p-0">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-        <Sparkles className="size-4 text-brand-300" /><h3 className="font-semibold text-white">The AI is clearing this queue</h3>
-        <span className="flex-1 text-[12.5px] text-zinc-400">{doing || 'Nothing left for it to do right now'}</span>
-        {t.taken_out.length > 0 && <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}><Archive className="size-3.5" />{open ? 'Hide' : 'Show'} {t.taken_out.length} taken out</Button>}
-      </div>
-      {open && t.taken_out.length > 0 && <>
-        <p className="border-t border-ink-700 px-4 py-2 text-[12.5px] text-zinc-400">Taken out by the AI because they can’t post by themselves. Each video is deleted 2 days after it was taken out. Put one back to decide on it yourself.</p>
-        <div className="max-h-[360px] divide-y divide-ink-800 overflow-y-auto border-t border-ink-700">{t.taken_out.map(c => (
-          <div key={c.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <div className="aspect-[9/16] w-[40px] shrink-0 rounded-md border border-ink-700 bg-ink-800 bg-cover bg-center" style={c.has_thumb ? { backgroundImage: `url(/media/clipthumb/${c.id}?v=${c.version})` } : undefined} />
-            <div className="min-w-0 flex-1">
-              <a href={'#/clip/' + c.id} className="block truncate text-[14px] font-semibold text-white hover:text-brand-300" title={c.title}>{c.title}</a>
-              <div className="mt-0.5 text-[12.5px] text-zinc-400"><span className="num mr-1.5 font-bold" style={{ color: heat(c.score) }}>{c.score}</span>{c.why}</div>
-            </div>
-            <Button size="sm" onClick={() => back(c.id)}><Undo2 className="size-3.5" />Put back</Button>
-          </div>))}</div>
-      </>}
+    <Card className="mb-6 flex flex-wrap items-center gap-2 !py-3">
+      <Sparkles className="size-4 text-brand-300" /><h3 className="font-semibold text-white">The AI is running this queue</h3>
+      <span className="flex-1 text-[12.5px] text-zinc-400">{doing || 'Nothing for it to do right now'}</span>
     </Card>
   );
 }
@@ -101,7 +82,7 @@ export function AutoPostCard() {
       <div className="flex flex-wrap items-center gap-2"><Rocket className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Post top clips to YouTube Shorts by themselves</h2>
         {s.on ? <Chip tone="ok">On · {s.posted_today} today</Chip> : <Chip>Off</Chip>}</div>
       <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.top_auto_score}+ and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
-      {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and take out clips that still can’t post. You can put one back for 2 days</Check>}
+      {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and delete clips that still can’t post</Check>}
       {s.on && s.needs.length > 0 && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">Nothing can be posted until: {s.needs.join(' ')}</div>}
       <Muted>Only YouTube. Only clips made after you switched this on. You get a phone alert with the link for every post. The clip stays in ClipForge for {Math.round(+f.top_keep_minutes / 60 * 10) / 10} hours (on top of the Review Queue) so you can delete the post, fix the clip and post it yourself, then it’s deleted. TikTok and Instagram stay in Post by hand.</Muted>
       <div className="grid gap-3 sm:grid-cols-3">
