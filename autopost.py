@@ -19,6 +19,8 @@ The caption check ("is the AI sure the hook and caption are engaging and true to
      the AI isn't paying attention, so nothing is posted.
   Without a built-in AI (or Ollama) for both text and vision, nothing is posted automatically.
 
+With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
+
 After posting, your phone gets an alert with the link to the post. The clip stays in ClipForge for 2 hours
 (top_keep_minutes) so you can take the post down, fix the clip and post it yourself. Then its video is deleted from
 ClipForge (storage.py). "Keep in ClipForge" on the Review Queue stops that for one clip.
@@ -36,6 +38,7 @@ import traceback
 from pathlib import Path
 
 import db
+import posttimes
 import rising
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
@@ -414,6 +417,12 @@ def posted_today(user_id, now=None):
     return r["n"] if r else 0
 
 
+def _times_today(user_id, now):
+    import publishing
+    return [r["t"] for r in db.q("SELECT MIN(created) AS t FROM publishes WHERE user_id=? AND mode=? AND created>=? GROUP BY clip_id",
+                                 (user_id, MODE, publishing._midnight(now)))]
+
+
 def _last_post(user_id):
     r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto', 'scheduled', ?)", (user_id, MODE), one=True)
     return (r or {}).get("t") or 0
@@ -440,7 +449,9 @@ def sweep(now=None):
         if not cands:
             continue
         ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
-        if ready and posted_today(u["id"], now) < int(_num(cfg, "top_daily_max", 1, 50)) \
+        most = int(_num(cfg, "top_daily_max", 1, 50))
+        if ready and posted_today(u["id"], now) < most and posttimes.may_start(st, now) \
+                and posttimes.room(st, now, most, _times_today(u["id"], now)) \
                 and now - _last_post(u["id"]) >= MIN_GAP \
                 and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
             post(u["id"], ready[0], cfg)
@@ -506,6 +517,7 @@ def delete_at(c, cfg):
 
 def expired(now=None):
     """Auto-posted clips whose 2 hours are up and that you haven't touched since: [clip]."""
+    import bufferpost
     now = now or time.time()
     out = []
     for c in db.q("SELECT c.*, p.user_id AS uid FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.auto_posted "
@@ -515,7 +527,7 @@ def expired(now=None):
                 "LIMIT 1", (c["id"],), one=True):
             continue           # you're posting it again right now
         t = delete_at(c, settings(c["uid"]))
-        if t and t <= now:
+        if t and t <= now and not bufferpost.waiting(c["uid"], c["id"], now):      # TikTok still needs its video
             out.append(c)
     return out
 

@@ -2,6 +2,7 @@ import { BellRing, CalendarClock, Copy, Send, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AutoPostCard } from '../components/AutoPosted';
+import { PostTimesCard } from '../components/PostTimes';
 import { ScheduledPosts } from '../components/Scheduled';
 import { Button, Card, Check, Chip, Collapse, Field, Input, LinkButton, Loading, Muted, PageHeader, Select } from '../components/ui';
 import { useData } from '../hooks/useData';
@@ -11,7 +12,7 @@ import { ago, copyText, PLAT } from '../services/format';
 import type { Connection, Settings } from '../types';
 
 type Job = { id: number; clip_id: number; platform: string; status: string; url: string | null; message: string; created: number; attempts: number | null; max_attempts: number | null; next_try: number | null; stage: string | null; mode: string | null; title: string | null };
-type Schedule = { target: number; window: [number, number]; slots: number[]; posted_today: number; ready_now: number; next_post: number | null; note: string };
+type Schedule = { target: number; post_times: boolean; window: [number, number]; slots: number[]; posted_today: number; ready_now: number; next_post: number | null; note: string };
 type Alerts = { enabled: boolean; all: boolean; topic: string; server: string; web_url: string; ios_app: string; android_app: string; app: 'bark' | 'ntfy'; bark_connected: boolean; bark_app: string; bark_hint: string };
 type PubState = { schedule: Schedule; mode: string; gates: { label: string; ok: boolean; detail: string }[]; would_post: { clip_id: number; title: string; platform: string }[]; jobs: Job[]; settings: Record<string, string> };
 const MODES: [string, string, string][] = [
@@ -159,8 +160,8 @@ function ModeCard({ st, reload }: { st: PubState; reload: () => void }) {
           <Field label="Decisions needed first (30+)"><Input type="number" min={30} value={f.auto_min_outcomes} onChange={e => setF({ ...f, auto_min_outcomes: e.target.value })} /></Field>
           <Field label="Lowest Viral Judge score (70+)"><Input type="number" min={70} max={100} value={f.auto_min_score} onChange={e => setF({ ...f, auto_min_score: e.target.value })} /></Field>
           <Field label="Clips to post a day"><Input type="number" min={1} max={24} value={f.daily_posts} onChange={e => setF({ ...f, daily_posts: e.target.value })} /></Field>
-          <Field label="Post from"><Select value={f.post_from} onChange={e => setF({ ...f, post_from: e.target.value })} options={HOURS.slice(0, 24)} /></Field>
-          <Field label="Post until"><Select value={f.post_until} onChange={e => setF({ ...f, post_until: e.target.value })} options={HOURS.slice(1)} /></Field>
+          {!st.schedule.post_times && <><Field label="Post from"><Select value={f.post_from} onChange={e => setF({ ...f, post_from: e.target.value })} options={HOURS.slice(0, 24)} /></Field>
+          <Field label="Post until"><Select value={f.post_until} onChange={e => setF({ ...f, post_until: e.target.value })} options={HOURS.slice(1)} /></Field></>}
           <Field label="YouTube visibility"><Select value={f.auto_yt_privacy} onChange={e => setF({ ...f, auto_yt_privacy: e.target.value })} options={[['private', 'Private'], ['unlisted', 'Unlisted'], ['public', 'Public']]} /></Field>
           <Field label="TikTok audience"><Select value={f.auto_tt_privacy} onChange={e => setF({ ...f, auto_tt_privacy: e.target.value })} options={[['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']]} /></Field>
         </div>
@@ -252,6 +253,7 @@ export default function Publishing() {
   const conns = useData(() => api<Connection[]>('/api/connections'), [], false);
   const s = useData(() => api<Settings>('/api/settings'), [], false);
   const pubs = useData(() => api<PubState>('/api/publishing'));
+  const [times, setTimes] = useState(0);
   useEffect(() => {
     const q = new URLSearchParams(loc.search);
     if (q.get('connected')) toast('Connected ' + (PLAT[q.get('connected')!] || q.get('connected')));
@@ -267,7 +269,8 @@ export default function Publishing() {
         <Card className="flex flex-col gap-2"><div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">Instagram Reels</h2><Chip>Post by hand</Chip></div>
           <Muted>Instagram’s official Content Publishing API needs a Business or Creator account linked to a Facebook Page, a Meta app, and the video at a public web address, which an app running on your Mac doesn’t have. So ClipForge doesn’t upload to Instagram: export the clip, post it in Instagram, then press “I posted it” in the Publish window to keep track.</Muted></Card>
       </div>
-      <ScheduledPosts settings />
+      <PostTimesCard onChange={() => { setTimes(n => n + 1); pubs.reload(); }} />
+      <ScheduledPosts settings refresh={times} />
       <AutoPostCard />
       <ContentRewardsCard />
       <div className="mb-8 grid gap-4 xl:grid-cols-[3fr_2fr]"><ModeCard st={pubs.data} reload={pubs.reload} /><div><AlertsCard /></div></div>
