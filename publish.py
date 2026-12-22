@@ -153,25 +153,30 @@ def youtube_exists(token, vid):
     -> True/False, or None when YouTube couldn't be asked.
     A post Lachie had deleted, whose public page was gone, still counted as existing here (22 December 2026). So a video
     whose public page doesn't exist is gone, whatever this account is told."""
-    there = None
+    there, api, page = None, None, None
     try:
         r = requests.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "status", "id": vid},
                          headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        api = r.status_code
         if r.ok:
             items = r.json().get("items")
             s = (items[0].get("status") or {}) if items else {}
             there = bool(items) and s.get("uploadStatus") not in ("deleted", "rejected", "failed") \
                 and s.get("privacyStatus") != "private"
-    except Exception:
-        pass
+            api = f"{api} {s.get('uploadStatus')} {s.get('privacyStatus')}" if items else f"{api} not listed"
+    except Exception as e:
+        api = type(e).__name__
     if there is False:
         return False
     try:
         pub = requests.get("https://www.youtube.com/oembed", timeout=20,
                            params={"format": "json", "url": "https://www.youtube.com/watch?v=" + vid})
-        return False if pub.status_code == 404 else there
-    except Exception:
-        return there
+        page = pub.status_code
+        there = False if page == 404 else there
+    except Exception as e:
+        page = type(e).__name__
+    print(f"old post {vid}: YouTube says {api}, public page {page}")      # in server.log, to see why a repost waits
+    return there
 
 
 def youtube_upload(token, path, title, description, privacy="private", tags=None):

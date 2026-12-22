@@ -213,13 +213,14 @@ def redo(user_id, clip_ids, privacy="public", now=None):
 
 def _redo_blocker(r, c, uid, st, now):
     """For a redo: None when it may go up now, else why it's waiting (and remembers the YouTube check)."""
+    import fixposts
     import publish
     if c.get("status") in ("queued", "rendering") or (c.get("version") or 0) < (r.get("min_version") or 0):
         return "Making the fixed version…"
     if c.get("status") != "ready":
         return "The fixed version failed to render: open the clip and press Re-render"
     vid = publish.youtube_video_id(r["replaces_url"])
-    if not vid:
+    if not vid or vid in fixposts.DELETED:
         return None
     if r.get("gone_checked") and now - r["gone_checked"] < GONE_EVERY and r.get("message") == WAIT_DELETE:
         return WAIT_DELETE
