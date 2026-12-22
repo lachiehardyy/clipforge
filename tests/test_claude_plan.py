@@ -238,7 +238,7 @@ def test_claude_picks_the_new_hook_in_one_request(fake, ready):
     assert json.loads(db.get_clip(cid)["cap"])["main"] == hooks[1] and len(fake.calls()) == 1 and not local
 
 
-def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready):
+def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready, monkeypatch):
     import db
     import pipeline
     import triage
@@ -247,6 +247,9 @@ def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready):
     st, pid = db.get_settings(uid), db.get_clip(cid)["project_id"]
     assert triage.goes_anyway(pid, 79, st, uid) and not triage.goes_anyway(pid, 80, st, uid)
     assert not triage.goes_anyway(pid, 40, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
+    import autopost
+    monkeypatch.setattr(autopost, "_video", lambda c, cfg: c["project_id"] == pid)      # a one-video campaign: 65 is enough
+    assert not triage.goes_anyway(pid, 70, st, uid) and triage.goes_anyway(pid, 64, st, uid)
     pipeline.clip_hook_and_caption(T, "", "h", "writer", ctx={"user_id": uid}, claude=False)
     assert not fake.calls()
 

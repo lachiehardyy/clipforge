@@ -57,8 +57,8 @@ def waiting(user_id):
 
 
 def score_bar(pid, cfg):
-    """The lowest score that stays in the queue, for a clip of this project."""
-    return int(autopost.score_bar(cfg))
+    """The lowest score that stays in the queue, for a clip of this project (lower for a one-video campaign)."""
+    return int(autopost.score_bar(cfg, autopost._video({"project_id": pid}, cfg)))
 
 
 def goes_anyway(pid, score, st, user_id):
@@ -134,6 +134,7 @@ def let_go(cid, why, now=None):
 def sweep(now=None):
     """Called every minute, just after autopost.sweep. Takes out what can't be posted, and starts at most one new hook,
     in the background, never at the same time as a caption check (they share the AI)."""
+    import queuerules
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -150,6 +151,8 @@ def sweep(now=None):
                 todo.append(c)
             elif c["id"] in can_post and autopost.check_of(c) is None:
                 unchecked = True
+        videos = queuerules.video_projects(u["id"], cfg)
+        todo.sort(key=lambda c: c["project_id"] not in videos)
         # first checks come first: they may pass as they are
         if todo and not unchecked and not _fixing and not autopost._running.is_set():
             autopost._running.set()
@@ -191,7 +194,8 @@ def _better(c, st, ask, write, seen, judge=None):
     camp = (ctx or {}).get("campaign")
     tags = rules._hashtags(camp.get("hashtags")) if camp else []
     names, who = autopost.names_for(c, proj), autopost.who_for(c, proj)
-    bar = autopost.confidence_bar(autopost.settings(st=st))
+    cfg = autopost.settings(st=st)
+    bar = autopost.confidence_bar(cfg, autopost._video(c, cfg))
     old = json.loads(c.get("cap") or "null") or {}
     cap = write(c, _note(c, seen), ctx)
     if cap.get("writer") != "ai":
