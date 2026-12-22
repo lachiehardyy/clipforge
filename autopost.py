@@ -231,6 +231,7 @@ def who_for(c, proj=None):
         nick = f' (also called "{p["call"]}")' if p.get("call") and p["call"] != p["name"] else ""
         nick += "".join(f' (called "{x}" in the transcript)' for x in p.get("spoken") or [])
         bits.append(f"{p['name']}{nick} is " + ("the streamer, it's their channel" if p["role"] == "streamer"
+                                                else "only talked about, may not be there" if p.get("said") == captions.MENTIONED
                                                 else "a guest"))
     out = "; ".join(bits)
     if src:

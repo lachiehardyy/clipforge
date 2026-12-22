@@ -7,6 +7,8 @@
 
 2026-12-22 20 - Hooks use the streamer names viewers know.
 - In the Fortnite campaign streams everyone calls Sydeon "Sydney" and QuarterJade "Jodi". Hooks, captions and titles now say Sydeon and QuarterJade when it's certain who is meant. Otherwise the name stays as it was said, or is left out. The words on the clip stay exactly as they were said.
+- Fixed: LosPollosTV was listed as another name for Marlon, so hooks on LosPollosTV's streams said "Marlon", and the check agreed. Every name in the list has been checked, and the doubtful ones are gone.
+- The channel's own streamer is who's on camera, unless the clip makes it certain it was somebody else. A word like "Speed" in a stream's title no longer counts as a person, unless it says "w/ Speed" or "Kai x Speed".
 - The AI only puts a name in a hook when it's certain that person said or did it.
 - A clip that is being made again for a repost no longer waits behind whole streams, also after an update.
 - For campaign videos, ClipForge now knows whose stream it is, and takes the streamers in the campaign's name into account when their name comes up.
