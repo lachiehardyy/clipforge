@@ -310,6 +310,15 @@ def stage1_asr(results):
     return ", ".join(kinds)
 
 
+WIDE_POOL = 60             # moments looked at closely in a one-video campaign's video
+
+
+def _wide(run):
+    """Is this the chosen video of a one-video campaign? Then as many good moments as possible are wanted from it."""
+    import queuerules
+    return queuerules.one_video(run.pid, run.st)
+
+
 def _decide(run, r0, r1, setp, T, exclude=()):
     """Stage 1 shortlist, then Stage 2. -> items [{"row","sel","decision"}]"""
     import pipeline
@@ -327,6 +336,9 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     pool = cfg["pool"] or int(max(12, min(80, scoring.auto_count(r1 - r0) * 3)))
     if n:
         pool = max(pool, n * 3)
+    wide = _wide(run)
+    if wide and not cfg["pool"]:
+        pool = max(pool, WIDE_POOL)
     short = stage1.shortlist(cands, pool, run.sections, cfg["stage1_floor"])
     if not short:
         raise RuntimeError("No moment looked promising enough to examine. Try a different brief.")
@@ -378,12 +390,16 @@ def _decide(run, r0, r1, setp, T, exclude=()):
             db.update("candidates", row["id"], status="failed", reason="Deep analysis failed for this moment")
             continue
         items.append({"row": row, "sel": sel, "board": board})
-    cap = n or scoring.auto_count(r1 - r0)
-    if not n and cfg["max_per_stream"]:
-        cap = min(cap, cfg["max_per_stream"])        # only the very best of each stream (Settings > Clip production)
+    import queuerules
+    bar, most = queuerules.limits(run.st, pid)       # a one-video campaign has easier ones
+    cap = n or scoring.auto_count(r1 - r0) * (2 if wide else 1)
+    if not n and most:
+        cap = min(cap, most)                         # only the very best of each stream (Settings > Clip production)
+    if wide and not n:
+        cap = max(0, cap - len(exclude))             # looking again at a video: its clips so far count
     if opts.get("cap_left") is not None:
         cap = min(cap, int(opts["cap_left"]))        # what is left of this stream's limit after clipping it live
-    stage2.select(items, cfg["quality_threshold"], cap, relative=0 if n else 10,
+    stage2.select(items, bar, cap, relative=0 if n or wide else 10,
                   exceptional=not n and opts.get("cap_left") is None)
     for it in items:
         row, sel, board = it["row"], it["sel"], it["board"]
@@ -398,7 +414,7 @@ def _decide(run, r0, r1, setp, T, exclude=()):
     _listen_to_picks(run, items, setp)
     T["deep"] = time.time() - t
     run.ingest(stage2={"reviewed": len(items), "accepted": sum(1 for i in items if i["decision"][0] == "accepted"),
-                       "threshold": cfg["quality_threshold"], "seconds": round(T["deep"], 1)})
+                       "threshold": bar, "seconds": round(T["deep"], 1)})
     return items
 
 
@@ -532,13 +548,16 @@ def refind_stream(pid, new_opts, setp, cancel):
     T = {}
     r0, r1 = float(p["a0"] or 0), float(p["a1"] or p["duration"] or run.src.duration)
     _scan(run, r0, r1, setp, T)
-    have = [(c["t0"], c["t1"]) for c in db.clips_for(pid)]
+    # a one-video campaign's clip that was deleted for its score alone may be good enough now
+    wide = _wide(run)
+    have = [(c["t0"], c["t1"]) for c in db.clips_for(pid)
+            if not (wide and c.get("let_go") and (c.get("let_go_why") or "").startswith("Rated "))]
     try:
         items = _decide(run, r0, r1, setp, T, exclude=have)
     except RuntimeError as e:
         setp("done", 1.0, str(e))
         return 0
-    n0 = len(have)
+    n0 = len(db.clips_for(pid))
     _produce(run, items, setp, T, base_idx=n0)
     run.set_stage("done")
     n = len(db.clips_for(pid)) - n0

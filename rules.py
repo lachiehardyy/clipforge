@@ -184,9 +184,12 @@ def learned(user_id, creator_id=None, min_each=2):
     return out
 
 
-def apply_learning(brief, user_id, creator_id=None):
-    """Add learned terms/weights to a parsed brief (a copy of what the instructions said, not a replacement)."""
+def apply_learning(brief, user_id, creator_id=None, avoid=True):
+    """Add learned terms/weights to a parsed brief (a copy of what the instructions said, not a replacement).
+    avoid=False leaves out the words your rejected clips have in common."""
     L = learned(user_id, creator_id)
+    if not avoid:
+        L = {**L, "avoid": []}
     have = set(brief.get("want", [])) | set(brief.get("avoid", []))
     brief["want"] = list(brief.get("want", [])) + [w for w in L["want"] if w not in have]
     brief["avoid"] = list(brief.get("avoid", [])) + [w for w in L["avoid"] if w not in have]

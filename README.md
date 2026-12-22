@@ -81,6 +81,7 @@ Open **Publishing**. You bring your own developer keys from each platform (free)
 
 **Modes** (on the Publishing page):
 - **Manual review** (default): only clips you approved are uploaded, and only when you press Publish.
+- **Campaigns about one video or stream**: that video is all there is to clip, so ClipForge takes every good moment from it (65+ instead of the usual bar, up to 30 clips) and posts those first. The campaign's own rules, the gambling block and the caption checks still apply. Change it on the Publishing page.
 - **Campaign automation** (off): ClipForge may post by itself, but only when every check passes: a learned ranker trained on at least 30 of your decisions, a campaign you joined and marked OK for automatic posting, a passed quality check, and a Viral Judge "Publish" verdict above your minimum. It posts as private / only me unless you choose otherwise, and at most 3 a day by default.
 - **Full manual**: ClipForge never uploads; export and post yourself, then press **I posted it**.
 

@@ -473,7 +473,10 @@ def score_pool(pid, words, energy, opts, st, r0, r1, exclude=()):
     for k, lvl in (opts.get("priorities") or {}).items():       # priorities from the instruction profile
         if k in brief["style"] and str(lvl).isdigit():
             brief["style"][k] *= rules.PRIORITY_MULT.get(int(lvl), 1.0)
-    brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"))
+    import queuerules
+    # a word that is often in clips you reject rules a moment out, which is too strict when one video is all there is
+    brief = rules.apply_learning(brief, prow.get("user_id") or 0, prow.get("creator_id"),
+                                 avoid=not queuerules.one_video(pid, st))
     ctx = rules.context_for_project(prow) if prow else {}
     # every clip profile looks at every moment; the one picked (video -> creator -> campaign) decides the score,
     # otherwise each moment's best fit does
@@ -535,7 +538,7 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
     picks.sort(key=lambda c: c["total"], reverse=True)
     if not n:          # only the very best of each video, as for streams (Settings > Clip production)
         import queuerules
-        cap = queuerules.limits(st)[1]
+        cap = queuerules.limits(st, pid)[1]
         kept = []
         for c in picks:
             if not queuerules.over_cap(len(kept), c["total"], cap):
@@ -545,10 +548,11 @@ def _pick_clips(pid, pdir, words, opts, st, r0, r1, setp, exclude=()):
 
 
 def clip_length_limits(opts, st):
-    """The shortest and longest clip wanted, in seconds. A campaign's limits win; otherwise Settings (default 20–60 s)."""
+    """The shortest and longest clip wanted, in seconds. A campaign's limits win; otherwise Settings (default 20–60 s).
+    0 means the campaign has no limit of its own (read as a real maximum, it kept those clips to 20-25 seconds)."""
     def num(v, d):
         try:
-            return float(v) if v not in (None, "") else d
+            return float(v) or d if v not in (None, "") else d
         except (TypeError, ValueError):
             return d
     lo = num(opts.get("min_len"), num(st.get("clip_min_sec"), 20.0))
@@ -567,7 +571,7 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     uid = prow.get("user_id") or 0
     st = db.get_settings(uid)
     import queuerules
-    bar = queuerules.limits(st)[0] if gate else None
+    bar = queuerules.limits(st, pid)[0] if gate else None
     ctx = rules.context_for_project(prow) if prow else {}
     pkey = clip_profiles.resolve(opts, ctx.get("creator"), ctx.get("campaign"))
     lo, hi = clip_length_limits(opts, st)
@@ -1716,6 +1720,38 @@ def _startup_jobs():
     except Exception:
         traceback.print_exc()
     _release_redo_hold()
+    try:
+        look_again()
+    except Exception:
+        traceback.print_exc()
+
+
+LOOKS = 3               # an app closed in the middle of looking again: tried at this many starts at most
+
+
+def look_again():
+    """The chosen videos of one-video campaigns that were clipped with a higher bar than now are gone through again,
+    for the clips that were left out. What was already read from the recording is reused. Returns the project ids."""
+    import footage
+    import queuerules
+    out = []
+    for u in db.q("SELECT id FROM users"):
+        st = db.get_settings(u["id"])
+        for pid in sorted(queuerules.video_projects(u["id"], st)):
+            p = db.get_project(pid)
+            had = ((_json(p.get("ingest"), {}) or {}).get("stage2") or {}).get("threshold")
+            bar = queuerules.limits(st, pid)[0]
+            opts = _json(p.get("options"), {}) or {}
+            seen = opts.get("looked_again") or {}
+            tries = seen.get("tries", 0) if seen.get("bar") == bar else 0
+            if p["status"] != "done" or had is None or had <= bar or tries >= LOOKS or not footage.is_stream_first(p):
+                continue
+            opts["looked_again"] = {"bar": bar, "tries": tries + 1}
+            db.update("projects", pid, options=json.dumps(opts), status="analyzing", progress=0.1, error=None,
+                      message="Looking for more clips for the campaign…")
+            submit(run_refind, pid, {}, prio=1)
+            out.append(pid)
+    return out
 
 
 def refresh_review_hooks(render_ids=()):
