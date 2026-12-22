@@ -190,3 +190,33 @@ def test_content_rewards_address_check():
     assert crsubmit.is_content_rewards("https://www.contentrewards.com/")
     assert not crsubmit.is_content_rewards("https://contentrewards.com.evil.io/x")
     assert not crsubmit.is_content_rewards("https://reachclipping.com/TJR")
+
+
+def test_claudes_clip_submitted_notes_mark_submissions(client, tmp_path, monkeypatch):
+    import json
+    import alerts
+    monkeypatch.setenv("CLIPFORGE_CR_INBOX", str(tmp_path / "box"))
+    told = []
+    monkeypatch.setattr(alerts, "submitted", lambda sid: told.append(sid))
+    cr = client.post("/api/campaigns", json={"name": "CR", "submit_url": "https://contentrewards.com/c/campaigns/abc"}).json()
+    uid = me(client)
+    mk = lambda url: client.post(f"/api/campaigns/{cr['id']}/submissions",
+                                 json={"clip_id": clip(project(uid), judge_of(80, 80, 80, 80)), "platform": "youtube",
+                                       "post_url": url, "posted": True}).json()
+    yt, tt, other = (mk("https://youtube.com/shorts/resLyIkRn60"), mk("https://tiktok.com/@vyralix09/video/7722259838968892692"),
+                     mk("https://youtube.com/shorts/zzzzzzzz"))
+    assert crsubmit.inbox_sweep() == 0                                 # no folder yet: nothing happens
+    box = tmp_path / "box"
+    box.mkdir()
+    note = lambda name, d: (box / name).write_text(json.dumps(d))
+    note("a.json", {"submission_id": yt["id"], "post_url": "https://www.youtube.com/watch?v=resLyIkRn60"})
+    note("b.json", {"submission_id": tt["id"], "post_url": "https://www.tiktok.com/@vyralix09/video/7722259838968892692?x=1"})
+    note("c.json", {"submission_id": other["id"], "post_url": "https://youtube.com/shorts/resLyIkRn60"})   # wrong clip
+    note("d.json", "not a note")
+    assert crsubmit.inbox_sweep() == 2
+    rows = {r["id"]: r for r in db.q("SELECT * FROM submissions")}
+    assert rows[yt["id"]]["status"] == rows[tt["id"]]["status"] == "submitted" and rows[yt["id"]]["submitted_at"]
+    assert rows[other["id"]]["status"] == "posted" and sorted(told) == sorted([yt["id"], tt["id"]])
+    assert not list(box.glob("*.json")) and sorted(p.name for p in (box / "not matched").iterdir()) == ["c.json", "d.json"]
+    note("e.json", {"submission_id": yt["id"], "post_url": "https://youtu.be/resLyIkRn60"})        # already done: no 2nd alert
+    assert crsubmit.inbox_sweep() == 0 and len(told) == 2 and not (box / "e.json").exists()
