@@ -846,8 +846,8 @@ def tick():
     try:
         import autopost
         import triage
-        triage.sweep()            # clips that can't post by themselves get a new hook, or leave the Review Queue
         autopost.sweep()          # 85+ clips with a caption the AI is sure about go to YouTube Shorts by themselves
+        triage.sweep()            # clips that can't post by themselves get a new hook, or leave the Review Queue
     except Exception:
         traceback.print_exc()
     try:

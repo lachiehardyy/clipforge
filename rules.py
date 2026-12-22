@@ -337,7 +337,7 @@ def validate_clip(clip, project):
         if camp.get("start_date") and today < camp["start_date"]:
             add("Campaign has started", False, f"starts {camp['start_date']}")
         if camp.get("end_date") and today > camp["end_date"]:
-            add("Campaign still running", False, f"ended {camp['end_date']}")
+            add(ENDED, False, f"ended {camp['end_date']}")
         if camp.get("watermark_id") or (cr or {}).get("watermark_id"):
             spec = watermark_spec(clip, project)
             add("Required watermark applied", spec is not None and bool(clip.get("used") is not None),
@@ -357,6 +357,24 @@ def validate_clip(clip, project):
         return "none", checks
     bad = [c for c in checks if c["kind"] == "auto" and not c["ok"]]
     return ("fail" if bad else "pass"), checks
+
+
+ENDED = "Campaign still running"        # the check that fails once a campaign is over
+
+
+def broken_rules(clip):
+    """Labels of the campaign rules a clip breaks. A campaign that has ended isn't one: its rules no longer apply, and
+    the clip can still go up on your channel like any other (it just isn't submitted)."""
+    if clip.get("qa") != "fail":
+        return []
+    try:
+        checks = json.loads(clip.get("checks") or "[]")
+    except ValueError:
+        checks = []
+    bad = [x.get("label") or "a campaign rule" for x in checks if x.get("ok") is False]
+    if ENDED in bad:
+        return [b for b in bad if b.startswith("Vertical")]
+    return bad or ["a campaign rule"]
 
 
 def platform_allowed(project, platform):
