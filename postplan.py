@@ -322,6 +322,7 @@ def _body(c, privacy):
 def due(user_id, st, now):
     """Is a scheduled clip ready to go up now? Top clips (autopost.py) let it go first: posting every 15 minutes, they
     would otherwise keep it waiting for as long as there are any."""
+    import gambling
     import publishing
     if publishing.mode(st) == "full_manual":
         return False
@@ -329,6 +330,7 @@ def due(user_id, st, now):
     for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=?", (user_id, now)):
         c = db.get_clip(r["clip_id"], user_id)
         if (hours or r.get("manual")) and c and c.get("status") == "ready" \
+                and gambling.state(c, st)[0] == "ok" \
                 and not (r.get("replaces_url") and _redo_blocker(r, c, user_id, st, now)):
             return True
     return False

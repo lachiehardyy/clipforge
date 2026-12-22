@@ -197,3 +197,14 @@ def test_no_clip_is_made_from_a_gambling_stream(client):
     db.update("projects", pid, title="casino night")
     pick = {"start": 10, "end": 40, "text": TEXT, "auto_title": "x", "total": 99, "subs": {}, "reasons": [], "peak_t": 20}
     assert pipeline._create_clips(pid, [pick], {}, 0) == []
+
+
+def test_a_scheduled_clip_that_cannot_be_checked_does_not_hold_up_the_rest(client, monkeypatch):
+    uid, cid = _setup(client)
+    monkeypatch.setattr(localai, "pick", lambda st, kind="text": ("h", "m"))
+    db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created, manual) VALUES(?,?,?,?,?,?,?,1)",
+         (uid, cid, "youtube", time.time() - 5, "public", "waiting", time.time()))
+    st = db.get_settings(uid)
+    assert not postplan.due(uid, st, time.time())
+    _looked(cid, False)
+    assert postplan.due(uid, st, time.time())
