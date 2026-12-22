@@ -250,13 +250,15 @@ def auto_post_result(job_id):
     """After an automatic post finishes (or fails), tell the user in the app and on their phone."""
     j = db.q("SELECT pb.*, c.title AS ctitle FROM publishes pb LEFT JOIN clips c ON c.id=pb.clip_id WHERE pb.id=?",
              (job_id,), one=True)
-    if not j or j.get("mode") not in ("auto", "auto_top", "scheduled") or j["status"] not in ("done", "error"):
+    if not j or j.get("mode") not in ("auto", "auto_top", "auto_tt", "scheduled") or j["status"] not in ("done", "error"):
         return
     posting_state(j)
     if j["mode"] == "auto_top":
         return top_post_result(j)
     if j["mode"] == "scheduled":
         return scheduled_post_result(j)
+    if j["mode"] == "auto_tt":
+        return tiktok_post_result(j)
     import publish
     import time
     plat = publish.PLATFORMS.get(j["platform"], {}).get("label", j["platform"])
@@ -291,6 +293,24 @@ def auto_post_result(job_id):
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     if _post_alert(j, st):
         push(j["user_id"], title, msg, click=click or j.get("url") or "", tags=tags, priority=prio, st=st, copy=copy)
+
+
+def tiktok_post_result(j):
+    """A YouTube post was sent on to TikTok (bufferpost.py). Told inside ClipForge; the phone only hears about it with
+    "everything else" switched on."""
+    import time
+    if j["status"] == "error" and j.get("stage") == "signin":
+        return                    # a sign-in problem: bufferpost already said so, once
+    name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
+    ok = j["status"] == "done"
+    title = "Posted to TikTok" if ok else "TikTok post failed"
+    text = f"Posted '{name}' to TikTok too." if ok else f"'{name}' didn't go up on TikTok: {(j.get('message') or '')[:200]}"
+    db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
+         (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
+    st = db.get_settings(j["user_id"])
+    if _post_alert(j, st):
+        push(j["user_id"], title, text, click=j.get("url") or "", tags=["tada" if ok else "warning"],
+             priority=3 if ok else 4, st=st)
 
 
 def top_post_result(j):

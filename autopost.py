@@ -23,7 +23,8 @@ After posting, your phone gets an alert with the link to the post. The clip stay
 (top_keep_minutes) so you can take the post down, fix the clip and post it yourself. Then its video is deleted from
 ClipForge (storage.py). "Keep in ClipForge" on the Review Queue stops that for one clip.
 
-TikTok and Instagram are never posted automatically: they stay in Post by hand.
+With TikTok connected through Buffer, each post is sent on to TikTok as well (bufferpost.py). Instagram stays in Post
+by hand.
 """
 import json
 import re

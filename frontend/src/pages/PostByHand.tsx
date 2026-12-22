@@ -41,7 +41,7 @@ export default function PostByHand() {
   const copy = async (t: string, what: string) => toast((await copyText(t)) ? `${what} copied` : 'Could not copy', false);
   return (
     <>
-      <PageHeader title="Post by hand" sub="Every clip that goes up on YouTube waits here for TikTok and Instagram. Download it, copy the caption, post it in the app, then tick it off. Campaign clips also wait here to be submitted: “Submit to Content Rewards” copies the post link and opens the campaign’s submit page." />
+      <PageHeader title="Post by hand" sub="Every clip that goes up on YouTube waits here for TikTok and Instagram. Download it, copy the caption, post it in the app, then tick it off. With TikTok connected on the Publishing page, ClipForge does the TikTok part for you. Campaign clips also wait here to be submitted: “Submit to Content Rewards” copies the post link and opens the campaign’s submit page." />
       <div className="mb-4 flex flex-wrap items-center gap-4">
         <Check checked={showDone} onChange={setShowDone}>Show finished ones too</Check>
         <Muted className="flex items-center gap-1.5"><Smartphone className="size-4" />Posting from your phone? AirDrop the downloaded file to it (it lands in Photos), and copy the caption into Notes or a message to yourself.</Muted>

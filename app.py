@@ -45,6 +45,7 @@ import api2
 import api3
 import api4
 import autopost
+import bufferpost
 import captions
 import clip_profiles
 import db
@@ -136,7 +137,7 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 # storage and speed (see storage.py)
                 *storage.KEYS,
                 # top clips posted to YouTube Shorts by themselves (see autopost.py)
-                *autopost.KEYS,
+                *autopost.KEYS, "tt_auto",
                 # finding trending streamers (see rising.py)
                 *rising.KEYS,
                 # clips you picked or approved, posted at your posting times (see postplan.py)
@@ -756,6 +757,7 @@ def connections(user=Depends(current_user)):
         c = conns.get(key)
         out.append({"platform": key, "label": meta["label"], "connected": bool(c),
                     "account": c["account"] if c else None,
+                    "via_buffer": key == "tiktok" and bool(bufferpost.connection(user["id"])),
                     "configured": bool(s.get(meta["id_key"]) and s.get(meta["secret_key"]))})
     return out
 
