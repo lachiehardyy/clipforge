@@ -1,3 +1,8 @@
+2026-12-22 14 - The corrected Speed/Jamal and Lacy/Clix clips get their right hooks back.
+- When you signed in to Claude, ClipForge rewrote the hooks of waiting clips, and also changed those two corrected ones. They get their corrected hooks back and are made again before they post.
+- From now on, a clip whose hook you wrote or changed yourself is never rewritten.
+- A clip you scheduled goes up before the ones ClipForge picks itself. Before, those could keep it waiting for hours.
+
 2026-12-22 11 - Clips only post at your recommended times.
 - Publishing has a new "Posting times" card with the 40 hours a week YouTube recommended for your channel, already filled in and switched on. Click a box to add or remove an hour.
 - Everything ClipForge posts by itself now waits for one of those hours, on YouTube and on TikTok. Clips you had already scheduled for another time move to the next free one.
