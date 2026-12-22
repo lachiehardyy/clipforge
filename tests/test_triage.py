@@ -179,3 +179,32 @@ def test_update_lowers_only_the_90_bar(client):
         db.set_setting(uid, "top_auto_confidence", was)
         schema._m22_triage()
         assert db.get_settings(uid)["top_auto_confidence"] == now
+
+
+def test_live_clip_whose_recording_is_gone_is_taken_out_without_writing_hooks(client, tmp_path):
+    uid, cid = _setup(client)
+    db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]))
+    _checked(cid)
+    cut = tmp_path / "1_1_10.mp4"
+    db.update("projects", db.get_clip(cid)["project_id"], live_session=1, source=str(cut))
+    cfg = autopost.settings(uid)
+    assert triage.verdict(db.get_clip(cid), cfg)[0] == "remove"
+    cut.write_bytes(b"x")
+    assert triage.verdict(db.get_clip(cid), cfg)[0] == "fix"
+
+
+def test_live_recording_is_kept_while_its_clip_may_need_a_new_hook(client, tmp_path):
+    import os
+    import livewatch
+    uid, cid = _setup(client)
+    d = tmp_path / "live" / "cuts"
+    d.mkdir(parents=True)
+    cut = d / "1_1_10.mp4"
+    cut.write_bytes(b"x")
+    os.utime(cut, (time.time() - 5 * 3600,) * 2)
+    db.update("projects", db.get_clip(cid)["project_id"], live_session=1, source=str(cut))
+    livewatch.tidy_cuts(tmp_path)
+    assert cut.exists()
+    triage.let_go(cid, "x")
+    livewatch.tidy_cuts(tmp_path)
+    assert not cut.exists()

@@ -3,6 +3,7 @@
 - When a clip is good but its hook isn't true to what happens, the AI now writes new hooks, told what was wrong with the last one. A hook has to pass the check before the clip is made again with it, and then the clip posts by itself.
 - Clips that still can't post are taken out of the queue: no new hook passed, they're rated under your automatic-posting score, or they waited a week. This doesn't count as you rejecting them, so it doesn't change what ClipForge learns.
 - Changed your mind? "Show taken out" above the Review Queue lists them with the reason and a "Put back" button. Their videos are deleted after 2 days.
+- A clip caught live keeps its recording for up to 2 days while it waits, so its hook can still be changed. Older live clips whose recording is already gone are taken out if their hook failed the check.
 - Clips you edited, trimmed, scheduled or put back are always left for you.
 - If you had "How sure the AI must be" at 90%, it's now 80%. The AI scores in steps of about 10, so 90% let through almost nothing but a perfect score.
 - Clips already posted to YouTube no longer show as waiting.

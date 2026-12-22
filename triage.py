@@ -17,6 +17,7 @@ import json
 import threading
 import time
 import traceback
+from pathlib import Path
 
 import autopost
 import db
@@ -24,6 +25,7 @@ import db
 TRIES = 2            # rounds of new hooks (each round is several hooks)
 OPTIONS = 3          # hooks checked per round
 KEEP_HOURS = 48
+GONE = "Its hook needed changing, but the stream's video is no longer available to make it again."
 _fixing = set()      # clips whose new hook is being rendered right now
 
 
@@ -75,7 +77,20 @@ def verdict(c, cfg, now=None):
         return "remove", _sentence(_clip_is_the_problem(k))
     if (c.get("hook_tries") or 0) >= TRIES:
         return "remove", "The AI couldn't write a hook that's true to the clip. " + _sentence((k.get("problems") or [""])[0])
+    if not can_render(c):
+        return "remove", GONE + " " + _sentence((k.get("problems") or [""])[0])
     return "fix", ""
+
+
+def can_render(c):
+    """Can this clip's video be made again? Not when it was caught live and the recording has been deleted since."""
+    import footage
+    if not json.loads(c.get("cards") or "[]"):
+        return True                   # the hook isn't on the video, so nothing has to be rendered
+    p = db.get_project(c["project_id"]) or {}
+    src = p.get("source") or ""
+    return not p.get("live_session") or bool(p.get("src_path")) or Path(src).exists() \
+        or footage.have(p["id"], c["t0"] - 1.0, c["t1"] + 1.0)
 
 
 def _sentence(s):
@@ -251,7 +266,7 @@ def _render(before):
         if c and (c.get("version") or 0) <= (before.get("version") or 0):
             db.update("clips", cid, cap=before["cap"], cards=before["cards"], title=before["title"], status="ready",
                       file=before["file"], error=None)
-            let_go(cid, "Its hook needed changing, but the stream's video is no longer available to make it again.")
+            let_go(cid, GONE)
     finally:
         pipeline._length_fixed.discard(cid)
         _fixing.discard(cid)
