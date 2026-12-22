@@ -230,6 +230,7 @@ def _redo_blocker(r, c, uid, st, now):
     there = publish.youtube_exists(token, vid)
     db.update("scheduled_posts", r["id"], gone_checked=now)
     if there is None:
+        db.update("scheduled_posts", r["id"], message="Can't reach YouTube to check the old post")
         return "Can't reach YouTube to check the old post"
     if there:
         db.update("scheduled_posts", r["id"], message=WAIT_DELETE)

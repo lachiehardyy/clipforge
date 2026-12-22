@@ -1,3 +1,6 @@
+2026-12-22 24 - A corrected clip no longer waits for an old post you already deleted.
+- ClipForge still thought the old Speed post existed after it was deleted. It now also checks whether anyone can still see it. If not, the corrected clip goes up at the next posting time.
+
 2026-12-22 23 - TikTok posts get TikTok's own popular hashtags.
 - Clips that go to TikTok by themselves now use #explore #fyp #foryoupage #trending #foryou instead of YouTube's hashtags. YouTube keeps its own.
 - TikTok allows 5 hashtags per post. A campaign's own hashtags always go first and yours fill the places left, in the order you gave. #capcut and #viral are 6th and 7th, so they don't fit.
