@@ -1,3 +1,10 @@
+2026-12-22 11 - Clips only post at your recommended times.
+- Publishing has a new "Posting times" card with the 40 hours a week YouTube recommended for your channel, already filled in and switched on. Click a box to add or remove an hour.
+- Everything ClipForge posts by itself now waits for one of those hours, on YouTube and on TikTok. Clips you had already scheduled for another time move to the next free one.
+- The day's posts are shared over the day's times instead of all going up in the first one. There is room for up to 4 posts in each hour.
+- "Post now", "Publish", and a date and time you set yourself on a clip still go up when you say.
+- A posted clip's video stays in ClipForge until it has gone to TikTok too.
+
 2026-12-22 10 - Updating no longer loses the streams being clipped.
 - Streams that were waiting or being worked on when ClipForge restarts now start again by themselves. Before, a campaign's video needed "Try again", moments caught live were thrown away, and a stream interrupted by three updates was given up on.
 - A stream whose clips were already picked keeps them, and only the unfinished videos are made again.

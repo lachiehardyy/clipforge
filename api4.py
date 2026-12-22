@@ -330,6 +330,23 @@ def register(app, current_user, data_dir):
                                                         "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
                                                         "post_from", "post_until")}}
 
+    # ------------------------------------------------------------------ the hours of the week when clips may post
+    @app.get("/api/post-times")
+    def post_times(user=Depends(current_user)):
+        import posttimes
+        return posttimes.state(user["id"])
+
+    @app.put("/api/post-times")
+    async def post_times_save(request: Request, user=Depends(current_user)):
+        """{hours: {"mon": [3, 6, ...], ...}, on: true}: either or both."""
+        import posttimes
+        b = await request.json()
+        try:
+            posttimes.save(user["id"], b.get("hours"), b.get("on"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return posttimes.state(user["id"])
+
     # ------------------------------------------------------------------ clips you picked, posted at set times
     @app.get("/api/schedule")
     def schedule_list(user=Depends(current_user)):

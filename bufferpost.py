@@ -17,7 +17,8 @@ sweep() (every minute, from the monitor) also sends each clip that ClipForge pos
   * publicly posted ones, posted after TikTok was connected (never the backlog),
   * clips that never had a TikTok job of any kind (posted by hand and skipped ones count too),
   * clips whose campaign allows TikTok,
-  * at most 15 in 24 hours (TikTok's limit for posts from other apps), 10 minutes apart.
+  * at most 15 in 24 hours (TikTok's limit for posts from other apps), 10 minutes apart,
+  * during your posting times, when those are on (posttimes.py).
 """
 import base64
 import json
@@ -31,6 +32,7 @@ from datetime import datetime, timezone
 import requests
 
 import db
+import posttimes
 from publish import PublishError, TryLater
 
 API = "https://api.buffer.com"
@@ -391,6 +393,15 @@ def candidates(user_id, conn, now=None):
     return out
 
 
+def waiting(user_id, clip_id, now=None):
+    """Is this clip still to go to TikTok (at the next posting time, say)? Then its video has to stay."""
+    import publishing
+    st = db.get_settings(user_id)
+    c = connection(user_id)
+    return bool(c and auto_on(st) and publishing.mode(st) != "full_manual"
+                and any(x["id"] == clip_id for x in candidates(user_id, c, now)))
+
+
 def _sent_on(user_id, now):
     """Times of every TikTok upload in the last 24 hours (ones that failed to sign in uploaded nothing)."""
     return [r["created"] for r in db.q("SELECT created FROM publishes WHERE user_id=? AND platform='tiktok' AND "
@@ -416,6 +427,8 @@ def sweep(now=None):
             if not c or not auto_on(st) or publishing.mode(st) == "full_manual":
                 continue
             if c.get("problem") and now - float(c.get("problem_at") or 0) < PROBLEM_RETRY:
+                continue
+            if not posttimes.may_start(st, now, posttimes.LAST_TIKTOK):
                 continue
             times = _sent_on(uid, now)
             if len(times) >= MAX_DAY or (times and now - max(times) < MIN_GAP):

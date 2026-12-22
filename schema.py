@@ -235,6 +235,15 @@ def _m26_resume():
          "AND NOT EXISTS (SELECT 1 FROM clips c WHERE c.project_id=projects.id)", (time.time() - 3 * 86400,))
 
 
+def _m27_post_times():
+    """Lachie, 2026-12-22: everything posts only in the channel's recommended times. On for accounts that exist now."""
+    import json
+    import posttimes
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], "post_times", json.dumps(posttimes.RECOMMENDED))
+        db.set_setting(u["id"], "post_times_on", "1")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -258,7 +267,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts),
               (24, "add a streamer by name: their channels belong together", _m24_person),
               (25, "find trending streamers and follow them", _m25_rising),
-              (26, "recordings interrupted by an update start again", _m26_resume)]
+              (26, "recordings interrupted by an update start again", _m26_resume),
+              (27, "post only in the channel's recommended times", _m27_post_times)]
 
 
 def migrate():
