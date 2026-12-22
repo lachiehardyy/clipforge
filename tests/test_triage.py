@@ -95,15 +95,84 @@ def test_failed_hook_is_rewritten_and_rendered_only_when_it_passes(client, monke
     assert autopost.check_of(c) is None                                         # the finished clip is checked in full
 
 
-def test_taken_out_when_no_hook_passes(client, monkeypatch):
+def test_a_good_clip_is_kept_and_posts_without_a_hook_when_none_passes(client, monkeypatch):
     uid, cid = _setup(client)
+    db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]))
     _checked(cid)
-    monkeypatch.setattr(pipeline, "submit", lambda *a, **k: pytest.fail("nothing to render"))
+    jobs = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
     write, notes = _writer("Chat was scared of a costume 😭")
-    assert not triage.fix(db.get_clip(cid), db.get_settings(uid), ask=lambda p, t: dict(BAD), write=write)
+    st, cfg = db.get_settings(uid), autopost.settings(uid)
+    assert not triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(BAD), write=write)
     c = db.get_clip(cid)
-    assert len(notes) == triage.TRIES and c["let_go"] and "It never happened." in c["let_go_why"]
+    assert len(notes) == triage.TRIES and not c["let_go"] and c["file"] and not jobs
     assert json.loads(c["cap"])["title"] == CAP["title"]                        # still matches what's on the video
+    assert triage.verdict(c, cfg)[0] == "later" and triage.verdict(c, cfg, time.time() + triage.LATER + 1)[0] == "fix"
+    assert triage.fix(c, st, ask=lambda p, t: dict(BAD), write=write)
+    c = db.get_clip(cid)
+    cap = json.loads(c["cap"])
+    assert len(notes) == triage.ALL_TRIES and json.loads(c["cards"]) == [] and len(jobs) == 1 and not c["let_go"]
+    assert cap["title"] == cap["main"] == cap["post_title"] and "stream" in cap["title"] and cap["tags"] == CAP["tags"]
+    triage._fixing.clear()
+    db.update("clips", cid, status="ready")
+    res = autopost.run_check(db.get_clip(cid), st, ask=lambda *a: pytest.fail("nothing to judge"), look=lambda j: {})
+    assert res["ok"]
+    db.update("clips", cid, autocheck=json.dumps(res))
+    assert autopost.passed(db.get_clip(cid), cfg) and autopost.body_for(db.get_clip(cid), cfg)["title"] == cap["title"]
+    assert not autopost.is_plain({**cap, "main": "Kai got arrested 😭"})            # changed by hand: checked like any other
+
+
+def test_later_rounds_wait_for_claude(client, monkeypatch):
+    import claudeplan
+    uid, cid = _setup(client)
+    client.put("/api/settings", json={"claude_plan": "on"})
+    _checked(cid)
+    db.update("clips", cid, hook_tries=triage.TRIES)
+    monkeypatch.setattr(claudeplan, "usable", lambda spare=0: False)
+    write, notes = _writer("Chat was scared of a costume 😭")
+    st = db.get_settings(uid)
+    assert not triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(GOOD), write=write)
+    assert not notes and db.get_clip(cid)["hook_next"] > time.time()
+    db.update("clips", cid, created=time.time() - triage.CLAUDE_WAIT - 60)          # not for ever
+    assert triage.fix(db.get_clip(cid), st, ask=lambda p, t: dict(GOOD), write=write) and notes
+
+
+def test_good_clips_deleted_for_their_text_come_back_once(client, monkeypatch):
+    uid, cid = _setup(client)
+    pid = db.get_clip(cid)["project_id"]
+    db.update("clips", cid, let_go=time.time(), let_go_why="The AI couldn't write a hook that's true to the clip. No.", file=None,
+              cleared=time.time(), cleared_why="let_go", cards=json.dumps([{"text": "x"}]), hook_tries=2)
+    jobs = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
+    db.update("projects", pid, live_session=1, source="/gone.mp4")
+    st, cfg = db.get_settings(uid), autopost.settings(uid)
+    assert triage.bring_back(uid, st, cfg) == []                                # caught live, recording gone
+    db.update("projects", pid, live_session=None)
+    db.update("clips", cid, score=70)
+    assert triage.bring_back(uid, st, cfg) == []                                # not good enough anyway
+    db.update("clips", cid, score=90)
+    assert triage.bring_back(uid, st, cfg) == [cid] and db.get_settings(uid)["text_deletes_back"] == "1"
+    c = db.get_clip(cid)
+    assert c["status"] == "queued" and c["let_go"] is None and c["hook_tries"] == 0
+    monkeypatch.setattr(pipeline, "render_clip_row", lambda i: db.update("clips", i, status="error", error="404"))
+    fn, a = jobs[0]
+    fn(*a)                                                                      # the replay was taken down
+    c = db.get_clip(cid)
+    assert c["let_go"] and c["status"] == "ready" and c["let_go_why"] == triage.GONE
+
+
+def test_footage_of_waiting_clips_is_kept(client, monkeypatch):
+    import types
+    import footage
+    import storage
+    uid, cid = _setup(client)
+    c = db.get_clip(cid)
+    monkeypatch.setattr(footage, "source_for", lambda pid: types.SimpleNamespace(key=f"k{pid}"))
+    seg = [db.x("INSERT INTO segments(source_key, t0, t1, file, bytes, quality, created, used) VALUES(?,?,?,?,?,?,1,1)",
+                (f"k{c['project_id']}", a, b, "cache/x.mp4", 1, "final")) for a, b in ((c["t0"] - 5, c["t1"] + 5), (c["t1"] + 99, c["t1"] + 200))]
+    assert storage._needed_footage() & set(seg) == {seg[0]}
+    db.update("clips", cid, let_go=1)
+    assert not storage._needed_footage() & set(seg)
 
 
 def test_ai_not_answering_does_not_take_a_clip_out(client):
@@ -117,7 +186,7 @@ def test_ai_not_answering_does_not_take_a_clip_out(client):
     assert c["let_go"] is None and triage.verdict(c, autopost.settings(uid))[0] == "wait"
 
 
-def test_failed_render_puts_the_old_hook_back(client, monkeypatch):
+def test_failed_render_puts_the_old_hook_back_and_is_tried_again(client, monkeypatch):
     uid, cid = _setup(client)
     db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]), version=1)
     _checked(cid)
@@ -130,6 +199,10 @@ def test_failed_render_puts_the_old_hook_back(client, monkeypatch):
     fn(*a)                                                                      # the footage is gone, so this fails
     c = db.get_clip(cid)
     assert (c["cap"], c["cards"], c["title"]) == (before["cap"], before["cards"], before["title"])
+    assert not c["let_go"] and c["render_fails"] == 1 and triage.verdict(c, autopost.settings(uid))[0] == "later"
+    db.update("clips", cid, render_fails=triage.RENDER_TRIES - 1)
+    triage._render(db.get_clip(cid))
+    c = db.get_clip(cid)
     assert c["let_go"] and "no longer available" in c["let_go_why"] and not triage._fixing
 
 

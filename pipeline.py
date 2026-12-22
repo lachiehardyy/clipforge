@@ -1727,11 +1727,6 @@ def _startup_jobs():
         look_again()
     except Exception:
         traceback.print_exc()
-    try:
-        import triage
-        triage.bring_back()
-    except Exception:
-        traceback.print_exc()
 
 
 LOOKS = 3               # an app closed in the middle of looking again: tried at this many starts at most

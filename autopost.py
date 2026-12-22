@@ -283,6 +283,7 @@ def is_plain(cap):
 
 def _other_problems(c, cap, campaign_tags=()):
     """What can be wrong besides the words of the hook, caption and title: hashtags, length, the clip itself."""
+    import captions
     out = []
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]

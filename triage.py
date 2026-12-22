@@ -148,6 +148,8 @@ def sweep(now=None):
         cfg = autopost.settings(st=st)
         if not on(cfg) or not db.get_connection(u["id"], "youtube") or not _ai_ready(st):
             continue
+        if not st.get("text_deletes_back"):
+            bring_back(u["id"], st, cfg)
         todo, unchecked = [], False
         can_post = {c["id"] for c in autopost.candidates(u["id"], cfg, now)}
         for c in waiting(u["id"]):
@@ -249,8 +251,8 @@ def plain(c, old=None):
     import rules
     proj = db.get_project(c["project_id"]) or {}
     ctx = rules.context_for_project(proj) if proj else {}
-    who = captions.people((ctx or {}).get("creator"), "", "")
-    cr = (ctx or {}).get("creator") or {}
+    cr = (ctx or {}).get("who") or {}
+    who = captions.people({k: cr.get(k) for k in ("handle", "name")}, "", "")
     name = who[0]["call"] if who else captions.clean_name(cr.get("name") or cr.get("handle") or proj.get("creator_name"))
     try:
         podcast = pipeline.edit_category(proj, ctx, None, c.get("transcript") or "") == "podcast"
@@ -258,6 +260,13 @@ def plain(c, old=None):
         podcast = False
     line = (f"{name} on the podcast 🎙️" if podcast else f"{name} on stream 👀") if name else "Straight from the stream 👀"
     out = {k: v for k, v in (old or {}).items() if k in ("tags", "attribution", "hooks", "read", "people", "summary")}
+    # every hashtag the last check asks for, so it can't fail on one
+    camp = (ctx or {}).get("campaign")
+    tags = [str(t) for t in out.get("tags") or []]
+    need = (rules._hashtags(camp.get("hashtags")) if camp else []) + list(captions.STANDARD_TAGS)
+    if not {t.lower() for t in tags} - set(captions.STANDARD_TAGS):
+        need.append("#podcast" if podcast else "#streamer")
+    out["tags"] = tags + [t for t in need if t.lower() not in {x.lower() for x in tags}]
     return {**out, "title": line, "main": line, "post_title": line, "alts": ["", ""], "writer": "plain", "plain": line}
 
 
@@ -340,27 +349,22 @@ def _render(before):
 
 # ---------------------------------------------------------------- clips deleted for their text, before that stopped
 
-def bring_back():
+def bring_back(user_id, st, cfg):
     """Once: good clips that were deleted only because of their text are made again from the recording, and then get a new
     hook like any other. The ones caught live can't be: their recording is gone. -> the clip ids"""
     import pipeline
+    db.set_setting(user_id, "text_deletes_back", "1")
     out = []
-    for u in db.q("SELECT id FROM users"):
-        st = db.get_settings(u["id"])
-        cfg = autopost.settings(st=st)
-        if st.get("text_deletes_back") or not on(cfg):
+    for c in db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.let_go IS NOT NULL "
+                  "AND c.file IS NULL AND c.decision IS NULL AND c.auto_posted IS NULL AND c.created>? AND "
+                  "(c.let_go_why LIKE 'The AI couldn''t write a hook%' OR c.let_go_why LIKE 'Its hook needed changing%')",
+                  (user_id, time.time() - autopost.FRESH + 86400)):
+        if c["score"] is None or c["score"] < score_bar(c["project_id"], cfg) or not can_render(c):
             continue
-        db.set_setting(u["id"], "text_deletes_back", "1")
-        for c in db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.let_go IS NOT NULL "
-                      "AND c.file IS NULL AND c.decision IS NULL AND c.auto_posted IS NULL AND c.created>? AND "
-                      "(c.let_go_why LIKE 'The AI couldn''t write a hook%' OR c.let_go_why LIKE 'Its hook needed changing%')",
-                      (u["id"], time.time() - autopost.FRESH + 86400)):
-            if c["score"] is None or c["score"] < score_bar(c["project_id"], cfg) or not can_render(c):
-                continue
-            db.update("clips", c["id"], let_go=None, let_go_why=None, status="queued", hook_tries=0, hook_next=None,
-                      autocheck=None, error=None)
-            pipeline.submit(_remake, c, prio=4)
-            out.append(c["id"])
+        db.update("clips", c["id"], let_go=None, let_go_why=None, status="queued", hook_tries=0, hook_next=None,
+                  autocheck=None, error=None)
+        pipeline.submit(_remake, c, prio=4)
+        out.append(c["id"])
     return out
 
 
