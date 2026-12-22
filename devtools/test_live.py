@@ -18,7 +18,7 @@ import engine  # noqa
 words_all = json.loads(Path(tjson).read_text())
 
 
-def fake(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False):
+def fake(wav, model_size=None, language=None, offset=0.0, total=0.0, progress=None, english=False, hints=""):
     n = engine._wav_seconds(wav)
     return [{**w, "s": round(w["s"] - start, 2), "e": round(w["e"] - start, 2)} for w in words_all
             if start + offset - 0.01 <= w["s"] and w["e"] <= start + offset + n + 0.01], "en"

@@ -58,7 +58,8 @@ def window_words(run, w0, w1):
     sl = {"t0": float(e["t0"]) + i0 * step, "step": step, "db": e["db"][i0:i1]}
     if cfg["stage2_model"] == cfg["stage1_model"] or run.used_captions:
         return [w for w in run.words if w0 - 0.5 <= w["s"] <= w1 + 0.5], sl, "reused the scan's transcript"
-    h = hashlib.sha1(f"{run.src.key}|{int(w0)}|{int(w1)}|{cfg['stage2_model']}|v{VERSION}".encode()).hexdigest()[:24]
+    hints = run.hints(w0, w1)
+    h = hashlib.sha1(f"{run.src.key}|{int(w0)}|{int(w1)}|{cfg['stage2_model']}|{hints}|v{VERSION}".encode()).hexdigest()[:24]
     cp = Path(run.data) / "cache" / "windows" / f"{h}.json"
     cp.parent.mkdir(parents=True, exist_ok=True)
     if cp.exists():
@@ -73,7 +74,7 @@ def window_words(run, w0, w1):
         got = run.src.audio_wav(w0, w1, wav, kind="stage2_audio", cancel=run.cancelled)
         start = got.get("start", w0)
         energy = engine.audio_energy(wav, start)
-        words = run.transcribe(wav, start, w1 - start, cfg["stage2_model"])
+        words = run.transcribe(wav, start, w1 - start, cfg["stage2_model"], hints)
     cp.write_text(json.dumps({"words": words, "energy": energy}))
     return words, energy, f"re-listened with the {cfg['stage2_model']} model"
 

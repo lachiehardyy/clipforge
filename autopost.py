@@ -45,7 +45,8 @@ MIN_SCORE, MIN_CONF = 80, 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
 FRESH = 7 * 86400            # only clips made in the last 7 days (triage.py takes older undecided ones out of the queue)
-CHECK_V = 3                  # bump when the check changes so old results are redone (2: names + Title Case fixed;
+CHECK_V = 4                  # 4: words read for mishearings and guessed he/she first (pipeline.read_words)
+                             # bump when the check changes so old results are redone (2: names + Title Case fixed;
                              # 3: post titles read in Title Case, the judge told who the streamer and guests are)
 RECHECK = 6 * 3600           # a check that couldn't run (AI busy, file missing) is tried again after this
 DECOY = "Bro just got arrested live on stream for stealing a plane 😳"
@@ -230,6 +231,10 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     # are names; every word is capitalised, so only known names keep their capital
     if pt and not captions.grounded(captions.untitle_names(pt, text + " " + (names or "")), text + " " + (names or "")):
         out.append("the post title mentions names, numbers or events that aren't in the transcript")
+    for what, line in (("caption", main), ("post title", pt)):
+        why = captions.pronoun_problem(line, text, names)
+        if why:
+            out.append(f"the {what}: {why}")
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]
     if miss:
@@ -453,7 +458,15 @@ def _check_bg(cid, st):
     try:
         c = db.get_clip(cid)
         if c:
+            import pipeline
+            words = pipeline.read_words(cid)
+            if words == "fixed":
+                return                  # it's being made again with the right words; the new version is checked after that
+            c = db.get_clip(cid)
             res = run_check(c, st)
+            if words == "stuck":
+                res["ok"] = False
+                res["problems"].append("a word in its captions is wrong, and the recording is gone so it can't be made again")
             db.update("clips", cid, autocheck=json.dumps(res))
     except Exception:
         traceback.print_exc()

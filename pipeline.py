@@ -556,7 +556,7 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     allw = None
     import trimlearn
     ask = cut_ask(st)
-    i = base_idx
+    kept = []
     for c in picks:
         # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
         # length is a hard rule (widened in whole sentences, never shipped short)
@@ -595,9 +595,13 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
                 db.update("candidates", c["candidate_id"], status="rejected",
                           reason=f"Misses the quality standard: {miss}"[:300])
             continue
-        i += 1
+        kept.append((c, cut, jd, final))
+    # misheard words are put right before anything is written from them: the captions, the hook, the title
+    kept = _proofread_picks(pid, prow, ctx, st, kept, allw)
+    for i, (c, cut, jd, final) in enumerate(kept, base_idx + 1):
         # the on-screen hook and the post caption are written together, by the local AI when there is one
         cap = clip_hook_and_caption(c["text"], c["auto_title"], ai_host, ai_model, jd, pkey, opts.get("brief"), ctx)
+        cap["read"] = WORDS_READ
         cards = []
         if opts.get("cards", True) and cap.get("title"):
             cards = [{"text": cap["title"], "start": 0.3, "end": round(min(4.0, max(2.0, (c["end"] - c["start"]) * 0.3)), 1)}]
@@ -624,6 +628,127 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
             db.update("clips", ids[-1], candidate_id=c["candidate_id"])
             db.update("candidates", c["candidate_id"], clip_id=ids[-1])
     return ids
+
+
+def _proofread(pid, prow, ctx, st, spans, words):
+    """The words of these stretches read again for misheard ones (see proofread.py) and saved in the project's
+    transcript. -> (all the words, [[fix] per stretch], who read them)"""
+    import proofread
+    ingest = _json(prow.get("ingest"), {}) or {}
+    try:
+        second = json.loads((project_dir(pid) / "second.json").read_text())
+    except (OSError, ValueError):
+        second = None
+    cat = edit_category(prow, ctx, ctx.get("clip_profile"))
+    pctx = proofread.context(words, ctx.get("creator"), ctx.get("source_title") or prow.get("title") or "",
+                             ingest.get("chapters"), podcast=cat == "podcast")
+    new, fixes, who = proofread.proofread(words, spans, pctx, claude_key_for(ctx), second)
+    if new != words:
+        (project_dir(pid) / "transcript.json").write_text(json.dumps(new))
+    for f in (f for fx in fixes for f in fx):
+        print(f"[clipforge] Misheard word fixed ({who}): \"{f['written']}\" -> \"{f['said']}\"")
+    return new, fixes, who
+
+
+def _proofread_picks(pid, prow, ctx, st, kept, allw):
+    """Picked moments [(clip, cut, verdict, score)] with their misheard words put right. Never stops a clip being made."""
+    if not kept or not allw:
+        return kept
+    try:
+        import proofread
+        new, fixes, _who = _proofread(pid, prow, ctx, st, [(c["start"], c["end"]) for c, *_ in kept], allw)
+        out = []
+        for (c, *rest), fx in zip(kept, fixes):
+            ws = [w for w in new if w["s"] >= c["start"] - 0.05 and w["e"] <= c["end"] + 0.1]
+            if ws:
+                c = dict(c, words=ws, text=" ".join(w["w"] for w in ws), auto_title=proofread.fix_text(c["auto_title"], fx))
+            out.append((c, *rest))
+        return out
+    except Exception:
+        traceback.print_exc()
+        return kept
+
+
+WORDS_READ = 1             # a clip's cap["read"]: its words were read for mishearings. Bump to read waiting clips again
+
+
+def _can_remake(p):
+    """The recording is still there (or can be fetched again) to make a clip from."""
+    if p.get("src_path"):
+        return (DATA / p["src_path"]).exists()
+    src = str(p.get("source") or "")
+    return src.startswith(("http://", "https://")) or Path(src).exists()
+
+
+def read_words(cid):
+    """Before a waiting clip can post: read its words once for mishearings (clips made before proofreading existed).
+    A wrong word means a new hook, caption and title from the right words, and a fresh render.
+    -> "ok", "fixed" (being made again) or "stuck" (wrong, but the recording is gone)"""
+    c = db.get_clip(cid)
+    cap = _json(c.get("cap"), {}) or {}
+    if (cap.get("read") or 0) >= WORDS_READ or c.get("mine"):
+        return "ok"
+    try:
+        p = db.get_project(c["project_id"])
+        st = db.get_settings(p["user_id"])
+        ctx = rules.context_for_project(p)
+        allw = _transcript_of(p["id"])
+        if allw and ((_json(p.get("ingest"), {}) or {}).get("stage1") or {}).get("asr") == "captions" and _can_remake(p):
+            _hear_clip(c, p, st, allw)
+            allw = _transcript_of(p["id"])
+        old = " ".join(w["w"] for w in allw if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1)
+        new, fixes, _who = _proofread(p["id"], p, ctx, st, [(c["t0"], c["t1"])], allw) if allw else (allw, [[]], "")
+        text = " ".join(w["w"] for w in new if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1)
+        cap["read"] = WORDS_READ
+        heard = [captions._norm(x).split() for x in (text, c.get("transcript") or "")]
+        if not text or (heard[0] == heard[1] and text == old):
+            db.update("clips", cid, cap=json.dumps(cap))
+            return "ok"
+        if not _can_remake(p):
+            db.update("clips", cid, cap=json.dumps(cap))
+            return "stuck"
+        import proofread
+        h, m = localai.pick(st, "writer")
+        fresh = clip_hook_and_caption(text, proofread.fix_text(c["title"] or "", fixes[0]), h, m, _json(c.get("judge")), None, "", ctx)
+        if cap.get("attribution") and not fresh.get("attribution"):
+            fresh["attribution"] = cap["attribution"]
+        fresh.update(read=WORDS_READ, hooks=_hooks_label(fresh))
+        upd = {"transcript": text, "cap": json.dumps(fresh), "autocheck": None, "status": "queued"}
+        if fresh.get("writer") == "ai":
+            upd["title"] = fresh["title"]
+        cards = _json(c.get("cards"), []) or []
+        if cards and fresh.get("title"):
+            cards[0] = {**cards[0], "text": fresh["title"]}
+            upd["cards"] = json.dumps(cards)
+        snapshot_current(cid)
+        db.update("clips", cid, **upd)
+        submit(render_clip_row, cid, prio=3)
+        return "fixed"
+    except Exception:
+        traceback.print_exc()
+        return "ok"
+
+
+def _hear_clip(c, p, st, allw):
+    """Listen to a clip whose words are the platform's captions (made before picked moments were listened to)."""
+    import footage
+    import orchestrator
+    import proofread
+    a, b = max(0.0, c["t0"] - 3.0), c["t1"] + 3.0
+    try:
+        ctx = proofread.context(allw, rules.context_for_project(p).get("creator"), p.get("title") or "",
+                                (_json(p.get("ingest"), {}) or {}).get("chapters"))
+        heard = [w for w in _listen_again(c, p, st, a, b, proofread.hints(allw, ctx, a, b)) if a <= w["s"] <= b]
+        if orchestrator._captions_uploaded(footage.source_for(p["id"])):
+            f = project_dir(p["id"]) / "second.json"
+            have = json.loads(f.read_text()) if f.exists() else []
+            f.write_text(json.dumps(proofread.splice(have, heard, a, b)))
+            (project_dir(p["id"]) / "transcript.json").write_text(json.dumps(
+                proofread.splice(allw, proofread.merge_heard(allw, heard, a, b), a - 0.05, b + 0.1)))
+        elif len(heard) >= 0.5 * len(proofread.strip_marks([w for w in allw if a <= w["s"] <= b])):
+            (project_dir(p["id"]) / "transcript.json").write_text(json.dumps(proofread.splice(allw, heard, a, b)))
+    except Exception:
+        traceback.print_exc()
 
 
 def _source_end(prow, words):
@@ -1013,7 +1138,7 @@ def _caption_words_again(pid, a, b):
         return None
 
 
-def _listen_again(c, p, st, a, b):
+def _listen_again(c, p, st, a, b, hints=""):
     import footage
     pid = p["id"]
     src, off = footage.ensure(pid, a, b, "final")
@@ -1022,7 +1147,7 @@ def _listen_again(c, p, st, a, b):
         engine.extract_audio(src, wav, max(0.0, a - off), b - off)
         opts = _json(p.get("options"), {}) or {}
         got, _lang = engine.transcribe(wav, st.get("whisper_model") or None, opts.get("language") or None,
-                                       offset=max(0.0, a - off) + off, english=engine.wants_english(st))
+                                       offset=max(0.0, a - off) + off, english=engine.wants_english(st), hints=hints)
     return got
 
 

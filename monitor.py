@@ -858,6 +858,11 @@ def tick():
     except Exception:
         traceback.print_exc()
     try:
+        import fixposts
+        fixposts.sweep()         # two posts that went up with wrong words are made again, once
+    except Exception:
+        traceback.print_exc()
+    try:
         permissions.expiry_sweep(notify)
     except Exception:
         traceback.print_exc()

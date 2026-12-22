@@ -1053,7 +1053,7 @@ def _resolve_page(url, max_height):
     info = {"kind": "page", "url": url, "key": _key_for(url, d), "platform": (d.get("extractor_key") or "").lower() or "web",
             "ext_id": d.get("id"), "title": d.get("title"), "duration": d.get("duration"), "is_live": False,
             "fmts": chosen, "resolved_at": time.time(), "max_height": max_height,
-            "captions": _caption_urls(d), "uploader": d.get("uploader") or d.get("channel"), "released": released_at(d)}
+            "captions": _caption_urls(d), "chapters": _chapters(d), "uploader": d.get("uploader") or d.get("channel"), "released": released_at(d)}
     src = Source(info)
     _refuse_drm(src)
     return src
@@ -1073,6 +1073,12 @@ def released_at(d):
             from datetime import datetime, timezone
             return datetime.strptime(v, "%Y%m%d").replace(tzinfo=timezone.utc).timestamp()
     return None
+
+
+def _chapters(d):
+    """What is on when, in the site's words (Twitch lists the game or category). -> [{"s", "title"}]"""
+    return [{"s": float(c.get("start_time") or 0), "title": str(c["title"])[:80]} for c in d.get("chapters") or []
+            if c.get("title")][:80]
 
 
 def _caption_urls(d):
