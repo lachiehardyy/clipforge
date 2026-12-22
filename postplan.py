@@ -200,7 +200,7 @@ def redo(user_id, clip_ids, privacy="public", now=None):
         db.x("UPDATE scheduled_posts SET status='cancelled', message='Replaced by a redo' WHERE clip_id=? AND status='waiting'",
              (c["id"],))
         db.update("clips", c["id"], status="queued")
-        pipeline.submit(pipeline.render_clip_row, c["id"])
+        pipeline.submit(pipeline.render_clip_row, c["id"], prio=0)      # a post is waiting for it
         done.append({"clip_id": c["id"], "title": c["title"], "old": old, "version": (c.get("version") or 0) + 1})
     times = _free(st, _taken(user_id), now, len(done))
     for row, t in zip(done, times):

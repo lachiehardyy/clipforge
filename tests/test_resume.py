@@ -55,7 +55,7 @@ def test_clips_already_picked_are_kept_not_made_twice(queued):
                (pid, 1, 0, 30, "c", "rendering", time.time()))
     assert pipeline._resume_interrupted() == [] and db.get_project(pid)["status"] == "done"
     pipeline._requeue_renders()
-    assert ("render_clip_row", cid, 1) in queued and db.get_clip(cid)["status"] == "queued"
+    assert ("render_clip_row", cid, 0) in queued and db.get_clip(cid)["status"] == "queued"
 
 
 def test_what_cannot_or_should_not_restart_is_left_as_before(queued, tmp_path):
@@ -77,3 +77,19 @@ def test_the_update_restarts_campaign_videos_stopped_before_it(queued):
     schema._m26_resume()
     assert pipeline._resume_interrupted() == [stopped]
     assert db.get_project(ancient)["status"] == db.get_project(other)["status"] == "error"
+
+
+def test_waiting_clips_are_in_line_before_the_workers_start(monkeypatch):
+    """The first worker used to pick up a whole recording before the clips waiting to be made were back in line."""
+    order = []
+    monkeypatch.setattr(pipeline, "_resume_interrupted", lambda: order.append("recordings"))
+    monkeypatch.setattr(pipeline, "_requeue_renders", lambda: order.append("clips"))
+    monkeypatch.setattr(pipeline, "_worker", lambda: order.append("worker"))
+    monkeypatch.setattr(pipeline, "_startup_jobs", lambda: None)
+    held = pipeline.REDO_HOLD.is_set()
+    try:
+        pipeline.init(pipeline.DATA)
+        assert order[:2] == ["recordings", "clips"]
+    finally:
+        if not held:
+            pipeline.REDO_HOLD.clear()

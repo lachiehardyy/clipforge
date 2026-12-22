@@ -164,6 +164,8 @@ def hashtags(text, ents=(), profile_key=None, suggested=None, creator_niche=None
 # clip came from; guests are found in the stream's title and in what is said. Fans use short names, so each streamer
 # has the name hooks should call them, then every way they're written. Short names that are also ordinary words
 # ("Speed", "Duke", "Case") only count when the stream title or the creator says so, never from speech alone.
+# Every name here must be that person's own (checked against their channels, 2026-12-22): LosPollosTV was once listed as a
+# name for Marlon, so the writer AND the check were told Marlon was on camera in all of LosPollosTV's streams.
 STREAMERS = {
     "Kai Cenat": ("Kai", ["Kai Cenat", "KaiCenat", "Kai"]),
     "IShowSpeed": ("Speed", ["IShowSpeed", "iShowSpeed", "ishowspeed", "Speed", "Speedy"]),
@@ -175,8 +177,8 @@ STREAMERS = {
     "ImDavisss": ("Davis", ["ImDavisss", "Davis"]),
     "Kevin Hart": ("Kevin Hart", ["Kevin Hart"]),
     "Druski": ("Druski", ["Druski"]),
-    "Lacy": ("Lacy", ["Lacy", "Lacyy"]),
-    "N3on": ("N3on", ["N3on", "N3ON", "Neon"]),
+    "Lacy": ("Lacy", ["Lacy"]),
+    "N3on": ("N3on", ["N3on", "N3ON"]),
     "Jack Doherty": ("Jack", ["Jack Doherty", "JackDoherty", "Jack"]),
     "Sneako": ("Sneako", ["Sneako", "SNEAKO"]),
     "Jynxzi": ("Jynxzi", ["Jynxzi"]),
@@ -185,8 +187,9 @@ STREAMERS = {
     "Plaqueboymax": ("Max", ["Plaqueboymax", "PlaqueBoyMax", "Max"]),
     "BruceDropEmOff": ("Bruce", ["BruceDropEmOff", "Bruce"]),
     "Zias": ("Zias", ["Zias"]),
-    "Marlon": ("Marlon", ["Marlon", "LosPollosTV"]),
-    "Kick Streamer Ray": ("Ray", ["Rayasianboy", "Ray"]),
+    "Marlon": ("Marlon", ["Marlon"]),
+    "LosPollosTV": ("LosPollosTV", ["LosPollosTV"]),
+    "Rayasianboy": ("Ray", ["Rayasianboy", "Ray"]),
     "Rakai": ("Rakai", ["Rakai"]),
     "Stable Ronaldo": ("Ronaldo", ["Stable Ronaldo", "StableRonaldo"]),
     "Clix": ("Clix", ["Clix"]),
@@ -197,7 +200,7 @@ STREAMERS = {
     "TimTheTatman": ("Tim", ["TimTheTatman", "Tim"]),
     "Dr Disrespect": ("Doc", ["Dr Disrespect", "DrDisrespect", "Doc"]),
     "Ludwig": ("Ludwig", ["Ludwig"]),
-    "MrBeast": ("MrBeast", ["MrBeast", "Mr Beast", "Jimmy"]),
+    "MrBeast": ("MrBeast", ["MrBeast", "Mr Beast"]),
     "HasanAbi": ("Hasan", ["HasanAbi", "Hasan"]),
     "Asmongold": ("Asmon", ["Asmongold", "Asmon"]),
     "Mizkif": ("Miz", ["Mizkif", "Miz"]),
@@ -207,7 +210,7 @@ STREAMERS = {
     "Lil Yachty": ("Lil Yachty", ["Lil Yachty", "Yachty"]),
     "Chrisnxtdoor": ("Chris", ["Chrisnxtdoor", "Chris"]),
     "Silky": ("Silky", ["Silky"]),
-    "Nelk": ("Nelk", ["Nelk", "NELK", "Kyle", "Steiny"]),
+    "Nelk": ("Nelk", ["Nelk", "NELK"]),
     "Andrew Tate": ("Tate", ["Andrew Tate", "Tate"]),
     "TJR": ("TJR", ["TJR", "TJR Trades"]),
     "Jason The Ween": ("Jason", ["jasontheween", "JasonTheWeen", "Jason The Ween", "Jason"]),
@@ -216,11 +219,23 @@ STREAMERS = {
     "Bobby Lee": ("Bobby Lee", ["Bobby Lee"]),
     "Andrew Santino": ("Santino", ["Andrew Santino", "Santino"]),
     "Bad Friends": ("Bad Friends", ["Bad Friends", "BadFriends"]),
+    "Sydeon": ("Sydeon", ["Sydeon"]),
+    "QuarterJade": ("QuarterJade", ["QuarterJade", "quarterjade247"]),
+    "Masayoshi": ("Masayoshi", ["Masayoshi"]),
 }
+# What friends call them on stream, where viewers know them by another name. The hook uses the name viewers know. Only names
+# they are publicly known to go by, and only when that streamer is known to be there (their stream, its title, the campaign).
+# Lachie: the AI has to be certain who a name is. So no "John" for Masayoshi (any John could be meant), and anything
+# doubtful ("Sydney Sweeney", "in Sydney") stays the way it was said.
+SPOKEN_AS = {"Sydeon": ["Sydney"], "QuarterJade": ["Jodi"]}
 # short names that are also everyday words or common first names: only from the title or the creator
-_AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Neon", "Jack", "Case", "Sketch", "Max", "Bruce",
-              "Marlon", "Ray", "Ninja", "Tim", "Doc", "Jimmy", "Hasan", "Miz", "Rae", "Shroud", "Chris", "Silky", "Kyle",
-              "Steiny", "Tate", "Clix", "Adin", "Zias", "Poki", "Jason", "Theo", "Rogan", "JRE"}
+_AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Jack", "Case", "Sketch", "Max", "Bruce",
+              "Marlon", "Ray", "Ninja", "Tim", "Doc", "Hasan", "Miz", "Rae", "Shroud", "Chris", "Silky",
+              "Tate", "Clix", "Adin", "Zias", "Poki", "Jason", "Theo", "Rogan", "JRE"}
+# of those, the ones plenty of other people go by: never enough to say who somebody is, not even in a title ("w/ Max")
+_ANYBODY = {"Duke", "Agent", "Davis", "Jack", "Case", "Max", "Bruce", "Ray", "Tim", "Doc", "Rae", "Chris", "Jason"}
+# somebody is there with the streamer: "w/ Speed", "KAI x SPEED", "ft. Druski", "vs Clix", "Lacy & Clix"
+_WITH = r"(?:\bw/|\bwith\b|\bft\b\.?|\bfeat\b\.?|\bvs\b\.?|\bx\b|&|\+|,)"
 
 
 # How each streamer is spoken about in public (and, for Lacy and Clix, as Lachie says). Anyone not here isn't guessed.
@@ -272,29 +287,56 @@ def clean_title(title):
     return "" if _LIVE_TITLE.search(t) else t
 
 
+def _in_title(alias, title):
+    """True if a stream title says this person is there. A short name that is also a word needs "w/", "x", "ft"... next to
+    it ("KAI x SPEED"), or a "Speed Run" would put IShowSpeed in the clip."""
+    if alias in _ANYBODY:
+        return False
+    if alias not in _AMBIGUOUS:
+        return _has(alias, title, cased=False)
+    a = "(?:" + re.escape(alias) + "|" + re.escape(alias.upper()) + ")(?![A-Za-z0-9_])"
+    return bool(re.search(rf"(?i:{_WITH})\s*{a}|(?<![A-Za-z0-9_]){a}\s*(?i:{_WITH})", title or ""))
+
+
+# "Late Night Vibes - No Intro" is not a guest: a bare name between dashes only counts in a show's title
+_SHOW = re.compile(r"#\s?\d+|\b(?:podcast|experience|episode|ep\.?\s?\d+|weekend)\b", re.I)
+
+
 def title_guests(title):
     """People named in a video title who aren't in the streamer list (podcast guests): ['Dave Smith', ...]."""
     out = []
-    for rx in _TITLE_GUEST:
+    for rx in _TITLE_GUEST if _SHOW.search(title or "") else _TITLE_GUEST[1:]:
         for m in rx.finditer(title or ""):
             nm = m.group(1).strip(" .")
             low = nm.lower()
-            if any(w in low.split() for w in ("the", "experience", "podcast", "episode", "past", "weekend", "live", "day")):
+            if nm.isupper() or any(w in low.split() for w in ("the", "experience", "podcast", "episode", "past", "weekend", "live", "day")):
                 continue
             if nm not in out:
                 out.append(nm)
     return out[:3]
 
 
-def _canon(name):
-    """The known streamer a creator name/handle is, or None."""
+def _canon(name, sure=False):
+    """The known streamer a creator name/handle is, or None. sure: not from a name many people go by ("Max")."""
     n = re.sub(r"[^a-z0-9]", "", clean_name(name).lower())
     if not n:
         return None
     for canon, (_, aliases) in STREAMERS.items():
-        if any(re.sub(r"[^a-z0-9]", "", a.lower()) == n for a in [canon] + aliases):
+        if any(re.sub(r"[^a-z0-9]", "", a.lower()) == n for a in [canon] + aliases if not (sure and a in _ANYBODY)):
             return canon
     return None
+
+
+def _surely(alias, text):
+    """True if `alias` is said in `text` and every time it can only be the streamer: not part of a longer name ("Sydney
+    Sweeney", "Aunt Jodi") and not a place ("in Sydney")."""
+    said = list(re.finditer(rf"(?<!\w){re.escape(alias)}(?!\w)", text or ""))
+    return bool(said) and not any(
+        re.match(r"\s+(?!I\b)[A-Z]", text[m.end():]) or re.search(r"\b[A-Z][a-z]+\s+$|\b(?:in|to|from|at|near|the)\s+$", text[:m.start()])
+        for m in said)
+
+
+MENTIONED = "named in what is said"
 
 
 def people(creator=None, source_title="", text=""):
@@ -307,10 +349,12 @@ def people(creator=None, source_title="", text=""):
         if canon.lower() in seen:
             return
         seen.add(canon.lower())
-        out.append({"name": canon, "call": call, "role": role, "said": said})
+        out.append({"name": canon, "call": call, "role": role, "said": said,
+                    "spoken": [a for a in SPOKEN_AS.get(canon, []) if _surely(a, text)]})
     cr = creator or {}
+    camp = cr.get("campaign_name") or ""
     for raw in (cr.get("handle"), cr.get("name")):
-        canon = _canon(raw)
+        canon = _canon(raw, sure=True)
         if canon:
             add(canon, STREAMERS[canon][0], "streamer")
             break
@@ -320,12 +364,14 @@ def people(creator=None, source_title="", text=""):
             add(nm, nm, "streamer")
     for canon, (call, aliases) in STREAMERS.items():
         names = [canon] + aliases
-        in_title = any(_has(a, source_title, cased=a not in _AMBIGUOUS) for a in names)
+        in_title = any(_in_title(a, source_title) for a in names)
         in_speech = [a for a in names if a not in _AMBIGUOUS and _has(a, text)]
         if in_title:
             add(canon, call, "guest", "named in the stream title")
         elif in_speech:
-            add(canon, call, "guest", "named in what is said")
+            add(canon, call, "guest", MENTIONED)
+        elif _has(canon, camp) and any(_has(a, source_title, cased=False) or _surely(a, text) for a in SPOKEN_AS.get(canon, [])):
+            add(canon, call, "guest", "in this campaign, and named here")
     for nm in title_guests(source_title):
         canon = _canon(nm)
         if canon:
@@ -350,19 +396,44 @@ def people_brief(ppl, source_title=""):
     lines = []
     source_title = clean_title(source_title)
     for p in ppl or []:
-        role = "the streamer, it's their channel" if p["role"] == "streamer" else f"guest, {p.get('said') or 'on stream'}"
+        role = "the streamer, it's their channel" if p["role"] == "streamer" else "only talked about, may not be there" \
+            if p.get("said") == MENTIONED else f"guest, {p.get('said') or 'on stream'}"
         call = f'; call them "{p["call"]}"' if p.get("call") and p["call"] != p["name"] else ""
         pro = pronoun_for(p["name"])
-        lines.append(f"- {p['name']} ({role}{call}{'; ' + pro if pro else ''})")
+        aka = "".join(f'; people here say "{a}", always write "{p["call"]}"' for a in p.get("spoken") or [])
+        lines.append(f"- {p['name']} ({role}{call}{aka}{'; ' + pro if pro else ''})")
     out = ""
     if source_title:
         out += f"Stream title: {source_title[:160]}\n"
     if lines:
         out += "Who's in this clip:\n" + "\n".join(lines) + "\n"
+        if ppl[0]["role"] == "streamer":
+            out += (f"The person on camera is {ppl[0]['call']}. What happens in the clip is {ppl[0]['call']}'s, unless the words make it "
+                    "certain it was somebody else.\n")
         out += ("Work out from the transcript who says or does the key thing (\"I\" is usually the streamer; replies "
                 "and reactions are often the guest). When you can tell, put the names in the hook, the way fans say "
-                "them: \"No way Kai said that to Speed 😭\". If you can't tell who said it, don't guess a name.\n")
+                "them: \"No way Kai said that to Speed 😭\". Only use a name when you are certain that "
+                "person said it, did it or had it happen to them. With any doubt, leave the name out (\"bro\", \"they\").\n")
     return out
+
+
+def use_known_names(cap, ppl):
+    """A hook, caption or title that says what friends call somebody ("Sydney") gets the name viewers know ("Sydeon")."""
+    def fix(t):
+        for p in ppl or []:
+            for a in p.get("spoken") or []:
+                t = re.sub(rf"(?<!\w){re.escape(a)}(?!\w)", p["call"], t)
+        return t
+    if not any(p.get("spoken") for p in ppl or []):
+        return cap
+    cap = dict(cap)
+    for k in ("main", "title", "post_title", "summary"):
+        if isinstance(cap.get(k), str):
+            cap[k] = fix(cap[k])
+    cap["alts"] = [fix(a) if isinstance(a, str) else a for a in cap.get("alts") or []]
+    if cap.get("options"):
+        cap["options"] = [{**o, "text": fix(o["text"])} if isinstance(o.get("text"), str) else o for o in cap["options"]]
+    return cap
 
 
 # ---------------------------------------------------------------- the on-screen hook
@@ -827,7 +898,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
                 cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
                           ask=(lambda prompt, attempt: claudeplan.ask(prompt, claudewriter._schema())) if plan
                           else (lambda prompt, attempt: claudewriter.ask(claude_key, prompt)), note=note)
-                return {**cap, "model": "claude", "people": [p["call"] for p in ppl]}
+                return {**use_known_names(cap, ppl), "model": "claude", "people": [p["call"] for p in ppl]}
             except ValueError as ex:
                 if not plan:
                     claudewriter.failed(ex)     # (on the plan: only this clip's hooks didn't fit, Claude itself works)
@@ -838,7 +909,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         for h, m in tries:
             try:
                 cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names, note=note)
-                return {**cap, "model": m, "people": [p["call"] for p in ppl]}
+                return {**use_known_names(cap, ppl), "model": m, "people": [p["call"] for p in ppl]}
             except (TimeoutError, RuntimeError, OSError):
                 if m == "writer":         # too slow or crashed: the small model writes hooks for the next while
                     localai.writer_was_slow()
