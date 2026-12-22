@@ -76,8 +76,8 @@ def test_gambling_around_the_clip_or_all_through_the_stream(client):
 
 def test_moments_caught_live_share_what_the_stream_was_about(client):
     uid = me(client)
-    sid = db.x("INSERT INTO live_sessions(user_id, kind, source, state, created, updated) VALUES(?,?,?,?,?,?)",
-               (uid, "creator", "x", "live", time.time(), time.time()))
+    sid = db.x("INSERT INTO live_sessions(id, user_id, kind, source, state, created, updated) VALUES(?,?,?,?,?,?,?)",
+               (987654, uid, "creator", "x", "live", time.time(), time.time()))
     a, b = project(uid), project(uid)
     for p in (a, b):
         db.update("projects", p, live_session=sid)
@@ -86,18 +86,25 @@ def test_moments_caught_live_share_what_the_stream_was_about(client):
     assert gambling.why(db.get_clip(clip(b, text=TEXT)))
 
 
-def test_look_needs_a_clear_no_from_every_still(client):
+def test_what_the_vision_ai_has_to_say(client):
     uid, cid = _setup(client)
-    yes = lambda j: {"gambling": True, "what": "a blackjack table"}
-    no = lambda j: {"gambling": "false"}
-    gambling.look(db.get_clip(cid), {}, ask=no)
-    assert gambling.seen(db.get_clip(cid))["yes"] is False and gambling.why(db.get_clip(cid)) is None
-    n = []
-    gambling.look(db.get_clip(cid), {}, ask=lambda j: (n.append(1), yes(j) if len(n) == 4 else no(j))[1])
-    assert "blackjack table" in gambling.why(db.get_clip(cid))
-    for bad in (lambda j: {}, lambda j: 1 / 0):
-        gambling.look(db.get_clip(cid), {}, ask=bad)
-        assert gambling.seen(db.get_clip(cid))["yes"] is None
+
+    def run(stills, describe="A man on a video call.", table="No"):
+        """stills: the answer about each of the 5 stills."""
+        n = iter(stills)
+        def ask(jpg, q):
+            return next(n) if q == gambling.PROMPT else describe if q == gambling.DESCRIBE else table
+        gambling.look(db.get_clip(cid), {}, ask=ask)
+        return gambling.seen(db.get_clip(cid))["yes"]
+
+    Y, N = {"gambling": True, "what": "a blackjack table"}, {"gambling": "false"}
+    assert run([N] * 5) is False and gambling.why(db.get_clip(cid)) is None
+    assert run([Y, Y, N, N, N]) is False                                           # a purple video call, 22 Dec
+    assert run([N, Y, N, N, N], describe='A live stream on a website called "Rainbet."') is True
+    assert run([N, Y, N, N, N], table="Yes, it is a card table with a dealer.") is True
+    assert run([Y, N, Y, Y]) is True and "blackjack table" in gambling.why(db.get_clip(cid))
+    assert run([N, N, {}, N, N]) is None                                           # not a clear answer: looked at again
+    assert run([N, N]) is None                                                     # the AI stopped halfway
     # a new version of the video is looked at again
     _looked(cid, True)
     db.update("clips", cid, file=_video("projects/auto/again.mp4"))
