@@ -1,14 +1,19 @@
 """The AI finishes the Review Queue by itself: every clip is posted or deleted, nothing piles up undecided.
 
 autopost.py posts the clips that pass its check. This looks after the ones that don't:
-  * The clip is good but its hook isn't (untrue, vague, or the AI isn't sure enough): the AI is told what was wrong and
-    writes new hooks, up to TRIES times. A new hook is checked against the transcript and what is on screen BEFORE the
-    clip is rendered again, so a render is only spent on a hook that passed. The finished clip then goes through
-    autopost's full check like any other.
+  * The clip is good but its text isn't (untrue, vague, or the AI isn't sure enough): the video is kept, always (Lachie,
+    2026-12-22: "changing the caption and keeping the video and posting it"). The AI is told what was wrong and writes
+    new hooks, TRIES rounds at once and up to ALL_TRIES in total, hours apart, with Claude once it can be asked again. A
+    new hook is checked against the transcript and what is on screen BEFORE the clip is rendered again, so a render is
+    only spent on a hook that passed. The finished clip then goes through autopost's full check like any other.
+  * Still no hook that is true: the clip posts without one. No text on the video, and a title that only says whose
+    stream it is (plain()), which can't be wrong.
   * Gambling (gambling.py) is never posted, so those clips are deleted too.
-  * No new hook passes, the clip is rated under your automatic-posting score, or it has sat a week without passing: it is
-    deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only its title, score, transcript and the
-    reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't learn from it.
+  * The clip itself isn't good enough (rated under your automatic-posting score, too short, breaks a campaign's rule) or it
+    has sat a week without passing: it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
+    its title, score, transcript and the reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't
+    learn from it. The one other case: wrong text is burned into the video and the recording is gone, so it can't be
+    changed. The recording is kept until a clip is posted or deleted, so that should be rare.
 
 Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything while automatic
 posting or the AI isn't set up, because then nothing could be posted and the queue is yours.
@@ -23,7 +28,11 @@ from pathlib import Path
 import autopost
 import db
 
-TRIES = 2            # rounds of new hooks (each round is several hooks)
+TRIES = 2            # rounds of new hooks in one go (each round is several hooks)
+ALL_TRIES = 4        # rounds in total; after that the clip posts without a hook
+LATER = 3 * 3600     # the wait between two goes
+CLAUDE_WAIT = 86400  # a clip younger than this waits for Claude when Claude writes your hooks but has stopped for now
+RENDER_TRIES = 3     # failed renders (LATER apart) before the recording counts as gone
 OPTIONS = 3          # hooks checked per round
 GONE = "Its hook needed changing, but the stream's video is no longer available to make it again."
 _fixing = set()      # clips whose new hook is being rendered right now
@@ -74,8 +83,8 @@ def _clip_is_the_problem(k):
 
 
 def verdict(c, cfg, now=None):
-    """What should happen to a waiting clip: (action, reason). action: 'remove', 'fix' (new hook) or 'wait' (it is about
-    to be checked or posted by autopost.py)."""
+    """What should happen to a waiting clip: (action, reason). action: 'remove', 'fix' (new hook), 'later' (new hook, but
+    not yet) or 'wait' (it is about to be checked or posted by autopost.py)."""
     import gambling
     now = now or time.time()
     bad = gambling.why(c)
@@ -98,11 +107,9 @@ def verdict(c, cfg, now=None):
         return "wait", ""
     if _clip_is_the_problem(k):
         return "remove", _sentence(_clip_is_the_problem(k))
-    if (c.get("hook_tries") or 0) >= TRIES:
-        return "remove", "The AI couldn't write a hook that's true to the clip. " + _sentence((k.get("problems") or [""])[0])
     if not can_render(c):
         return "remove", GONE + " " + _sentence((k.get("problems") or [""])[0])
-    return "fix", ""
+    return ("later" if (c.get("hook_next") or 0) > now else "fix"), ""
 
 
 def can_render(c):
@@ -234,16 +241,48 @@ def _write(st):
         c.get("transcript") or "", c.get("title") or "", host, model, pipeline._json(c.get("judge")), None, "", ctx, note=note)
 
 
+def plain(c, old=None):
+    """The caption for a good clip nobody could write a true hook for: whose stream it is and nothing else, so there is
+    nothing in it that can be wrong. Its hashtags and credit stay."""
+    import captions
+    import pipeline
+    import rules
+    proj = db.get_project(c["project_id"]) or {}
+    ctx = rules.context_for_project(proj) if proj else {}
+    who = captions.people((ctx or {}).get("creator"), "", "")
+    cr = (ctx or {}).get("creator") or {}
+    name = who[0]["call"] if who else captions.clean_name(cr.get("name") or cr.get("handle") or proj.get("creator_name"))
+    try:
+        podcast = pipeline.edit_category(proj, ctx, None, c.get("transcript") or "") == "podcast"
+    except Exception:
+        podcast = False
+    line = (f"{name} on the podcast 🎙️" if podcast else f"{name} on stream 👀") if name else "Straight from the stream 👀"
+    out = {k: v for k, v in (old or {}).items() if k in ("tags", "attribution", "hooks", "read", "people", "summary")}
+    return {**out, "title": line, "main": line, "post_title": line, "alts": ["", ""], "writer": "plain", "plain": line}
+
+
+def _claude_later(c, now):
+    """Claude writes your hooks but can't be asked right now (its share or your plan's limit is used up): worth waiting for."""
+    import claudeplan
+    import pipeline
+    return pipeline.claude_key_for({"user_id": autopost._owner(c)}) == claudeplan.PLAN and not claudeplan.usable() \
+        and now - (c.get("created") or 0) < CLAUDE_WAIT
+
+
 def fix(c, st, ask=None, write=None):
     """New hooks for a clip whose hook failed the check. A hook that passes goes on the clip, which is rendered again if
-    the hook is burned in; if none does, the clip leaves the queue."""
+    the hook is burned in. If none does, the clip is tried again later, and in the end it posts without a hook."""
     import localai
     import pipeline
+    if (c.get("hook_tries") or 0) >= TRIES and _claude_later(c, time.time()):
+        db.update("clips", c["id"], hook_next=time.time() + 3600)
+        return False
     judge = autopost.claude_judge(c) if ask is None else None
     ask = ask or autopost.asker(*localai.pick(st, "writer"))
     write = write or _write(st)
     seen, new, tries = [], None, c.get("hook_tries") or 0
-    while new is None and tries < TRIES:
+    most = TRIES if tries < TRIES else ALL_TRIES
+    while new is None and tries < most:
         try:
             new = _better(c, st, ask, write, seen, judge)
         except (TimeoutError, OSError, RuntimeError):
@@ -258,16 +297,17 @@ def fix(c, st, ask=None, write=None):
     now = db.get_clip(c["id"])
     if not now or now.get("mine") or now.get("decision") or now.get("cap") != c.get("cap") or now["status"] != "ready":
         return False                  # you got to it first
-    if new is None:
-        last = seen[-1][1] if seen else ""
-        let_go(c["id"], "The AI couldn't write a hook that's true to the clip. " + _sentence(last))
+    if new is None and tries < ALL_TRIES:
+        db.update("clips", c["id"], hook_next=time.time() + LATER)
         return False
+    if new is None:
+        new = plain(c, json.loads(c.get("cap") or "null"))
     upd = {"cap": json.dumps(new), "title": new["title"]}
     cards = pipeline._json(c.get("cards"), []) or []
     if not cards:                     # no hook burned onto the video: nothing to render
         db.update("clips", c["id"], **upd)
         return True
-    cards[0] = {**cards[0], "text": new["title"]}
+    cards = [] if new["writer"] == "plain" else [{**cards[0], "text": new["title"]}] + cards[1:]
     _fixing.add(c["id"])
     pipeline.snapshot_current(c["id"])
     db.update("clips", c["id"], cards=json.dumps(cards), status="queued", **upd)
@@ -276,8 +316,9 @@ def fix(c, st, ask=None, write=None):
 
 
 def _render(before):
-    """Render the clip with its new hook. If that can't be done (the footage is gone), the old video still has the old
-    hook on it, so its old caption goes back too and the clip leaves the queue."""
+    """Render the clip with its new hook. If that fails, the old video still has the old hook on it, so its old caption
+    goes back too. It is tried again later (the site may only be down); after RENDER_TRIES the recording is gone for good
+    and the clip leaves the queue."""
     import pipeline
     cid = before["id"]
     try:
@@ -286,11 +327,49 @@ def _render(before):
         c = db.get_clip(cid)
         if c and (c.get("version") or 0) <= (before.get("version") or 0):
             db.update("clips", cid, cap=before["cap"], cards=before["cards"], title=before["title"], status="ready",
-                      file=before["file"], error=None)
-            let_go(cid, GONE)
+                      file=before["file"], error=None, hook_next=time.time() + LATER,
+                      render_fails=(c.get("render_fails") or 0) + 1)
+            if (c.get("render_fails") or 0) + 1 >= RENDER_TRIES:
+                let_go(cid, GONE)
+        elif c:
+            db.update("clips", cid, render_fails=0, hook_next=None)
     finally:
         pipeline._length_fixed.discard(cid)
         _fixing.discard(cid)
+
+
+# ---------------------------------------------------------------- clips deleted for their text, before that stopped
+
+def bring_back():
+    """Once: good clips that were deleted only because of their text are made again from the recording, and then get a new
+    hook like any other. The ones caught live can't be: their recording is gone. -> the clip ids"""
+    import pipeline
+    out = []
+    for u in db.q("SELECT id FROM users"):
+        st = db.get_settings(u["id"])
+        cfg = autopost.settings(st=st)
+        if st.get("text_deletes_back") or not on(cfg):
+            continue
+        db.set_setting(u["id"], "text_deletes_back", "1")
+        for c in db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.let_go IS NOT NULL "
+                      "AND c.file IS NULL AND c.decision IS NULL AND c.auto_posted IS NULL AND c.created>? AND "
+                      "(c.let_go_why LIKE 'The AI couldn''t write a hook%' OR c.let_go_why LIKE 'Its hook needed changing%')",
+                      (u["id"], time.time() - autopost.FRESH + 86400)):
+            if c["score"] is None or c["score"] < score_bar(c["project_id"], cfg) or not can_render(c):
+                continue
+            db.update("clips", c["id"], let_go=None, let_go_why=None, status="queued", hook_tries=0, hook_next=None,
+                      autocheck=None, error=None)
+            pipeline.submit(_remake, c, prio=4)
+            out.append(c["id"])
+    return out
+
+
+def _remake(before):
+    import pipeline
+    pipeline.render_clip_row(before["id"])
+    c = db.get_clip(before["id"])
+    if c and not c.get("file"):          # its recording is gone after all: as it was
+        db.update("clips", c["id"], status="ready", error=None, let_go=before["let_go"], let_go_why=GONE)
 
 
 # ---------------------------------------------------------------- for the dashboard
@@ -305,7 +384,7 @@ def state(user_id, now=None):
     if active:
         for c in waiting(user_id):
             act, _why = verdict(c, cfg, now)
-            n["fixing" if act == "fix" else "posting" if autopost.passed(c, cfg) else "checking"] += act != "remove"
+            n["fixing" if act in ("fix", "later") else "posting" if autopost.passed(c, cfg) else "checking"] += act != "remove"
     r = db.q("SELECT COUNT(*) AS n FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.let_go>=?",
              (user_id, now - 86400), one=True)
     return {"on": active, **n, "deleted_today": r["n"]}

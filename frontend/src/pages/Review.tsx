@@ -110,7 +110,7 @@ export default function Review() {
   }, [clips.length]);
   return (
     <>
-      <PageHeader title="Review Queue" sub="Clips not posted yet. The AI posts the ones it’s sure about and deletes the rest, so you only need to step in when you want to. Grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
+      <PageHeader title="Review Queue" sub="Clips not posted yet. The AI posts the good ones, writes a new hook when the text is wrong, and deletes clips that aren’t good enough, so you only need to step in when you want to. Grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
       <AutoPosted />
       <AiQueue />
       <ScheduledPosts hideEmpty refresh={refresh} />

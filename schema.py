@@ -252,6 +252,11 @@ def _m28_gambling():
         db.set_setting(r["user_id"], "top_auto_paused", str(int(time.time())))
 
 
+def _m29_keep_good_clips():
+    """A good clip is never deleted for its text (triage.py): when its next new hook is due, and how often its render failed."""
+    _add_cols("clips", (("hook_next", "REAL"), ("render_fails", "INTEGER DEFAULT 0")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -277,7 +282,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (25, "find trending streamers and follow them", _m25_rising),
               (26, "recordings interrupted by an update start again", _m26_resume),
               (27, "post only in the channel's recommended times", _m27_post_times),
-              (28, "gambling is never posted", _m28_gambling)]
+              (28, "gambling is never posted", _m28_gambling),
+              (29, "good clips are kept when their text is wrong", _m29_keep_good_clips)]
 
 
 def migrate():
