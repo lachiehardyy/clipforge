@@ -81,7 +81,8 @@ def test_new_to_the_list(uid):
 
 @pytest.mark.parametrize("bad", [
     {"category": "Slots & Casino"}, {"mature": True}, {"title": "24/7 best moments"}, {"title": "RERUN: yesterday"},
-    {"name": "ESL Esports"}, {"category": "Sports"}, {"started": time.time() - 40 * 3600}])
+    {"name": "ESL Esports"}, {"category": "Sports"}, {"platform": "youtube", "started": time.time() - 40 * 3600},
+    {"name": "PROPHET SOMEONE"}, {"name": "Rain Sound Natural"}, {"name": "eplcs_en"}, {"title": "Sunday worship live"}])
 def test_unsuitable_streams_are_left_out(bad):
     assert rising.suitable({**live("x", 9000), **bad})
 
@@ -212,6 +213,7 @@ def test_twitch_growth_from_clips(monkeypatch):
 def test_youtube_growth_from_recent_streams(monkeypatch):
     now = time.time()
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    hours, title, views = 3, "stream {}", 400000
     ages = [2, 4, 6, 9, 20, 25, 30, 40]
     monkeypatch.setattr(scout, "_yt_auth", lambda u, st: ({}, {}))
 
@@ -220,16 +222,58 @@ def test_youtube_growth_from_recent_streams(monkeypatch):
             return {"items": [{"snippet": {"title": "Abc", "customUrl": "@abc"}, "contentDetails": {"relatedPlaylists": {"uploads": "U"}}}]}
         if path == "playlistItems":
             return {"items": [{"contentDetails": {"videoId": str(a)}} for a in ages]}
-        return {"items": [{"snippet": {"publishedAt": iso(now - a * DAY)}, "contentDetails": {"duration": "PT3H"},
-                           "statistics": {"viewCount": "400000" if a <= 14 else "100000"}} for a in ages]
+        return {"items": [{"snippet": {"publishedAt": iso(now - a * DAY), "title": title.format(a)}, "contentDetails": {"duration": f"PT{hours}H"},
+                           "statistics": {"viewCount": str(views) if a <= 14 else "100000"}} for a in ages]
                 + [{"snippet": {"publishedAt": iso(now - 3 * DAY)}, "contentDetails": {"duration": "PT40S"}, "statistics": {"viewCount": "9000000"}}]}
     monkeypatch.setattr(scout, "_yt_get", get)
     m = rising.from_youtube(1, "UC1", 9000, {}, now)
     assert m["growth"] == 4 and m["days"] == 4 and m["handle"] == "@abc"          # the Short doesn't count
+    views = 17000
+    with pytest.raises(rising.Unfit, match="only get about 17K views"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
+    # like the first real pick: 12-hour streams every day under one title
+    views, hours, title, ages = 400000, 12, "ROBBING BANKS", list(range(2, 15)) + [20, 25, 30]
+    with pytest.raises(rising.Unfit, match="around the clock"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
+    hours = 3
+    with pytest.raises(rising.Unfit, match="same title"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
 
 
 def test_score_needs_growth_and_reach():
     big_flat = {"growth": 1.0, "viewers": 50000, "days": 7}
     small_fast = {"growth": 4, "viewers": 1000, "days": 3}
     star = {"growth": 3, "viewers": 10000, "days": 5}
-    assert rising.score(big_flat) <= 50 and rising.score(small_fast) < 65 and rising.score(star) >= 70
+    assert rising.score(big_flat) < rising.BAR and rising.score(small_fast) < rising.BAR and rising.score(star) >= 70
+
+
+def test_first_real_numbers():
+    """What ClipForge measured on 2026-12-22: small channels having a good week aren't enough."""
+    for growth, viewers, days in ((3.46, 2016, 7), (2.3, 4862, 12), (2.53, 4028, 3), (1.93, 4219, 6)):
+        assert rising.score({"growth": growth, "viewers": viewers, "days": days}) < rising.BAR
+    assert rising.score({"growth": 2.5, "viewers": 12000, "days": 5}) >= rising.BAR
+
+
+def test_only_new_streams_of_a_pick_are_clipped(uid):
+    now = time.time()
+    mk = lambda by: db.x("INSERT INTO creators(user_id, name, platform, handle, url, status, created, found_by) "
+                         "VALUES(?,'n','kick','n','u','active',?,?)", (uid, now, by))
+    st = {"clip_since": ""}
+    pick, yours = mk("rising"), mk(None)
+    assert monitor.too_old({"creator_id": pick, "started": now - 3 * DAY}, st)
+    assert not monitor.too_old({"creator_id": pick, "started": now - 3600}, st)
+    assert not monitor.too_old({"creator_id": yours, "started": now - 3 * DAY}, st)
+
+
+def test_stricter_rules_drop_an_earlier_bad_pick(uid, monkeypatch):
+    now = time.time()
+    rid = db.x("INSERT INTO rising(user_id, platform, ext_id, handle, name, status, checked, growth, days, score, viewers, why) "
+               "VALUES(?,'youtube','UC9','@loop','Loop','watching',?,3,12,60,4800,'why')", (uid, now))
+    rising.add(uid, db.q("SELECT * FROM rising WHERE id=?", (rid,), one=True), now)
+
+    def unfit(*a):
+        raise rising.Unfit("streams nearly around the clock")
+    monkeypatch.setattr(rising, "from_youtube", unfit)
+    run(uid, now, [live("steady", 20000)], monkeypatch)
+    assert creators(uid)["@loop"]["status"] == "paused"
+    assert db.q("SELECT status FROM rising WHERE id=?", (rid,), one=True)["status"] == "dismissed"
