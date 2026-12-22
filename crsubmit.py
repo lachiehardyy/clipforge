@@ -52,8 +52,8 @@ def submit_request_text(r, page, now):
             f"(about {left} minutes left of the 30-minute window).\n"
             + json.dumps({"submission_id": r["id"], "campaign": r["cname"], "submit_page": page, "post_url": r["post_url"],
                           "platform": r["platform"], "clip_id": r["clip_id"], "posted_at": r["posted_at"]}, ensure_ascii=False)
-            + "\nWhen it's submitted, mark it in ClipForge: PATCH http://localhost:8765/api/submissions/"
-            f"{r['id']} with {{\"status\": \"submitted\"}}.")
+            + "\nIn Chrome use only contentrewards.com, in a tab you open yourself. Don't open ClipForge or any other "
+              "tab or site.")
 
 
 def auto_submit_sweep(now=None, send=None):

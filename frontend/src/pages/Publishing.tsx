@@ -57,7 +57,7 @@ function ContentRewardsCard() {
         <Chip tone={d.ready ? 'ok' : undefined}>{d.ready ? 'On' : d.url && d.token_set && !d.on ? 'Off' : 'Not set up'}</Chip></div>
       <Muted>Content Rewards only takes a clip in the first 30 minutes after it’s posted. When a clip for a Content Rewards campaign goes up, ClipForge tells Claude straight away, and Claude submits it for you in your Chrome (where you’re signed in). Keep your Mac on with Chrome open and the Claude in Chrome extension connected. Reach campaigns (reachclipping.com) aren’t included.</Muted>
       {!d.ready && <ol className="ml-5 list-decimal space-y-1 text-[13px] text-zinc-300">
-        <li>Open <a className="font-semibold text-brand-300" href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> and open <strong className="text-white">Submit new posts to Content Rewards</strong>.</li>
+        <li>Open <a className="font-semibold text-brand-300" href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> and open <strong className="text-white">Submit new posts to Content Rewards (new)</strong>.</li>
         <li>Press <strong className="text-white">Add another trigger</strong>, pick <strong className="text-white">API</strong>, then <strong className="text-white">Generate token</strong>.</li>
         <li>Copy the address and the token (the token is only shown once) and paste them here.</li>
       </ol>}
