@@ -149,16 +149,29 @@ def youtube_video_id(url):
 
 
 def youtube_exists(token, vid):
-    """Is this video still on YouTube? (needs only the read-only permission ClipForge already has) -> True/False,
-    or None when YouTube couldn't be asked."""
+    """Can people still see this video on YouTube? (needs only the read-only permission ClipForge already has)
+    -> True/False, or None when YouTube couldn't be asked.
+    A post Lachie had deleted, whose public page was gone, still counted as existing here (22 December 2026). So a video
+    whose public page doesn't exist is gone, whatever this account is told."""
+    there = None
     try:
-        r = requests.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "id", "id": vid},
+        r = requests.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "status", "id": vid},
                          headers={"Authorization": f"Bearer {token}"}, timeout=20)
-        if not r.ok:
-            return None
-        return bool(r.json().get("items"))
+        if r.ok:
+            items = r.json().get("items")
+            s = (items[0].get("status") or {}) if items else {}
+            there = bool(items) and s.get("uploadStatus") not in ("deleted", "rejected", "failed") \
+                and s.get("privacyStatus") != "private"
     except Exception:
-        return None
+        pass
+    if there is False:
+        return False
+    try:
+        pub = requests.get("https://www.youtube.com/oembed", timeout=20,
+                           params={"format": "json", "url": "https://www.youtube.com/watch?v=" + vid})
+        return False if pub.status_code == 404 else there
+    except Exception:
+        return there
 
 
 def youtube_upload(token, path, title, description, privacy="private", tags=None):

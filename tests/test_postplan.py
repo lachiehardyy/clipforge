@@ -194,3 +194,31 @@ def test_renders_left_queued_by_a_restart_are_put_back_in_line(client, monkeypat
     pipeline._requeue_renders()
     assert a in sent and b in sent and c not in sent
     assert db.get_clip(c)["status"] == "ready"          # its project didn't finish: back to its last video
+
+
+def test_a_deleted_post_youtube_still_lists_counts_as_gone(monkeypatch):
+    import publish
+
+    class R:
+        def __init__(self, code, body=None):
+            self.status_code, self.ok, self._b = code, code < 400, body
+
+        def json(self):
+            return self._b
+
+    def ask(items, public=200, api=200):
+        def get(url, **k):
+            if "oembed" in url:
+                if isinstance(public, Exception):
+                    raise public
+                return R(public)
+            return R(api, {"items": items})
+        monkeypatch.setattr(publish.requests, "get", get)
+        return publish.youtube_exists("tok", "abc")
+    up = [{"status": {"uploadStatus": "processed", "privacyStatus": "public"}}]
+    assert ask(up) is True and ask([]) is False
+    assert ask(up, public=404) is False                          # deleted, but still listed to its owner
+    assert ask([{"status": {"uploadStatus": "deleted"}}]) is False
+    assert ask([{"status": {"uploadStatus": "processed", "privacyStatus": "private"}}]) is False
+    assert ask(up, public=OSError()) is True and ask(up, public=500) is True      # not sure: never post twice
+    assert ask(up, api=403) is None and ask(up, public=404, api=403) is False
