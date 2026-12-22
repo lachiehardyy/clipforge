@@ -220,9 +220,11 @@ STREAMERS = {
     "QuarterJade": ("QuarterJade", ["QuarterJade", "quarterjade247"]),
     "Masayoshi": ("Masayoshi", ["Masayoshi"]),
 }
-# What friends call them on stream, where viewers know them by another name. The hook uses the name viewers know. These are
-# ordinary first names, so they only count when that streamer is known to be there (their stream, its title, the campaign).
-SPOKEN_AS = {"Sydeon": ["Sydney"], "QuarterJade": ["Jodi", "Jade"], "Masayoshi": ["John"]}
+# What friends call them on stream, where viewers know them by another name. The hook uses the name viewers know. Only names
+# they are publicly known to go by, and only when that streamer is known to be there (their stream, its title, the campaign).
+# Lachie: the AI has to be certain who a name is. So no "John" for Masayoshi (any John could be meant), and anything
+# doubtful ("Sydney Sweeney", "in Sydney") stays the way it was said.
+SPOKEN_AS = {"Sydeon": ["Sydney"], "QuarterJade": ["Jodi"]}
 # short names that are also everyday words or common first names: only from the title or the creator
 _AMBIGUOUS = {"Kai", "Speed", "Speedy", "Duke", "Agent", "Davis", "Lacy", "Neon", "Jack", "Case", "Sketch", "Max", "Bruce",
               "Marlon", "Ray", "Ninja", "Tim", "Doc", "Jimmy", "Hasan", "Miz", "Rae", "Shroud", "Chris", "Silky", "Kyle",
@@ -303,6 +305,15 @@ def _canon(name):
     return None
 
 
+def _surely(alias, text):
+    """True if `alias` is said in `text` and every time it can only be the streamer: not part of a longer name ("Sydney
+    Sweeney", "Aunt Jodi") and not a place ("in Sydney")."""
+    said = list(re.finditer(rf"(?<!\w){re.escape(alias)}(?!\w)", text or ""))
+    return bool(said) and not any(
+        re.match(r"\s+(?!I\b)[A-Z]", text[m.end():]) or re.search(r"\b[A-Z][a-z]+\s+$|\b(?:in|to|from|at|near|the)\s+$", text[:m.start()])
+        for m in said)
+
+
 def people(creator=None, source_title="", text=""):
     """Who is (likely) in the clip: [{name, call, role}] with the streamer first, then guests. `call` is the short name
     hooks should use. Guests come from the stream title, or from speech when the name can't be an ordinary word."""
@@ -314,7 +325,7 @@ def people(creator=None, source_title="", text=""):
             return
         seen.add(canon.lower())
         out.append({"name": canon, "call": call, "role": role, "said": said,
-                    "spoken": [a for a in SPOKEN_AS.get(canon, []) if _has(a, text)]})
+                    "spoken": [a for a in SPOKEN_AS.get(canon, []) if _surely(a, text)]})
     cr = creator or {}
     camp = cr.get("campaign_name") or ""
     for raw in (cr.get("handle"), cr.get("name")):
@@ -334,7 +345,7 @@ def people(creator=None, source_title="", text=""):
             add(canon, call, "guest", "named in the stream title")
         elif in_speech:
             add(canon, call, "guest", "named in what is said")
-        elif _has(canon, camp) and any(_has(a, source_title, cased=False) or _has(a, text) for a in names + SPOKEN_AS.get(canon, [])):
+        elif _has(canon, camp) and any(_has(a, source_title, cased=False) or _surely(a, text) for a in SPOKEN_AS.get(canon, [])):
             add(canon, call, "guest", "in this campaign, and named here")
     for nm in title_guests(source_title):
         canon = _canon(nm)
@@ -372,7 +383,8 @@ def people_brief(ppl, source_title=""):
         out += "Who's in this clip:\n" + "\n".join(lines) + "\n"
         out += ("Work out from the transcript who says or does the key thing (\"I\" is usually the streamer; replies "
                 "and reactions are often the guest). When you can tell, put the names in the hook, the way fans say "
-                "them: \"No way Kai said that to Speed 😭\". If you can't tell who said it, don't guess a name.\n")
+                "them: \"No way Kai said that to Speed 😭\". Only use a name when you are certain that "
+                "person said it, did it or had it happen to them. With any doubt, leave the name out (\"bro\", \"they\").\n")
     return out
 
 

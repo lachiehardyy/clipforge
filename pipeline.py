@@ -50,9 +50,9 @@ def init(data_dir):
             n = orchestrator.config(db.get_settings(first["id"]))["project_workers"]
     except Exception:
         traceback.print_exc()
+    _requeue_renders()       # before the workers start, or they would pick up a whole recording first
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
-    _requeue_renders()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
 
@@ -99,7 +99,7 @@ def _requeue_renders():
         try:
             if c["pstatus"] == "done":
                 db.update("clips", c["id"], status="queued")
-                submit(render_clip_row, c["id"])
+                submit(render_clip_row, c["id"], prio=0)
             elif c["file"]:
                 db.update("clips", c["id"], status="ready")
             else:

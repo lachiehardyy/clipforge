@@ -14,8 +14,12 @@ def _names(creator, title, text, camp=CAMP):
 
 def test_a_first_name_counts_only_when_that_streamer_is_known_to_be_there():
     assert _names("QuarterJade", "party games", "Sydney, get in the car") == {"QuarterJade": [], "Sydeon": ["Sydney"]}
-    assert _names("Sydeon", "mini games with john and jodi!!", "let's go") == {"Sydeon": [], "QuarterJade": [], "Masayoshi": []}
+    assert _names("Sydeon", "mini games with john and jodi!!", "let's go") == {"Sydeon": [], "QuarterJade": []}
     assert "Masayoshi" not in _names("QuarterJade", "party games", "Sydney, get in the car")       # not in this clip
+    for doubtful in ("Sydney Sweeney is here", "we flew to Sydney", "my Aunt Sydney called"):
+        assert _names("QuarterJade", "party games", doubtful) == {"QuarterJade": []}
+        assert _names("Sydeon", "party games", doubtful) == {"Sydeon": []}
+    assert "Masayoshi" not in _names("QuarterJade", "party games", "John, get in the car")       # any John could be meant
     assert _names("Kai Cenat", "Sydney day 2", "Sydney is beautiful, John", camp="") == {"Kai Cenat": []}
 
 

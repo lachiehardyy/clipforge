@@ -215,6 +215,8 @@ def who_for(c, proj=None):
         out += (". The transcript doesn't say who is talking: most of it (and anything said as \"I\") is the "
                 f"streamer, {ppl[0]['call'] or ppl[0]['name']}. A hook that names them for something said in the "
                 "transcript is accurate.")
+    if out:
+        out += " A hook that says somebody did or said something when it isn't clear it was them is misleading."
     return out
 
 

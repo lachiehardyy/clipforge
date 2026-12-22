@@ -155,7 +155,7 @@ def test_redo_waits_for_new_render_and_old_post_deleted_then_reposts(client, mon
     db.update("clips", cid, version=2, decision="approved")
     db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, created, mode) VALUES(?,?,?,?,?,?,?)",
          (cid, uid, "youtube", "done", "https://youtube.com/shorts/OLDvid123", _at(7), "scheduled"))
-    monkeypatch.setattr(pipeline, "submit", lambda fn, c: rendered.append(c))
+    monkeypatch.setattr(pipeline, "submit", lambda fn, c, prio=1: rendered.append(c))
     monkeypatch.setattr(publishing, "_launch", lambda *a: launched.append(a) if a[1] == uid else None)
     there = {"v": True}
     monkeypatch.setattr(publish, "fresh_token", lambda *a: "tok")
