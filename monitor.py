@@ -502,7 +502,8 @@ def clip_since(st):
 
 def too_old(stream, st):
     """True for a replay that streamed before the cut-off day. Ones with no known start time are kept."""
-    return bool(stream.get("started") and stream["started"] < clip_since(st))
+    import rising
+    return bool(stream.get("started") and stream["started"] < clip_since(st)) or rising.before_pick(stream)
 
 
 def eligible(stream, st):
