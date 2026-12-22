@@ -1119,7 +1119,7 @@ def claude_key_for(ctx):
         return ""
 
 
-def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None):
+def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief="", ctx=None, note=""):
     """The hook burned onto the clip and the post caption, from one read of the clip's transcript."""
     style, key = "", None
     try:
@@ -1132,7 +1132,7 @@ def clip_hook_and_caption(text, title, host, model, jd=None, pkey=None, brief=""
     try:
         cap = captions.generate(text or "", title or "", host, model, brief=str(brief or ""), style=style, profile_key=key,
                                 creator_niche=niche, creator=(ctx or {}).get("creator"),
-                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx))
+                                source_title=(ctx or {}).get("source_title") or "", claude_key=claude_key_for(ctx), note=note)
     except Exception:
         traceback.print_exc()
         cap = captions.heuristic(text or "", title or "", profile_key=key, creator_niche=niche)

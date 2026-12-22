@@ -1,7 +1,7 @@
 import { CalendarPlus, ChevronLeft, ChevronRight, Download, Pencil, Radio, Scissors } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AutoPosted } from '../components/AutoPosted';
+import { AiQueue, AutoPosted } from '../components/AutoPosted';
 import { ScheduledPosts, SelectBar, Tick } from '../components/Scheduled';
 import DecisionBar from '../components/DecisionBar';
 import QuickTrim from '../components/QuickTrim';
@@ -110,8 +110,9 @@ export default function Review() {
   }, [clips.length]);
   return (
     <>
-      <PageHeader title="Review Queue" sub="Clips waiting for your decision, grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
+      <PageHeader title="Review Queue" sub="Clips not posted yet. The AI posts the ones it’s sure about and takes out the rest, so you only need to step in when you want to. Grouped by the stream or video they came from (newest first), best clip first in each. Every approve and reject (with its reason) teaches ClipForge what you like." right={q.clips && <Chip tone="brand">{q.total} waiting</Chip>} />
       <AutoPosted />
+      <AiQueue onChange={() => { setTimeout(q.reload, 300); }} />
       <ScheduledPosts hideEmpty refresh={refresh} />
       {!q.clips ? <Loading /> : !c ? <Empty>Nothing waiting for review. New clips appear here as soon as they pass quality control.</Empty> : (<>
         <Streams groups={groups} at={at} onPick={setI} sel={sel} />

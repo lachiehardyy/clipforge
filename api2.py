@@ -691,6 +691,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         elif status == "pending":          # ready, undecided, and passed the quality check (or not checked yet)
             where.append("c.decision IS NULL AND c.status='ready' AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0)")
             where.append("c.auto_posted IS NULL")      # posted by itself: shown above the queue for 2 hours instead
+            where.append(queuerules.WAITING)
             try:
                 floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
             except ValueError:
@@ -703,6 +704,8 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         elif status == "held_back":
             hidden = queuerules.held_back(user["id"])
             where.append(f"c.id IN ({','.join(str(int(i)) for i in sorted(hidden)) or 'NULL'})")
+        elif status == "let_go":           # the AI took it out of the queue (triage.py)
+            where.append("c.let_go IS NOT NULL")
         elif status == "needs_fixes":
             where.append("(c.qa='fail' OR json_extract(c.qc,'$.ok') IS 0)")
         elif status == "below_min":

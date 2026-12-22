@@ -1,0 +1,181 @@
+"""The AI finishes the Review Queue: a failed hook is rewritten and checked, what still can't post is taken out."""
+import json
+import time
+
+import pytest
+
+import autopost
+import db
+import localai
+import pipeline
+import storage
+import triage
+from test_autopost import CAP, GOOD, _setup, _video
+
+BAD = {**GOOD, "hook_matches_transcript": 20, "caption_matches": 20, "misleading": True, "why": "it never happened"}
+
+
+@pytest.fixture(autouse=True)
+def _env(client, monkeypatch):
+    for r in db.q("SELECT id FROM clips"):
+        db.update("clips", r["id"], decision="rejected", cleared=1)     # earlier tests' clips stay out of the way
+    monkeypatch.setattr(localai, "pick", lambda st, kind="text": ("built-in", "text"))
+    monkeypatch.setattr(autopost, "_last_post", lambda uid: 0)
+    triage._fixing.clear()
+    autopost._running.clear()
+
+
+def _checked(cid, scores=BAD, problems=("the AI thinks the hook or caption could mislead viewers",), **kw):
+    s = {k: v for k, v in scores.items()}
+    conf = min(s[k] for k in autopost.SCORE_KEYS)
+    c = db.get_clip(cid)
+    db.update("clips", cid, autocheck=json.dumps({"ok": False, "confidence": conf, "problems": list(problems), "scores": [s, s],
+              "screen": "A streamer at a desk", "checked": time.time(), "for": autopost._cap_key(c), "v": autopost.CHECK_V, **kw}))
+
+
+def _pending(client):
+    return [x["id"] for x in client.get("/api/library?status=pending&limit=200").json()["clips"]]
+
+
+def _writer(*hooks):
+    notes = []
+
+    def write(c, note, ctx):
+        notes.append(note)
+        return {**CAP, "title": hooks[0], "main": hooks[0], "options": [{"text": h, "kind": "funny"} for h in hooks]}
+    return write, notes
+
+
+def test_clips_under_the_posting_score_leave_the_queue_and_can_be_put_back(client):
+    uid, cid = _setup(client, score=79)
+    client.put("/api/settings", json={"top_auto_score": "80"})
+    assert cid in _pending(client)
+    triage.sweep()
+    c = db.get_clip(cid)
+    assert c["let_go"] and "Rated 79" in c["let_go_why"] and c["decision"] is None
+    assert not db.q("SELECT 1 FROM feedback WHERE clip_id=?", (cid,))           # not a rejection: nothing learned
+    assert cid not in _pending(client)
+    out = client.get("/api/autopost").json()["triage"]["taken_out"]
+    assert [x["id"] for x in out] == [cid]
+    client.post(f"/api/clips/{cid}/put-back")
+    triage.sweep()
+    assert cid in _pending(client) and db.get_clip(cid)["let_go"] is None       # yours now: never taken out again
+
+
+def test_a_check_at_80_passes_once_the_bar_is_80(client):
+    uid, cid = _setup(client)
+    client.put("/api/settings", json={"top_auto_confidence": "90"})
+    _checked(cid, {**GOOD, "caption_matches": 80}, ("the AI is only 80% sure (needs 90%): lowest on the caption matching the clip",))
+    c = db.get_clip(cid)
+    assert not autopost.passed(c, autopost.settings(uid)) and triage.verdict(c, autopost.settings(uid))[0] == "fix"
+    client.put("/api/settings", json={"top_auto_confidence": "80"})
+    assert autopost.passed(c, autopost.settings(uid)) and triage.verdict(c, autopost.settings(uid))[0] == "wait"
+    _checked(cid, {**GOOD, "misleading": True})                                 # sure, but misleading: still no
+    assert not autopost.passed(db.get_clip(cid), autopost.settings(uid))
+
+
+def test_failed_hook_is_rewritten_and_rendered_only_when_it_passes(client, monkeypatch):
+    uid, cid = _setup(client)
+    db.update("clips", cid, cards=json.dumps([{"text": CAP["title"], "t0": 0, "t1": 3}]))
+    _checked(cid)
+    jobs = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
+    write, notes = _writer("The friend in a costume said that 😭", "Chat was scared of a costume 😭")
+    asked = []
+
+    def ask(prompt, temp):
+        asked.append(prompt)
+        return dict(BAD if "said that" in prompt.lower().split("on-screen hook:")[1][:60] else GOOD)
+    assert triage.fix(db.get_clip(cid), db.get_settings(uid), ask=ask, write=write)
+    c = db.get_clip(cid)
+    assert "it never happened" in notes[0] and CAP["main"] in notes[0]          # told what was wrong
+    assert len(asked) == 2 and all("A streamer at a desk" in p for p in asked)
+    assert json.loads(c["cap"])["main"] == "Chat was scared of a costume 😭"
+    assert json.loads(c["cards"])[0]["text"] == json.loads(c["cap"])["title"] == c["title"]
+    assert c["status"] == "queued" and len(jobs) == 1 and c["let_go"] is None
+    assert autopost.check_of(c) is None                                         # the finished clip is checked in full
+
+
+def test_taken_out_when_no_hook_passes(client, monkeypatch):
+    uid, cid = _setup(client)
+    _checked(cid)
+    monkeypatch.setattr(pipeline, "submit", lambda *a, **k: pytest.fail("nothing to render"))
+    write, notes = _writer("Chat was scared of a costume 😭")
+    assert not triage.fix(db.get_clip(cid), db.get_settings(uid), ask=lambda p, t: dict(BAD), write=write)
+    c = db.get_clip(cid)
+    assert len(notes) == triage.TRIES and c["let_go"] and "It never happened." in c["let_go_why"]
+    assert json.loads(c["cap"])["title"] == CAP["title"]                        # still matches what's on the video
+
+
+def test_ai_not_answering_does_not_take_a_clip_out(client):
+    uid, cid = _setup(client)
+    _checked(cid)
+
+    def write(c, note, ctx):
+        raise TimeoutError()
+    assert not triage.fix(db.get_clip(cid), db.get_settings(uid), ask=lambda p, t: {}, write=write)
+    c = db.get_clip(cid)
+    assert c["let_go"] is None and triage.verdict(c, autopost.settings(uid))[0] == "wait"
+
+
+def test_failed_render_puts_the_old_hook_back(client, monkeypatch):
+    uid, cid = _setup(client)
+    db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]), version=1)
+    _checked(cid)
+    before = db.get_clip(cid)
+    jobs = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
+    triage.fix(before, db.get_settings(uid), ask=lambda p, t: dict(GOOD), write=_writer("Chat was scared of a costume 😭")[0])
+    monkeypatch.setattr(pipeline.engine, "render_clip", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gone")))
+    fn, a = jobs[0]
+    fn(*a)                                                                      # the footage is gone, so this fails
+    c = db.get_clip(cid)
+    assert (c["cap"], c["cards"], c["title"], c["file"], c["status"]) == \
+        (before["cap"], before["cards"], before["title"], before["file"], "ready")
+    assert c["let_go"] and "no longer available" in c["let_go_why"] and not triage._fixing
+
+
+def test_clips_you_touched_and_queues_without_auto_posting_are_left_alone(client, monkeypatch):
+    uid, cid = _setup(client, score=70)
+    client.patch(f"/api/clips/{cid}", json={"cap": CAP})
+    triage.sweep()
+    assert db.get_clip(cid)["let_go"] is None
+    db.update("clips", cid, mine=0)
+    for body in ({"queue_auto": "0"}, {"queue_auto": "1", "top_auto": "0"}):
+        client.put("/api/settings", json=body)
+        triage.sweep()
+        assert db.get_clip(cid)["let_go"] is None
+    client.put("/api/settings", json={"top_auto": "1"})
+    monkeypatch.setattr(localai, "pick", lambda st, kind="text": (None, None))  # no AI: nothing could post anyway
+    triage.sweep()
+    assert db.get_clip(cid)["let_go"] is None
+
+
+def test_posted_clips_are_not_waiting(client):
+    import queuerules
+    uid, cid = _setup(client)
+    n = queuerules.awaiting_count(uid)
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) VALUES(?,?,?,?,?,?)",
+         (cid, uid, "youtube", "done", time.time(), "auto"))
+    assert cid not in _pending(client) and queuerules.awaiting_count(uid) == n - 1
+
+
+def test_video_deleted_after_two_days_only(client):
+    uid, cid = _setup(client)
+    db.update("clips", cid, file=_video("projects/auto/gone.mp4"))
+    triage.let_go(cid, "x", now=time.time() - 47 * 3600)
+    storage.tidy(force=True)
+    assert db.get_clip(cid)["file"]
+    db.update("clips", cid, let_go=time.time() - 49 * 3600)
+    storage.tidy(force=True)
+    c = db.get_clip(cid)
+    assert c["file"] is None and c["cleared_why"] == "let_go"
+
+
+def test_update_lowers_only_the_90_bar(client):
+    import schema
+    uid, _ = _setup(client)
+    for was, now in (("90", "80"), ("95", "95")):
+        db.set_setting(uid, "top_auto_confidence", was)
+        schema._m22_triage()
+        assert db.get_settings(uid)["top_auto_confidence"] == now

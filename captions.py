@@ -720,10 +720,12 @@ def _pick_best(opts):
     return None
 
 
-def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None, who="", names="", ask=None):
-    """The AI's 10 options, checked, best first. `ask(prompt, attempt)` -> dict overrides the local AI (Claude)."""
+def llm(text, title, host, model, brief="", style="", profile_key=None, creator_niche=None, who="", names="", ask=None,
+        note=""):
+    """The AI's 10 options, checked, best first. `ask(prompt, attempt)` -> dict overrides the local AI (Claude).
+    `note`: what was wrong with an earlier hook, so the new ones avoid it."""
     base = heuristic(text, title, profile_key=profile_key, creator_niche=creator_niche)
-    opts, d, note, best = [], {}, "", None
+    opts, d, first, best = [], {}, note, None
     for attempt in range(2):            # one retry when none of the options can be used
         prompt = _prompt(text, brief, style, note, who)
         if ask:
@@ -736,7 +738,7 @@ def llm(text, title, host, model, brief="", style="", profile_key=None, creator_
         if best is not None:
             break
         bad = "; ".join(f"\"{o['text']}\" ({o['why']})" for o in opts[:3]) or "there were no options"
-        note = f"None of your last captions could be used: {bad}. Write 10 new ones."
+        note = (first + "\n" if first else "") + f"None of your last captions could be used: {bad}. Write 10 new ones."
     if best is None:
         raise ValueError("None of the AI's captions matched the clip.")
     # best first, then the rest of the top 3, then the others; drop ones that can't be used
@@ -773,7 +775,7 @@ def post_title(raw, text, names=""):
 
 
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
-             creator=None, source_title="", claude_key=""):
+             creator=None, source_title="", claude_key="", note=""):
     """Hook text + captions for one clip. Claude writes them when an Anthropic API key is saved in Settings (the best
     writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
     too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI."""
@@ -788,7 +790,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         if claudewriter.usable():
             try:
                 cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
-                          ask=lambda prompt, attempt: claudewriter.ask(claude_key, prompt))
+                          ask=lambda prompt, attempt: claudewriter.ask(claude_key, prompt), note=note)
                 return {**cap, "model": "claude", "people": [p["call"] for p in ppl]}
             except Exception as ex:
                 claudewriter.failed(ex)
@@ -796,7 +798,7 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         tries = [(host, model)] + ([(host, "text")] if model == "writer" else [])
         for h, m in tries:
             try:
-                cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names)
+                cap = llm(text, title, h, m, brief, style, profile_key, creator_niche, who, names, note=note)
                 return {**cap, "model": m, "people": [p["call"] for p in ppl]}
             except (TimeoutError, RuntimeError, OSError):
                 if m == "writer":         # too slow or crashed: the small model writes hooks for the next while

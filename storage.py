@@ -261,6 +261,15 @@ def tidy(force=False):
                 if (c["decided"] or now) < now - mins * 60:
                     freed += _clear_clip(c, "rejected")
                     removed["rejected"] += 1
+        # 2b. clips the AI took out of the Review Queue: kept for 2 days so you can put one back
+        try:
+            import triage
+            removed["let_go"] = 0
+            for c in triage.expired(now):
+                freed += _clear_clip(c, "let_go")
+                removed["let_go"] += 1
+        except Exception:
+            traceback.print_exc()
         # 3. posted clips' videos
         days = _num(st, "posted_keep_days", 0, 3650)
         if days > 0:

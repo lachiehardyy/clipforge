@@ -398,7 +398,18 @@ def register(app, current_user, data_dir):
     @app.get("/api/autopost")
     def autopost_state(user=Depends(current_user)):
         import autopost
-        return {**autopost.status(user["id"]), "recent": autopost.recent(user["id"])}
+        import triage
+        return {**autopost.status(user["id"]), "recent": autopost.recent(user["id"]), "triage": triage.state(user["id"])}
+
+    @app.post("/api/clips/{cid}/put-back")
+    def put_back(cid: int, user=Depends(current_user)):
+        """A clip the AI took out of the Review Queue goes back in, and stays until you decide."""
+        import triage
+        c = db.get_clip(cid, user["id"])
+        if not c:
+            raise HTTPException(404, "Clip not found.")
+        triage.put_back(c)
+        return {"ok": True}
 
     @app.post("/api/clips/{cid}/autopost-keep")
     async def autopost_keep(cid: int, request: Request, user=Depends(current_user)):
