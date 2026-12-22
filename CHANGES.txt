@@ -1,3 +1,9 @@
+2026-12-22 06 - Add streamers by just typing their name.
+- Creator Management has a new box, "Add streamers by name". Type one name or a whole list, and ClipForge finds their Kick, Twitch and YouTube channels and starts watching them. No links needed.
+- Channels are added by themselves only when there's proof they're really theirs (verified with a big following, or linked from another channel of theirs). Fan pages and clips channels are left out. If ClipForge isn't sure, it shows you the channel with its follower count and you press one button to add it.
+- New channels get the same campaign, clip profile, watermark and instructions as that streamer's channels you already have.
+- When a streamer is live on several platforms at once, the stream is clipped only once, so the same moment isn't posted twice. Next to a Kick or Twitch channel, only the live streams of their YouTube channel are clipped (change it with "What to clip").
+
 2026-12-22 05 - Claude can write your hooks with the Claude plan you already have. No API key, no extra cost.
 - Settings → Local AI → "Best hook writer: Claude" → "Sign in with Claude". ClipForge installs Claude Code (Anthropic's own app) if it's missing and opens Claude's sign-in page. You press approve once. No Terminal.
 - ClipForge never sees your Claude sign-in. It asks Claude Code on your Mac to write the hook, caption and post title, and gets the text back.

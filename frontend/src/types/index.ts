@@ -23,6 +23,10 @@ export interface Creator {
   posts: 'streams' | 'videos' | 'both' | null; track: 'streams' | 'videos' | null;
 }
 
+/** A channel found from just a streamer's name (finder.py). */
+export interface FoundChannel { platform: Creator['platform']; handle: string; url: string; name: string; followers: number | null; verified: boolean; live: boolean; why: string }
+export interface FoundCreator { name: string; person: string; added: FoundChannel[]; already: FoundChannel[]; maybe: FoundChannel[]; missing: string[]; failed: string[] }
+
 export interface CaptionOption { text: string; kind?: string; top?: boolean; best?: boolean }
 export interface Caption { main: string; alts: string[]; tags: string[]; title: string; attribution?: string; options?: CaptionOption[]; writer?: string }
 export interface Check { label: string; ok: boolean; detail: string; kind: 'auto' | 'manual' }

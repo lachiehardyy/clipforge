@@ -193,7 +193,7 @@ STREAMERS = {
     "Tfue": ("Tfue", ["Tfue"]),
     "Bugha": ("Bugha", ["Bugha"]),
     "Ninja": ("Ninja", ["Ninja"]),
-    "Tyler1": ("Tyler1", ["Tyler1", "Tyler 1"]),
+    "Tyler1": ("Tyler1", ["Tyler1", "Tyler 1", "loltyler1"]),
     "TimTheTatman": ("Tim", ["TimTheTatman", "Tim"]),
     "Dr Disrespect": ("Doc", ["Dr Disrespect", "DrDisrespect", "Doc"]),
     "Ludwig": ("Ludwig", ["Ludwig"]),

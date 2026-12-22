@@ -612,6 +612,30 @@ def scan_all(user_id=None, manual=False):
     return out
 
 
+# ------------------------------------------------------------------ one streamer, several channels
+
+def person_ids(creator_id):
+    """This creator and the same streamer's other channels (Kick + Twitch + YouTube, added by name)."""
+    c = db.q("SELECT id, user_id, person FROM creators WHERE id=?", (creator_id,), one=True)
+    if not c or not c["person"]:
+        return [creator_id]
+    return [r["id"] for r in db.q("SELECT id FROM creators WHERE user_id=? AND person=?", (c["user_id"], c["person"]))]
+
+
+def same_stream(s):
+    """The same broadcast on another of this streamer's channels, if that one was already sent to be clipped. Streamers
+    often go live on Kick, Twitch and YouTube at once, and the same moments must not be posted twice."""
+    ids = [i for i in person_ids(s["creator_id"]) if i != s["creator_id"]]
+    if not ids or not s["started"] or not s["duration"] or (s.get("kind") or "stream") != "stream":
+        return None
+    for o in db.q(f"SELECT s.* FROM streams s JOIN projects p ON p.id=s.project_id WHERE s.creator_id IN ({','.join('?' * len(ids))}) "
+                  "AND p.status!='error' AND s.started IS NOT NULL AND s.duration>0 AND COALESCE(s.kind,'stream')='stream'", ids):
+        both = min(s["started"] + s["duration"], o["started"] + o["duration"]) - max(s["started"], o["started"])
+        if both >= 0.5 * min(s["duration"], o["duration"]):
+            return o
+    return None
+
+
 # ------------------------------------------------------------------ handing streams to the clip pipeline
 
 def queue_stream(sid, force_rights=False, manual=False):
@@ -635,6 +659,9 @@ def queue_stream(sid, force_rights=False, manual=False):
             return prior["id"] if manual else None
         c = db.q("SELECT * FROM creators WHERE id=?", (s["creator_id"],), one=True)
         if not c:
+            return None
+        if not manual and same_stream(s):
+            db.update("streams", sid, status="same_stream", error=None)
             return None
         ctx = rules.context_for_creator(c)
         opts = rules.project_options(c["user_id"], ctx)
