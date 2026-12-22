@@ -26,15 +26,12 @@ from pathlib import Path
 
 import db
 
-V = 1                     # bump when look() changes, so old answers are done again
+V = 2                     # bump when look() changes, so old answers are done again
 RETRY = 1800              # the vision AI didn't answer: try again after this
 NEAR = 300                # seconds either side of the clip that count as "around it"
 NEAR_HITS = 3             # this many gambling words around the clip
 STREAM_HITS, STREAM_RATE = 8, 10      # all through the stream: at least this many, and at least this many an hour
 SHOTS = 5                 # stills the vision AI looks at
-ENOUGH = 3                # this many showing gambling settles it. The small vision AI calls a colourful video call a casino now
-                          # and then (at most 2 stills of 5 in tests on real clips; real casino clips had 4 or 5), so with
-                          # fewer, the stills it said yes to are asked about in two other ways, and either one is enough
 
 SITES = (r"rain ?bets?(?:\.com)?|rain ?bats?|stake\.(?:com|us)|roobet|duel ?bits|shuffle\.com|gamdom|bc\.game|rollbit|"
          r"csgo ?(?:roll|empire|500)|chicken\.gg|clash\.gg|draft ?kings|fan ?duel|prize ?picks|bet365|bet ?mgm|polymarket|kalshi")
@@ -146,6 +143,7 @@ PROMPT = ("Does this picture show gambling: a casino table with a dealer, slot m
           "a casino logo? Reply as JSON only: {\"gambling\": true or false, \"what\": \"...\"}")
 
 DESCRIBE = "Describe this picture in two short sentences. Name any game, website or logo you can see."
+GAME = "What game or website is on the screen in this picture? Answer in one short sentence."
 TABLE = ("Is there a card table with a dealer, slot machine reels, or a list of casino games on a computer screen in this "
          "picture? Say yes or no, then say where it is.")
 
@@ -182,6 +180,14 @@ def _yes(r):
     return v if isinstance(v, bool) else None
 
 
+def _sure(jpg, ask):
+    """A still the AI said yes to is asked about in other words. The small vision AI says yes to colourful pictures that
+    aren't gambling (a purple video call, a neon arcade game), sometimes on most stills of a clip, but then calls them
+    what they are here. On real casino clips at least 2 stills are recognised here too."""
+    return (str(ask(jpg, TABLE)).strip().lower().startswith("yes") or
+            any(_hit(ask(jpg, q), STRONG, IN_CLIP) for q in (GAME, DESCRIBE)))
+
+
 def look(c, st=None, ask=None):
     """Ask the vision AI about stills of the finished clip, one at a time, and remember the answer on the clip.
     -> the answer. `ask` replaces the AI in tests."""
@@ -204,11 +210,8 @@ def look(c, st=None, ask=None):
             if y:
                 yes.append(j)
                 res["what"] = res["what"] or str(r.get("what") or "").strip()[:120]
-            if len(yes) >= ENOUGH:
-                break
         res["n"] = len(yes)
-        if len(yes) >= ENOUGH or any(_hit(ask(j, DESCRIBE), STRONG, IN_CLIP) or str(ask(j, TABLE)).strip().lower().startswith("yes")
-                                     for j in yes):
+        if any(_sure(j, ask) for j in yes):
             res.update(yes=True, what=res["what"] or "a casino or betting site")
         elif jpgs and answers == len(jpgs):      # "no" only when every still got a clear answer
             res["yes"] = False

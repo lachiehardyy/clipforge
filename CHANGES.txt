@@ -1,3 +1,7 @@
+2026-12-22 19 - Normal games are no longer mistaken for gambling.
+- The picture check took a neon arcade game in a LosPollosTV clip for a casino and removed the clip. Now, whenever the AI thinks it sees gambling, it's asked again in other words, and only a clear casino, betting site or card table counts.
+- Clips removed by that mistake are made and checked again, if their recording is still on your Mac.
+
 2026-12-22 17 - Claude also checks its hooks, and its daily share lasts.
 - The small built-in AI was turning down good Claude hooks it didn't understand (it said there was no "heist" in a clip about stealing in a game), and those clips were deleted. Now Claude checks the hook and caption against what is said and what the built-in AI saw on screen. The built-in AI still does it when Claude isn't available.
 - Claude is no longer asked to write for clips rated too low to post. They get deleted anyway, and they used up the day's share by 8 PM.
