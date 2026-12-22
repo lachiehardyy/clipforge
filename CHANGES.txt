@@ -1,3 +1,7 @@
+2026-12-22 25 - The corrected Speed/Jamal clip posts at the next posting time.
+- ClipForge still believed its old post was on YouTube. You've said it's deleted, so ClipForge no longer waits for that one.
+- When a corrected clip waits for an old post, ClipForge now writes down what YouTube answered, so a wrong answer can be traced.
+
 2026-12-22 24 - A corrected clip no longer waits for an old post you already deleted.
 - ClipForge still thought the old Speed post existed after it was deleted. It now also checks whether anyone can still see it. If not, the corrected clip goes up at the next posting time.
 
