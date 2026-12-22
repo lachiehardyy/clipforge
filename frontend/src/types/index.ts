@@ -96,7 +96,7 @@ export interface Overview {
 }
 
 export interface Notification { id: number; text: string; link: string; seen: number; created: number }
-export interface Connection { platform: string; label: string; connected: boolean; account: string | null; configured: boolean }
+export interface Connection { platform: string; label: string; connected: boolean; account: string | null; configured: boolean; via_buffer?: boolean }
 export interface Publish { id: number; clip_id?: number; platform: string; status: string; url: string | null; message: string; created: number; title?: string; score?: number }
 
 export type Settings = Record<string, string> & { secrets_set: Record<string, boolean>; redirects: Record<string, string> };

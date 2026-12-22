@@ -480,6 +480,27 @@ def register(app, current_user, data_dir):
         db.set_setting(user["id"], "ntfy_topic", alerts.new_topic())
         return alerts.state(user["id"])
 
+    # ------------------------------------------------------------------ TikTok through Buffer (bufferpost.py)
+    @app.get("/api/tiktok-buffer")
+    def tiktok_buffer(user=Depends(current_user)):
+        import bufferpost
+        return bufferpost.state(user["id"])
+
+    @app.post("/api/tiktok-buffer")
+    async def tiktok_buffer_connect(request: Request, user=Depends(current_user)):
+        """Connect with a Buffer key, or check the saved one again when no key is sent."""
+        import bufferpost
+        import publish
+        import requests
+        b = await request.json()
+        try:
+            r = await asyncio.to_thread(bufferpost.connect, user["id"], str(b.get("key") or ""), b.get("channel") or None)
+        except publish.PublishError as e:
+            raise HTTPException(400, str(e))
+        except (publish.TryLater, requests.RequestException):
+            raise HTTPException(502, "Couldn't reach Buffer. Check your internet connection and try again.")
+        return {**bufferpost.state(user["id"]), **{k: v for k, v in r.items() if k == "choose"}}
+
     @app.post("/api/publishes/{jid}/retry")
     def retry(jid: int, user=Depends(current_user)):
         j = db.q("SELECT * FROM publishes WHERE id=? AND user_id=?", (jid, user["id"]), one=True)

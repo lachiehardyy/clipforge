@@ -29,7 +29,7 @@ Nothing listed as working depends on an API that ClipForge doesn't really call.
 | Learned ranker after N outcomes, scoring versions | Working | Logistic fit on your decisions; only used when it beats the standard weights on held-out decisions. |
 | Campaign brief analysis, match score | Working | Rule-based reading of pasted text, with the source line for each field. |
 | Submissions, 30-minute timer, reminders, earnings | Working | Recorded by you; estimates labelled. Never joins or submits for you. |
-| Publishing: YouTube, TikTok | Working | Your own developer keys and official APIs. |
+| Publishing: YouTube, TikTok | Working | YouTube: your own developer keys. TikTok: a free Buffer key (built from Buffer's documentation, not yet tried with a real account), or your own TikTok app. |
 | Publishing: Instagram | Not available | Official API needs a Business account, a Meta app and a public video URL. Post by hand and log it. |
 | Publishing jobs, retries, duplicate guard | Working | Retries only before any bytes are uploaded. |
 | Publishing modes (manual review / campaign automation / full manual) | Working | Automation off by default and gated on 30+ learned decisions, joined campaign, permission, QC, verdict. |

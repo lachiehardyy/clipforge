@@ -1,3 +1,11 @@
+2026-12-22 09 - Clips can post to TikTok by themselves. No TikTok developer app.
+- Publishing has a new TikTok card. You sign up for Buffer (free), connect your TikTok there, and paste one key into ClipForge. The card has the steps and the links.
+- After that, every clip ClipForge puts on YouTube by itself goes to TikTok too, a minute or two later. Only new posts, never old ones, at most 15 in 24 hours, and never the same clip twice.
+- TikTok allows only 5 hashtags, so ClipForge keeps your campaign's hashtags first, then the niche one, then #fyp and #viral.
+- Clips from a campaign get TikTok's "Paid partnership" label, because TikTok requires it for clips you're paid for.
+- Campaigns that don't allow TikTok are left out. For Content Rewards campaigns, the TikTok post is tracked and handed to Claude to submit, like the YouTube one.
+- If TikTok gets signed out, the card says what to press. Your phone still only hears about YouTube posts and Content Rewards.
+
 2026-12-22 08 - ClipForge hears words properly: "Jamal", "knight", and no more "her" for a him.
 - The speech AI is now told who is on stream and what they're playing before it listens. On your Lacy and Clix chess clip it now hears "Why would you give me the knight" every time, where it used to write "night".
 - YouTube's own captions are no longer trusted. On the Speed clip they had left out "So, Jamal, how do you feel about being in Japan right now?", which is why the hook was about Japan and never mentioned Jamal. ClipForge now listens to every moment it picks. Only those moments, not the whole stream, so it stays quick.
