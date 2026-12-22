@@ -1,3 +1,8 @@
+2026-12-22 10 - Updating no longer loses the streams being clipped.
+- Streams that were waiting or being worked on when ClipForge restarts now start again by themselves. Before, a campaign's video needed "Try again", moments caught live were thrown away, and a stream interrupted by three updates was given up on.
+- A stream whose clips were already picked keeps them, and only the unfinished videos are made again.
+- Campaign videos stopped by updates in the last 3 days (the three Fortnite streams) are started again by this update.
+
 2026-12-22 09 - Clips can post to TikTok by themselves. No TikTok developer app.
 - Publishing has a new TikTok card. You sign up for Buffer (free), connect your TikTok there, and paste one key into ClipForge. The card has the steps and the links.
 - After that, every clip ClipForge puts on YouTube by itself goes to TikTok too, a minute or two later. Only new posts, never old ones, at most 15 in 24 hours, and never the same clip twice.

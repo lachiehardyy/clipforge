@@ -142,7 +142,7 @@ def test_youtube_post_goes_to_tiktok_once_with_link(client, buf):
     assert (p["channelId"], p["mode"], p["schedulingType"], p["assets"]) == ("ch1", "shareNow", "automatic", [{"video": {"id": "asset1"}}])
     assert "metadata" not in p and p["text"] == "Chat really lost it 💀\n\n#gaming #trending #trend #fyp #viral"
     now = time.time()
-    buf.state = {"status": "sent", "sentAt": "2026-12-22T10:00:00.000Z"}
+    buf.state = {"status": "sent", "sentAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now))}
     bufferpost.check(_tt(cid)[0], now)                       # up, but no link yet
     db.update("publishes", job["id"], opts=json.dumps({**json.loads(job["opts"]), "asked": now}))
     buf.state = {"status": "sent", "sentAt": None, "externalLink": "https://www.tiktok.com/@v/video/1"}
