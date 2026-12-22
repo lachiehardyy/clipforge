@@ -250,6 +250,8 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     hook = (cap.get("title") or "").strip()
     main = (cap.get("main") or "").strip()
     out = []
+    if is_plain(cap):           # no hook, and a title that only says whose stream it is: nothing to check in the words
+        return _other_problems(c, cap, campaign_tags)
     if cap.get("writer") != "ai":
         out.append("the hook was written by the built-in rules, not the AI")
     # the on-screen hook is shown in Title Case; check the words as the AI wrote them
@@ -271,6 +273,19 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
         why = captions.pronoun_problem(line, text, names)
         if why:
             out.append(f"the {what}: {why}")
+    return out + _other_problems(c, cap, campaign_tags)
+
+
+def is_plain(cap):
+    """The caption triage.py writes when no hook passed. Not once anyone changed a word of it."""
+    return cap.get("writer") == "plain" and bool(cap.get("plain")) \
+        and all(cap.get(k) == cap["plain"] for k in ("title", "main", "post_title"))
+
+
+def _other_problems(c, cap, campaign_tags=()):
+    """What can be wrong besides the words of the hook, caption and title: hashtags, length, the clip itself."""
+    import captions
+    out = []
     tags = {t.lower() for t in cap.get("tags") or []}
     miss = [t for t in captions.STANDARD_TAGS if t not in tags]
     if miss:
@@ -436,6 +451,8 @@ def run_check(c, st=None, ask=None, look=None):
     who = who_for(c, proj)
     if res["problems"]:
         return res
+    if is_plain(cap):
+        return {**res, "ok": True, "confidence": 100}
     judge = claude_judge(c) if ask is None else None
     if ask is None or look is None:
         th, tm = localai.pick(st, "writer")

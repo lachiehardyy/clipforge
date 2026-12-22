@@ -1,3 +1,10 @@
+2026-12-22 21 - Good videos are kept when only their text is wrong.
+- A clip rated good enough is no longer deleted because its hook or caption failed the check. ClipForge keeps the video and writes new hooks: up to 4 rounds, a few hours apart, and with Claude once it can be asked again.
+- If no hook is true to the clip after that, it posts without one: nothing on the video but the subtitles, and a simple title like "Kai on stream".
+- The recording a clip was cut from is kept until the clip is posted or deleted, so its text can still be changed. Before, live recordings could be cleared too early.
+- Clips are still deleted for being rated too low, too short, gambling or breaking a campaign's rule.
+- Good clips deleted for their text in the last days are made again and get new hooks, if the stream's replay is still online.
+
 2026-12-22 20 - Hooks use the streamer names viewers know.
 - In the Fortnite campaign streams everyone calls Sydeon "Sydney" and QuarterJade "Jodi". Hooks, captions and titles now say Sydeon and QuarterJade when it's certain who is meant. Otherwise the name stays as it was said, or is left out. The words on the clip stay exactly as they were said.
 - Fixed: LosPollosTV was listed as another name for Marlon, so hooks on LosPollosTV's streams said "Marlon", and the check agreed. Every name in the list has been checked, and the doubtful ones are gone.

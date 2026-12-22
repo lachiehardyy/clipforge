@@ -382,7 +382,7 @@ def chat_boost(h):
     return round(min(15.0, (r - 1.5) * 4 + h["hype"] * 5), 1)
 
 
-KEEP_UNDECIDED = 2 * 86400      # the most a cut is kept for a clip still waiting in the Review Queue
+KEEP_UNDECIDED = 8 * 86400      # (a clip gets a week to be posted, see autopost.FRESH) the most a cut is kept for a clip still waiting in the Review Queue
 
 
 def _undecided(pid):

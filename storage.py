@@ -27,6 +27,7 @@ from pathlib import Path
 import db
 
 DATA = None
+KEEP_WAITING = 8 * 86400      # footage of clips not posted yet is kept this long at most
 DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_minutes": "15", "posted_keep_days": "14",
             "gentle_mode": "1"}
 KEYS = tuple(DEFAULTS)
@@ -200,6 +201,23 @@ def _drop_footage(row):
     return row["bytes"] or 0
 
 
+def _needed_footage(now=None):
+    """Footage a clip still waiting to be posted may be made again from (a new hook is burned into the video): the ids of
+    those segments. Replays get taken down, so it can't count on fetching them again."""
+    import footage
+    out = set()
+    for c in db.q("SELECT project_id, t0, t1 FROM clips WHERE decision IS NULL AND auto_posted IS NULL AND let_go IS NULL "
+                  "AND cleared IS NULL AND status IN ('ready','queued','rendering') AND created>?",
+                  ((now or time.time()) - KEEP_WAITING,)):
+        try:
+            key = footage.source_for(c["project_id"]).key
+        except Exception:
+            continue             # downloaded in full, or no saved source: nothing in segments
+        out |= {r["id"] for r in db.q("SELECT id FROM segments WHERE source_key=? AND quality='final' AND t0<=? AND t1>=?",
+                                      (key, c["t0"], c["t1"]))}
+    return out
+
+
 def _clear_clip(c, why):
     """Delete a clip's video files (current and older versions). Its details, thumbnail and transcript stay."""
     freed = 0
@@ -248,10 +266,13 @@ def tidy(force=False):
         now = time.time()
         freed, removed = 0, {"footage": 0, "rejected": 0, "posted": 0}
         busy = _busy()
-        # 1. footage nobody has used for a few hours
+        needed = _needed_footage(now) if not busy else set()
+        # 1. footage nobody has used for a few hours, unless a clip that isn't posted yet may need it
         if not busy:
             cut = now - _num(st, "footage_keep_hours", 0, 24 * 60) * 3600
             for r in db.q("SELECT * FROM segments WHERE COALESCE(used, created) < ?", (cut,)):
+                if r["id"] in needed:
+                    continue
                 freed += _drop_footage(r)
                 removed["footage"] += 1
         # 2. rejected clips' videos
@@ -283,7 +304,8 @@ def tidy(force=False):
         if cap > 0:
             u = usage()["managed"]
             if u > cap and not busy:
-                for r in db.q("SELECT * FROM segments ORDER BY COALESCE(used, created)"):
+                rows = db.q("SELECT * FROM segments ORDER BY COALESCE(used, created)")
+                for r in sorted(rows, key=lambda r: r["id"] in needed):      # what a waiting clip needs goes last
                     if u <= cap:
                         break
                     b = _drop_footage(r)
