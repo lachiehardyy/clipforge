@@ -94,7 +94,7 @@ A clip can't be posted twice to the same platform by accident. If the connection
 
 **TikTok (easy way, free)**
 - Sign up at buffer.com (Free plan), connect your TikTok there, make an API key with every box ticked, and paste it in the TikTok card on the Publishing page. No TikTok developer app.
-- Every clip ClipForge puts on YouTube by itself (publicly) then goes to TikTok too, at most 15 in 24 hours. Switch that off in the card. TikTok allows 5 hashtags, so the 5 that matter most are kept. Clips from a campaign get TikTok's "Paid partnership" label.
+- Every clip ClipForge puts on YouTube by itself (publicly) then goes to TikTok too, at most 15 in 24 hours. Switch that off in the card. TikTok allows 5 hashtags, so a campaign's own hashtags go first, then #explore #fyp #foryoupage #trending #foryou #capcut #viral, in that order, until there are 5. Clips from a campaign get TikTok's "Paid partnership" label.
 - **Your own TikTok app instead (hard):** make one at developers.tiktok.com with Login Kit and Content Posting API. It needs an **https** redirect address (**Settings → Public address**), and posts stay "Only me" until TikTok approves the app.
 
 **Instagram**: ClipForge doesn't upload to Instagram. Its official API needs a Business or Creator account linked to a Facebook app and the video at a public web address, which an app on your Mac doesn't have. Export the clip, post it in Instagram, and press **I posted it** to keep track.
