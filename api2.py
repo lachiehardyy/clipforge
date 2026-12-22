@@ -778,8 +778,10 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
             except ValueError:
                 floor = 0
-            if floor > 0:
-                where.append("(c.judge IS NULL OR json_extract(c.judge,'$.total') >= ?)"); args.append(floor)
+            easier = ",".join(str(int(i)) for i in sorted(queuerules.video_projects(user["id"]))) or "NULL"
+            if floor > 0:          # (a one-video campaign's clips have their own, lower bar)
+                where.append("(c.judge IS NULL OR json_extract(c.judge,'$.total') >= ? OR "
+                             f"COALESCE(c.project_id IN ({easier}),0))"); args.append(floor)
             hidden = queuerules.held_back(user["id"])    # under your quality bar, or past the stream's clip limit
             if hidden:
                 where.append(f"c.id NOT IN ({','.join(str(int(i)) for i in sorted(hidden))})")
@@ -795,7 +797,9 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 floor = int(db.get_settings(user["id"]).get("judge_min_score") or 0)
             except ValueError:
                 floor = 0
-            where.append("c.decision IS NULL AND json_extract(c.judge,'$.total') < ?"); args.append(floor)
+            easier = ",".join(str(int(i)) for i in sorted(queuerules.video_projects(user["id"]))) or "NULL"
+            where.append("c.decision IS NULL AND json_extract(c.judge,'$.total') < ? AND "
+                         f"NOT COALESCE(c.project_id IN ({easier}),0)"); args.append(floor)
         elif status in ("ready", "queued", "rendering", "error"):
             where.append("c.status=?"); args.append(status)
         if q.strip():

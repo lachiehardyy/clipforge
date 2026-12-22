@@ -20,6 +20,9 @@ The caption check ("is the AI sure the hook and caption are engaging and true to
      the AI isn't paying attention, so nothing is posted.
   Without a built-in AI (or Ollama) for both text and vision, nothing is posted automatically.
 
+Clips from a campaign about one chosen video (queuerules.py) need less: video_score and video_confidence instead of the
+two bars above. Everything else still applies, and they go up before other clips, best first.
+
 With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
 
 After posting, your phone gets an alert with the link to the post. The clip stays in ClipForge for 2 hours
@@ -44,7 +47,9 @@ import posttimes
 import rising
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
-            "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1"}   # queue_auto: see triage.py
+            "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1",   # queue_auto: see triage.py
+            # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
+            "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30"}
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
 MODE = "auto_top"            # publishes.mode for these posts
 MIN_SCORE, MIN_CONF = 80, 70
@@ -78,12 +83,25 @@ def _num(cfg, k, lo, hi):
     return max(lo, min(hi, v))
 
 
-def score_bar(cfg):
-    return _num(cfg, "top_auto_score", MIN_SCORE, 100)
+def score_bar(cfg, video=False):
+    """The lowest score that posts by itself. video: the clip is from a one-video campaign (never stricter than usual)."""
+    bar = _num(cfg, "top_auto_score", MIN_SCORE, 100)
+    return min(bar, _num(cfg, "video_score", 50, 100)) if video else bar
 
 
-def confidence_bar(cfg):
-    return _num(cfg, "top_auto_confidence", MIN_CONF, 100)
+def confidence_bar(cfg, video=False):
+    bar = _num(cfg, "top_auto_confidence", MIN_CONF, 100)
+    return min(bar, _num(cfg, "video_confidence", 60, 100)) if video else bar
+
+
+def video_max(cfg):
+    return _num(cfg, "video_max", 1, 40)
+
+
+def _video(c, cfg):
+    """Is this clip from a one-video campaign, with the easier bars switched on?"""
+    import queuerules
+    return queuerules.one_video(c["project_id"], cfg)
 
 
 def keep_minutes(cfg):
@@ -101,7 +119,8 @@ def _len(c):
 
 
 def candidates(user_id, cfg=None, now=None):
-    """Clips that may be posted (or checked) now, best first. Doesn't look at the caption check."""
+    """Clips that may be posted (or checked) now: one-video campaigns first, then best first. Doesn't look at the
+    caption check."""
     import gambling
     import publishing
     import queuerules
@@ -112,12 +131,14 @@ def candidates(user_id, cfg=None, now=None):
                 "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
                 "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
-                "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
+                "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg, True), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
     if not rows:
         return []
-    hidden = queuerules.held_back(user_id)
+    hidden, videos = queuerules.held_back(user_id), queuerules.video_projects(user_id, cfg)
     out = []
-    for c in rows:
+    for c in sorted(rows, key=lambda c: c["project_id"] not in videos):
+        if c["score"] < score_bar(cfg, c["project_id"] in videos):
+            continue
         if gambling.why(c):
             continue          # never posted; triage.py takes it out of the queue
         if c["id"] in hidden or _len(c) < MIN_LEN - 0.5 or rules.broken_rules(c):
@@ -158,7 +179,7 @@ def passed(c, cfg):
     as soon as you lower it, and the other way round.)"""
     k = check_of(c) or {}
     if k.get("scores"):
-        return not blockers(k) and (k.get("confidence") or 0) >= confidence_bar(cfg)
+        return not blockers(k) and (k.get("confidence") or 0) >= confidence_bar(cfg, _video(c, cfg))
     return bool(k.get("ok"))
 
 
@@ -392,7 +413,7 @@ def run_check(c, st=None, ask=None, look=None):
     conf = min(min(s[k] for k in keys) for s in res["scores"])
     res["confidence"] = conf
     res["decoy"] = _n(decoy.get("hook_matches_transcript"))
-    bar = confidence_bar(cfg)
+    bar = confidence_bar(cfg, _video(c, cfg))
     names = {"hook_matches_transcript": "the hook matching what's said", "hook_matches_screen":
              "the hook matching what's on screen", "caption_matches": "the caption matching the clip",
              "engaging": "how engaging the hook is"}
@@ -577,7 +598,7 @@ def status(user_id):
     if not vis_ok:
         needs.append("Download the built-in vision AI (Settings > AI) so it can look at the clips.")
     checks = []
-    for c in db.q("SELECT c.id, c.title, c.score, c.autocheck, c.auto_posted, c.cap, c.version FROM clips c JOIN projects p ON "
+    for c in db.q("SELECT c.id, c.project_id, c.title, c.score, c.autocheck, c.auto_posted, c.cap, c.version FROM clips c JOIN projects p ON "
                   "p.id=c.project_id WHERE p.user_id=? AND c.autocheck IS NOT NULL ORDER BY c.id DESC LIMIT 8", (user_id,)):
         k = check_of(c) or {}
         checks.append({"clip_id": c["id"], "title": c["title"], "score": c["score"], "ok": passed(c, cfg),
