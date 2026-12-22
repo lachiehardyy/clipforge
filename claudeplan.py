@@ -20,7 +20,8 @@ from pathlib import Path
 
 PLAN = "claude-plan"        # stands in for an API key where the writer is chosen (see pipeline.claude_key_for)
 MODEL = "sonnet"            # much stronger than what fits on the Mac, and lighter on the plan's limit than Opus
-DAILY_MAX = 40              # about 16 clips a day, plus rewrites
+DAILY_MAX = 100             # about 30 clips a day: write, check, and a rewrite for some
+KEEP_FOR_HOOKS = 20         # the day's last requests only write hooks; checking them goes back to the built-in AI
 TIMEOUT = 180
 NEAR_LIMIT = 0.9            # the last 10% of the plan is left for you
 STATUS_FOR = 300            # how long a sign-in check is trusted
@@ -112,8 +113,9 @@ def signed_in(fresh=False):
         return ok
 
 
-def usable():
-    return time.time() >= float(_load().get("until") or 0) and used_today() < DAILY_MAX and signed_in()
+def usable(spare=0):
+    """Claude can be asked right now. spare: how many of today's requests must be left over for something else."""
+    return time.time() >= float(_load().get("until") or 0) and used_today() < DAILY_MAX - spare and signed_in()
 
 
 def status():

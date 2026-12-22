@@ -2,6 +2,14 @@
 - The picture check took a neon arcade game in a LosPollosTV clip for a casino and removed the clip. Now, whenever the AI thinks it sees gambling, it's asked again in other words, and only a clear casino, betting site or card table counts.
 - Clips removed by that mistake are made and checked again, if their recording is still on your Mac.
 
+2026-12-22 17 - Claude also checks its hooks, and its daily share lasts.
+- The small built-in AI was turning down good Claude hooks it didn't understand (it said there was no "heist" in a clip about stealing in a game), and those clips were deleted. Now Claude checks the hook and caption against what is said and what the built-in AI saw on screen. The built-in AI still does it when Claude isn't available.
+- Claude is no longer asked to write for clips rated too low to post. They get deleted anyway, and they used up the day's share by 8 PM.
+- Claude can now be asked up to 100 times a day (was 40), with the last 20 kept for writing hooks. It still stops at 90% of your plan's limit and never uses paid credits.
+- Good hooks and post titles with the word "A" in them ("Became A Team Mission") were turned down, because the check took "A" for a name. Fixed, and waiting clips are checked again.
+- Fewer hooks like "Wait for the reaction" that would fit any clip.
+- A post title that would fail the check is now left out when it's written, so it can't hold back a good clip.
+
 2026-12-22 16 - More clips from campaigns about one video or stream.
 - When a campaign is about one stream (like the Sydeon, QuarterJade and Masayoshi ones), ClipForge now takes every good moment from it: clips rated 65 or more, up to 30 from the video. Those clips also post first.
 - The campaign's own rules still apply, and so do the gambling block and the check that the hook and captions are true.

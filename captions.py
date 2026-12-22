@@ -465,7 +465,7 @@ def untitle(line, *refs):
         if first[0]:
             first[0] = False
             return w
-        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+        if w in _OK_CAPS or (len(w) > 1 and (w.isupper() or not w[1:].islower())):      # (a lone "A" is just "a")
             return w
         low = w.lower().replace("’", "'")
         base = re.sub(r"'s$", "", low)
@@ -489,7 +489,7 @@ def untitle_names(line, names):
         if first[0]:
             first[0] = False
             return w
-        if w in _OK_CAPS or (w.isupper() and len(w) > 1) or not w[1:].islower():
+        if w in _OK_CAPS or (len(w) > 1 and (w.isupper() or not w[1:].islower())):      # (a lone "A" is just "a")
             return w
         return w if re.sub(r"'s$", "", w.replace("’", "'")).lower() in known else w.lower()
     return re.sub(r"[A-Za-z][A-Za-z'’]*", fix, line)
@@ -607,7 +607,8 @@ The hook you mark best is burned on screen for the first seconds. Its only job i
 - Name the people when you know who they are. A name people recognise stops the scroll: "No way Kai said that to Speed 😭" beats "Bro said something crazy 😭".
 - Who did what to whom: say who said it and who it was said to when that's the joke.
 - Write it like a viewer reacting, in third person ("bro", "chat", their names), never as the streamer.
-- Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
+- Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction to ...", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
+- Be specific to THIS clip. "Wait for the reaction" or "Wait for how this goes" fits any video, so it holds nobody: say the reaction to what.
 """
 
 # The post's title (2026-12-20, Lachie's standard: the titles of WClipMedia / Worthy Streamers). The on-screen hook
@@ -627,7 +628,7 @@ Transcript: Yo why you looking at me like that. Bro you smell like outside. I be
 {"what_happens": "Kai roasted Speed live, telling him he smelled like outside, and Speed threatened to leave.",
  "options": [{"text": "No way Kai said that to Speed 😭", "kind": "reaction"},
   {"text": "Speed was NOT ready for this roast 💀", "kind": "funny"},
-  {"text": "Wait for Speed's reaction 😭", "kind": "curiosity"},
+  {"text": "Wait for Speed's reaction to the smell check 😭", "kind": "curiosity"},
   {"text": "Kai violated Speed on stream 💀", "kind": "drama"},
   {"text": "Speed almost left over this 😭", "kind": "shocking"},
   {"text": "Everyone has that one friend 😂", "kind": "relatable"},
@@ -799,7 +800,10 @@ def post_title(raw, text, names=""):
         return ""
     if not grounded(untitle(line, text), text + " " + (names or "")) or pronoun_problem(line, text, names):
         return ""
-    return _title_case(_with_emoji(line, text))
+    out, known = _title_case(_with_emoji(line, text)), text + " " + (names or "")
+    # it's read once more, in Title Case, before the clip posts (autopost.rule_problems): one that would be turned down
+    # there is left out now, so it can't hold back a good clip
+    return out if grounded(untitle_names(out, known), known) else ""
 
 
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
