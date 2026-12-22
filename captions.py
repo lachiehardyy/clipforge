@@ -776,8 +776,8 @@ def post_title(raw, text, names=""):
 
 def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
              creator=None, source_title="", claude_key="", note=""):
-    """Hook text + captions for one clip. Claude writes them when an Anthropic API key is saved in Settings (the best
-    writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
+    """Hook text + captions for one clip. Claude writes them when your Claude plan or an Anthropic API key is set up in
+    Settings (the best writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
     too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI."""
     ppl = []
     try:
@@ -786,14 +786,21 @@ def generate(text, title="", host=None, model=None, brief="", style="", profile_
         pass
     who, names = people_brief(ppl, source_title), names_text(ppl, source_title)
     if (text or "").strip() and claude_key:
+        import claudeplan
         import claudewriter
-        if claudewriter.usable():
+        plan = claude_key == claudeplan.PLAN            # your Claude plan (no API bill) instead of an API key
+        writer = claudeplan if plan else claudewriter
+        if writer.usable():
             try:
                 cap = llm(text, title, None, None, brief, style, profile_key, creator_niche, who, names,
-                          ask=lambda prompt, attempt: claudewriter.ask(claude_key, prompt), note=note)
+                          ask=(lambda prompt, attempt: claudeplan.ask(prompt, claudewriter._schema())) if plan
+                          else (lambda prompt, attempt: claudewriter.ask(claude_key, prompt)), note=note)
                 return {**cap, "model": "claude", "people": [p["call"] for p in ppl]}
+            except ValueError as ex:
+                if not plan:
+                    claudewriter.failed(ex)     # (on the plan: only this clip's hooks didn't fit, Claude itself works)
             except Exception as ex:
-                claudewriter.failed(ex)
+                writer.failed(ex)
     if host and model and (text or "").strip():
         tries = [(host, model)] + ([(host, "text")] if model == "writer" else [])
         for h, m in tries:

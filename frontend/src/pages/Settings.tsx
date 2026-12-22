@@ -65,32 +65,77 @@ function BuiltinAI({ b, s, reload, reloadSettings }: { b: any; s: Settings; relo
   );
 }
 
+function ClaudePlan({ p, on, reload, reloadSettings }: { p: any; on: boolean; reload: () => void; reloadSettings: () => void }) {
+  const toast = useToast();
+  const [test, setTest] = useState('');
+  const job = p.job || {}, running = job.state === 'running';
+  const active = p.on && on;
+  useEffect(() => { if (!running) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [running, reload]);
+  async function setup() {
+    try { await api('/api/ai/claude-plan/setup', { method: 'POST' }); reload(); reloadSettings(); } catch (ex) { toast((ex as Error).message, true); }
+  }
+  async function runTest() {
+    setTest('Testing…');
+    const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude-plan' } });
+    setTest(r.ok ? `Works (answered in ${r.seconds}s). Clips waiting in the Review Queue get new hooks at the next restart.` : r.error); reload();
+  }
+  async function turn(to: boolean) {
+    await api('/api/settings', { method: 'PUT', body: to ? { claude_plan: 'on', claude_writer: '' } : { claude_plan: '' } });
+    toast(to ? 'Claude turned on' : 'Your Claude plan is no longer used'); reload(); reloadSettings();
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-3">
+      <div className="flex items-center gap-2 text-[13px]"><span className="flex-1 font-semibold text-white">Use my Claude plan</span><Chip tone="ok">No extra cost</Chip></div>
+      <Muted>Works with the Pro or Max plan you already pay for. ClipForge installs Claude Code (Anthropic’s own app) if it’s missing and opens Claude’s sign-in page, where you press approve. It counts towards your plan’s normal usage limit, so ClipForge asks Claude at most {p.daily_max} times a day and stops when 90% of the limit is used.</Muted>
+      {p.signed_in && <p className="text-[13px] text-zinc-300">Signed in. Asked Claude {p.used_today} of {p.daily_max} times today.{p.expires && ` Claude will ask you to sign in again around ${new Date(p.expires).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.`}</p>}
+      {p.on && !p.signed_in && !running && job.state !== 'error' && <p className="text-[13px] text-amber-300">Not signed in, so the built-in AI is writing hooks.</p>}
+      {p.error && <p className="text-[13px] text-amber-300">{p.error}</p>}
+      {job.message && (running || job.state === 'error') && <p className={job.state === 'error' ? 'text-[13px] text-red-300' : 'text-[13px] text-zinc-300'}>{job.message}{running && job.url && <> <a className="font-semibold text-brand-300" href={job.url} target="_blank" rel="noopener">Open the page</a> if it didn’t.</>}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {!p.signed_in && <Button variant="primary" disabled={running} onClick={setup}>{running ? 'Waiting…' : 'Sign in with Claude'}</Button>}
+        {p.signed_in && !active && <Button variant="primary" onClick={() => turn(true)}>Turn on</Button>}
+        {p.signed_in && active && <Button onClick={runTest}>Test</Button>}
+        {active && <Button variant="quiet" onClick={() => turn(false)}>Turn off</Button>}
+      </div>
+      {test && <p className="text-[13px] text-zinc-300">{test}</p>}
+    </div>
+  );
+}
+
 function ClaudeWriter({ c, reload, reloadSettings }: { c: any; reload: () => void; reloadSettings: () => void }) {
   const toast = useToast();
   const [key, setKey] = useState(''), [test, setTest] = useState('');
-  const on = c.key_set && c.enabled;
+  const p = c.plan, on = c.key_set && c.enabled, planOn = p.on && c.enabled;
   async function save() {
     if (!key.trim()) return toast('Paste the key first', true);
     setTest('Checking the key…');
     const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude', key: key.trim() } });
     if (!r.ok) { setTest(r.error); return; }
     await api('/api/settings', { method: 'PUT', body: { anthropic_api_key: key.trim(), claude_writer: '' } });
-    setKey(''); setTest(`Works (answered in ${r.seconds}s). Claude now writes every hook and caption. Clips waiting in the Review Queue get new ones at the next restart.`);
+    setKey(''); setTest(`Works (answered in ${r.seconds}s). ${planOn ? 'Your Claude plan is used first while it’s on.' : 'Claude now writes every hook and caption. Clips waiting in the Review Queue get new ones at the next restart.'}`);
     toast('Saved'); reload(); reloadSettings();
   }
-  const chip = !c.key_set ? <Chip>Not set up</Chip> : c.error ? <Chip tone="warn">Paused</Chip> : <Chip tone={on ? 'ok' : undefined}>{on ? 'Writing hooks' : 'Turned off'}</Chip>;
+  const full = p.used_today >= p.daily_max;
+  const chip = planOn ? (!p.signed_in ? <Chip tone="warn">Sign in needed</Chip> : p.error ? <Chip tone="warn">Paused</Chip> : full ? <Chip tone="warn">Done for today</Chip> : <Chip tone="ok">Writing hooks</Chip>)
+    : !c.key_set ? <Chip>Not set up</Chip> : c.error ? <Chip tone="warn">Paused</Chip> : <Chip tone={on ? 'ok' : undefined}>{on ? 'Writing hooks' : 'Turned off'}</Chip>;
   return (
     <Card className="flex flex-col gap-3 lg:col-span-2">
       <div className="flex items-center gap-2"><Sparkles className="size-4 text-amber-300" /><h2 className="flex-1 font-semibold text-white">Best hook writer: Claude</h2>{chip}</div>
-      <Muted>Writes the on-screen hook and the post caption for every clip. It is far better than the AI that fits on this Mac at working out who said what to whom (“No way Kai said that to Speed 😭”) and at teasing the payoff instead of repeating a line. It runs online with your own Anthropic account, at a few cents per clip. Without it, the built-in AI keeps writing them, and it takes over by itself if Claude can’t be reached.</Muted>
-      {c.error && <p className="text-[13px] text-amber-300">{c.error}</p>}
-      <Field label="Anthropic API key" hint="(from console.anthropic.com → API keys)"><Input type="password" value={key} onChange={e => setKey(e.target.value)} placeholder={c.key_set ? 'Saved and encrypted. Paste a new one to replace it.' : 'sk-ant-…'} autoComplete="off" /></Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={save}>{c.key_set ? 'Replace key' : 'Save and test'}</Button>
-        {c.key_set && <Button onClick={async () => { setTest('Testing…'); const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude' } }); setTest(r.ok ? `Works: answered in ${r.seconds}s` : r.error); reload(); }}>Test</Button>}
-        {c.key_set && <Button variant="quiet" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { claude_writer: on ? 'off' : '' } }); toast(on ? 'Claude turned off: the built-in AI writes hooks' : 'Claude turned on'); reload(); reloadSettings(); }}>{on ? 'Turn off' : 'Turn on'}</Button>}
-      </div>
-      {test && <p className="text-[13px] text-zinc-300">{test}</p>}
+      <Muted>Writes the on-screen hook and the post caption for every clip. It is far better than the AI that fits on this Mac at working out who said what to whom (“No way Kai said that to Speed 😭”) and at teasing the payoff instead of repeating a line. Whenever Claude isn’t available, the built-in AI writes them.</Muted>
+      <ClaudePlan p={p} on={c.enabled} reload={reload} reloadSettings={reloadSettings} />
+      <Collapse title="Or pay per clip with an API key" open={c.key_set && !p.on}>
+        <div className="flex flex-col gap-3">
+          <Muted>Billed to an Anthropic Console account, at a few cents per clip.</Muted>
+          {c.error && <p className="text-[13px] text-amber-300">{c.error}</p>}
+          <Field label="Anthropic API key" hint="(from console.anthropic.com → API keys)"><Input type="password" value={key} onChange={e => setKey(e.target.value)} placeholder={c.key_set ? 'Saved and encrypted. Paste a new one to replace it.' : 'sk-ant-…'} autoComplete="off" /></Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={save}>{c.key_set ? 'Replace key' : 'Save and test'}</Button>
+            {c.key_set && <Button onClick={async () => { setTest('Testing…'); const r = await api('/api/ai/test', { method: 'POST', body: { model: 'claude' } }); setTest(r.ok ? `Works: answered in ${r.seconds}s` : r.error); reload(); }}>Test</Button>}
+            {c.key_set && !p.on && <Button variant="quiet" onClick={async () => { await api('/api/settings', { method: 'PUT', body: { claude_writer: on ? 'off' : '' } }); toast(on ? 'Claude turned off: the built-in AI writes hooks' : 'Claude turned on'); reload(); reloadSettings(); }}>{on ? 'Turn off' : 'Turn on'}</Button>}
+          </div>
+          {test && <p className="text-[13px] text-zinc-300">{test}</p>}
+        </div>
+      </Collapse>
     </Card>
   );
 }
