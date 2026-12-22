@@ -94,3 +94,18 @@ def test_new_ways_of_writing_hooks_leave_your_own_hooks_alone(client, monkeypatc
     pipeline.refresh_review_hooks()
     db.set_setting(first, "hooks_version", old or "")
     assert db.get_clip(a)["title"] == "Mine" and "Mine" not in seen and db.get_clip(b)["title"] == "New"
+
+
+def test_the_speed_repost_no_longer_asks_youtube(monkeypatch):
+    import postplan
+    import publish
+
+    def no(*a):
+        raise AssertionError("YouTube was asked")
+    monkeypatch.setattr(publish, "fresh_token", no)
+    r = {"id": 0, "replaces_url": "https://youtube.com/shorts/dde4hW4FVd8", "min_version": 5, "gone_checked": 100.0,
+         "message": postplan.WAIT_DELETE}
+    assert postplan._redo_blocker(r, {"status": "ready", "version": 5}, 1, {}, 200.0) is None
+    assert postplan._redo_blocker(r, {"status": "ready", "version": 4}, 1, {}, 200.0) == "Making the fixed version…"
+    other = {**r, "replaces_url": "https://youtube.com/shorts/H3UcCmMBgEc"}
+    assert postplan._redo_blocker(other, {"status": "ready", "version": 5}, 1, {}, 200.0) == postplan.WAIT_DELETE

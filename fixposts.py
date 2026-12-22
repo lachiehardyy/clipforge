@@ -15,6 +15,10 @@ import traceback
 
 import db
 
+# old posts Lachie has said they deleted (22 December 2026; the public page is gone too). ClipForge's own check kept
+# answering that this one still exists, so it isn't asked again (postplan._redo_blocker).
+DELETED = ("dde4hW4FVd8",)
+
 FIXES = [
     {"video": "dde4hW4FVd8",
      "rewritten": "Speed's Stream Went From Thief To Autographs 💀",

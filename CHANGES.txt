@@ -1,6 +1,10 @@
-2026-12-22 25 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
+2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
 - After Content Rewards shows "Clip submitted", Claude leaves a small note in ClipForge's data folder. ClipForge checks for notes every minute, marks that clip submitted and sends the "Submitted to Content Rewards ✅" alert.
 - A note only counts when its post link matches the clip's own post link, so it can't mark the wrong clip. Notes that don't match are kept in a "not matched" folder.
+
+2026-12-22 25 - The corrected Speed/Jamal clip posts at the next posting time.
+- ClipForge still believed its old post was on YouTube. You've said it's deleted, so ClipForge no longer waits for that one.
+- When a corrected clip waits for an old post, ClipForge now writes down what YouTube answered, so a wrong answer can be traced.
 
 2026-12-22 24 - A corrected clip no longer waits for an old post you already deleted.
 - ClipForge still thought the old Speed post existed after it was deleted. It now also checks whether anyone can still see it. If not, the corrected clip goes up at the next posting time.
