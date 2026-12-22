@@ -873,6 +873,7 @@ def tick():
         import publishing
         campaigns.reminder_sweep(notify)
         crsubmit.auto_submit_sweep()
+        crsubmit.inbox_sweep()
         publishing.retry_sweep()
         publishing.auto_sweep(notify)
     except Exception:
