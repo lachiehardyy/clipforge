@@ -20,12 +20,23 @@ export interface Creator {
   last_ok: number | null; last_status: string | null; last_error: string | null; fails: number; next_retry: number | null;
   verified: number; automation: { label: string; level: string; how: string }; latest: Stream | null;
   processed: number; next_scan: number | null; busy: boolean; link_import: boolean; permissions: Permission[]; warning?: string | null;
-  posts: 'streams' | 'videos' | 'both' | null; track: 'streams' | 'videos' | null;
+  posts: 'streams' | 'videos' | 'both' | null; track: 'streams' | 'videos' | null; found_by?: string | null;
 }
 
 /** A channel found from just a streamer's name (finder.py). */
 export interface FoundChannel { platform: Creator['platform']; handle: string; url: string; name: string; followers: number | null; verified: boolean; live: boolean; why: string }
 export interface FoundCreator { name: string; person: string; added: FoundChannel[]; already: FoundChannel[]; maybe: FoundChannel[]; missing: string[]; failed: string[] }
+
+export interface RisingPick {
+  id: number; platform: Creator['platform']; handle: string; name: string; url: string; score: number; growth: number | null;
+  viewers: number; days: number; why: string; category: string | null; status: string; creator_id: number | null;
+  added: number | null; ended: number | null; ended_why: string | null;
+}
+export interface RisingState {
+  settings: Record<'rising_on' | 'rising_max' | 'rising_min_viewers' | 'rising_post', string>; bar: number; blocked: string | null;
+  sources: { platform: Creator['platform']; ready: boolean; days: number; error: string | null; last: number | null; learning: boolean }[];
+  following: RisingPick[]; candidates: RisingPick[]; dropped: RisingPick[];
+}
 
 export interface CaptionOption { text: string; kind?: string; top?: boolean; best?: boolean }
 export interface Caption { main: string; alts: string[]; tags: string[]; title: string; attribution?: string; options?: CaptionOption[]; writer?: string }

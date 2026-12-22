@@ -35,6 +35,7 @@ import traceback
 from pathlib import Path
 
 import db
+import rising
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
             "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1"}   # queue_auto: see triage.py
@@ -432,7 +433,7 @@ def sweep(now=None):
         cands = candidates(u["id"], cfg, now)
         if not cands:
             continue
-        ready = [c for c in cands if passed(c, cfg)]
+        ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
         if ready and posted_today(u["id"], now) < int(_num(cfg, "top_daily_max", 1, 50)) \
                 and now - _last_post(u["id"]) >= MIN_GAP \
                 and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT:
@@ -466,7 +467,7 @@ def post(user_id, c, cfg):
     import publishing
     with _lock:
         fresh = db.get_clip(c["id"])
-        if not fresh or fresh.get("auto_posted") or fresh.get("status") != "ready" or fresh.get("decision") == "rejected":
+        if not fresh or rising.held(fresh) or fresh.get("auto_posted") or fresh.get("status") != "ready" or fresh.get("decision") == "rejected":
             return None
         try:
             jid = publishing.start(user_id, fresh, "youtube", body_for(fresh, cfg), how=MODE)

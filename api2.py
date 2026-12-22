@@ -16,6 +16,7 @@ import groups
 import keepawake
 import monitor
 import queuerules
+import rising
 import permissions
 import rules
 
@@ -72,7 +73,7 @@ def creator_json(c):
     hour = int(hour) if str(hour or "").isdigit() and int(hour) < 24 else monitor.DEFAULT_SCAN_HOUR
     out = {k: c[k] for k in ("id", "name", "platform", "handle", "url", "channel_id", "status", "permission",
                              "permission_note", "auto", "campaign_id", "profile_id", "watermark_id", "instructions",
-                             "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
+                             "found_by", "clip_profile", "last_check", "last_ok", "last_status", "last_error", "fails", "next_retry", "verified")}
     out["link_import"] = True          # footage is always fetched from the creator's link
     out["track"] = c.get("track") if c.get("track") in monitor.TRACK else None
     out["posts"] = c.get("posts") or (None if c["platform"] == "youtube" else "streams")
@@ -251,10 +252,32 @@ def register(app, current_user, clip_json, project_json, DATA, media):
             _scan_bg(cid)
         return creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
 
+    # ------------------------------------------------------------------ trending streamers
+    @app.get("/api/rising")
+    def rising_state(user=Depends(current_user)):
+        return rising.state(user["id"])
+
+    @app.post("/api/rising/{rid}/{action}")
+    def rising_action(rid: int, action: str, user=Depends(current_user)):
+        """add: follow them now. keep: don't drop them when they cool down. dismiss: not this one, now or later."""
+        r = _own("rising", rid, user)
+        if action == "add":
+            if r["status"] not in ("watching", "dropped") or not r["handle"]:
+                raise HTTPException(400, "That streamer can't be added any more. Refresh the page.")
+            rising.add(user["id"], r)
+        elif action == "keep" and r["status"] == "added":
+            db.update("rising", rid, status="kept")
+        elif action == "dismiss":
+            rising.drop(user["id"], r, "You said not this one.", time.time(), "dismissed")
+        else:
+            raise HTTPException(400, "Unknown action.")
+        return rising.state(user["id"])
+
     @app.delete("/api/creators/{cid}")
     def delete_creator(cid: int, user=Depends(current_user)):
         """Stop monitoring. Projects and clips made from this creator's streams are kept."""
-        _own("creators", cid, user)
+        c = _own("creators", cid, user)
+        rising.creator_removed(c)          # never added again by itself
         db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
         db.x("DELETE FROM permissions WHERE creator_id=?", (cid,))
         db.x("DELETE FROM creators WHERE id=?", (cid,))

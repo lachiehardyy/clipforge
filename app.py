@@ -54,6 +54,7 @@ import monitor
 import orchestrator
 import pipeline
 import publish
+import rising
 import publishing
 import storage
 import rules
@@ -136,6 +137,8 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 *storage.KEYS,
                 # top clips posted to YouTube Shorts by themselves (see autopost.py)
                 *autopost.KEYS,
+                # finding trending streamers (see rising.py)
+                *rising.KEYS,
                 # clips you picked or approved, posted at your posting times (see postplan.py)
                 "sched_approved", "sched_privacy"}
 

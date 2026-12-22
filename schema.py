@@ -212,6 +212,20 @@ def _m24_person():
     _add_cols("creators", (("person", "TEXT"),))
 
 
+def _m25_rising():
+    """Trending streamers (rising.py): how many people watched each top channel per day, who is growing, and which
+    creators ClipForge added by itself."""
+    db.x("""CREATE TABLE IF NOT EXISTS rising_samples(
+        user_id INTEGER NOT NULL, platform TEXT NOT NULL, ext_id TEXT NOT NULL, day TEXT NOT NULL, handle TEXT, name TEXT,
+        category TEXT, total REAL, looks INTEGER, peak REAL, last REAL, PRIMARY KEY(user_id, platform, ext_id, day))""")
+    db.x("""CREATE TABLE IF NOT EXISTS rising(
+        id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, platform TEXT NOT NULL, ext_id TEXT NOT NULL, handle TEXT, name TEXT,
+        status TEXT DEFAULT 'watching', score INTEGER DEFAULT 0, growth REAL, viewers REAL, days INTEGER, category TEXT, why TEXT,
+        created REAL, checked REAL, creator_id INTEGER, added REAL, added_viewers REAL, ended REAL, ended_why TEXT,
+        UNIQUE(user_id, platform, ext_id))""")
+    _add_cols("creators", (("found_by", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -233,7 +247,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (21, "Claude submits posted clips on Content Rewards", _m21_auto_submit),
               (22, "the AI posts or deletes every clip in the Review Queue", _m22_triage),
               (23, "alerts only for YouTube posts and Content Rewards submissions", _m23_fewer_alerts),
-              (24, "add a streamer by name: their channels belong together", _m24_person)]
+              (24, "add a streamer by name: their channels belong together", _m24_person),
+              (25, "find trending streamers and follow them", _m25_rising)]
 
 
 def migrate():

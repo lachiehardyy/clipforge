@@ -346,7 +346,7 @@ def ensure(creator, st=None, force=False):
         return None
     with live._lock:
         busy = sum(1 for x in live._sessions.values() if isinstance(x, Watch))
-    if busy >= MAX_WATCHES:
+    if busy >= (1 if creator.get("found_by") == "rising" else MAX_WATCHES):     # a trending pick never takes the last place
         return None                              # their replay is clipped afterwards instead
     with _start_lock:                            # two channels of one streamer checked at the same moment
         w = next(filter(None, map(watching, mine)), None)
