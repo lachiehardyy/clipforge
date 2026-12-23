@@ -1,3 +1,8 @@
+2026-12-23 27 - The newest streams post first.
+- Clips now go up newest stream first, so they aren't out of date. For streams from the same day, campaign clips go first, then the highest score.
+- Once, with this update: waiting clips from streams of 21 December and earlier are deleted. Clips you approved or scheduled stay, and so do clips of campaigns that are still running.
+- New clips are only made from streams of 22 December or later. You can change that date in Settings > "Only clip streams from".
+
 2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
 - After Content Rewards shows "Clip submitted", Claude leaves a small note in ClipForge's data folder. ClipForge checks for notes every minute, marks that clip submitted and sends the "Submitted to Content Rewards ✅" alert.
 - A note only counts when its post link matches the clip's own post link, so it can't mark the wrong clip. Notes that don't match are kept in a "not matched" folder.

@@ -402,3 +402,49 @@ def test_clip_of_an_ended_campaign_still_posts_and_is_not_submitted(client):
     _checks(cid, "Required hashtags in caption")
     assert cid not in [c["id"] for c in autopost.candidates(uid)]
     assert triage.verdict(db.get_clip(cid), cfg) == ("remove", "It breaks a campaign rule: Required hashtags in caption.")
+
+
+def _streamed(cid, day, **kw):
+    import monitor
+    t = monitor.clip_since({"clip_since": day}) + 3600
+    c = db.get_clip(cid)
+    db.x("INSERT INTO streams(user_id, creator_id, ext_id, title, started, project_id) VALUES(?,?,?,?,?,?)",
+         (1, 0, f"x{cid}", "s", t, c["project_id"]))
+
+
+def test_old_waiting_clips_are_deleted_once_and_the_rest_stays(client):
+    import schema
+    ids = {}
+    for name, day in (("old", "2026-12-21"), ("new", "2026-12-22"), ("approved", "2026-12-20"), ("campaign", "2026-12-20"),
+                      ("mine", "2026-12-20"), ("posted", "2026-12-20")):
+        uid, ids[name] = _setup(client)
+        _streamed(ids[name], day)
+    uid, ids["unknown"] = _setup(client)
+    db.update("clips", ids["approved"], decision="approved")
+    db.update("clips", ids["mine"], mine=1)
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) VALUES(?,?,?,?,?,?)",
+         (ids["posted"], uid, "youtube", "done", time.time(), "auto_top"))
+    camp = db.x("INSERT INTO campaigns(user_id, name, active, created) VALUES(?,?,?,?)", (uid, "Runs", 1, time.time()))
+    db.update("projects", db.get_clip(ids["campaign"])["project_id"], campaign_id=camp)
+    client.put("/api/settings", json={"clip_since": "2026-12-21", "top_auto": "0"})      # posting switched off: still done
+    schema._m32_newest_first()
+    assert db.get_settings(uid)["clip_since"] == "2026-12-22"
+    triage.sweep()
+    assert [n for n, i in ids.items() if db.get_clip(i)["let_go"]] == ["old"] and db.get_clip(ids["old"])["file"] is None
+    uid, late = _setup(client)
+    _streamed(late, "2026-12-20")
+    triage.sweep()
+    assert not db.get_clip(late)["let_go"]                                      # once, not for ever
+    client.put("/api/settings", json={"clip_since": "2026-12-16"})
+
+
+def test_newest_stream_goes_first(client):
+    uid, old = _setup(client, score=95)
+    uid, new = _setup(client, score=86)
+    uid, best = _setup(client, score=90)
+    uid, video = _setup(client, score=81)
+    for cid, day in ((old, "2026-12-22"), (new, "2026-12-23"), (best, "2026-12-23"), (video, "2026-12-23")):
+        _streamed(cid, day)
+    clips = [db.get_clip(i) for i in (old, new, best, video)]
+    assert [c["id"] for c in autopost.in_order(clips, {db.get_clip(video)["project_id"]})] == [video, best, new, old]
+    assert [c["id"] for c in autopost.candidates(uid) if c["id"] in (old, new, best)] == [best, new, old]

@@ -275,6 +275,16 @@ def _m31_hook_spare():
     db.x("UPDATE clips SET hook_tries=0, hook_next=NULL WHERE json_extract(cap,'$.writer')='plain' AND auto_posted IS NULL")
 
 
+def _m32_newest_first():
+    """Lachie, 2026-12-23: delete the waiting clips from 21 December and earlier (triage.clear_old does it at the first
+    sweep), and don't make new ones from those streams."""
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], "clear_before", "2026-12-22")
+        since = db.get_settings(u["id"]).get("clip_since")
+        if since is None or (since.strip() and since < "2026-12-22"):
+            db.set_setting(u["id"], "clip_since", "2026-12-22")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -303,7 +313,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (28, "gambling is never posted", _m28_gambling),
               (29, "clips wrongly taken for gambling are checked again", _m29_gambling_look),
               (30, "good clips are kept when their text is wrong", _m30_keep_good_clips),
-              (31, "every clip gets an engaging hook", _m31_hook_spare)]
+              (31, "every clip gets an engaging hook", _m31_hook_spare),
+              (32, "newest streams first, old waiting clips deleted", _m32_newest_first)]
 
 
 def migrate():
