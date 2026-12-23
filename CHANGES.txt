@@ -1,3 +1,7 @@
+2026-12-23 12 - A button to update by hand is always in Settings.
+- Settings > Updates & app now has "Check for updates". When there's a new version it turns into "Update now", which installs it straight away. New versions still install by themselves too.
+- Update now no longer cuts off a clip that is being posted: it asks you to try again in a minute.
+
 2026-12-23 11 - When TikTok blocks new posts for a while, ClipForge waits and sends the clips later.
 - TikTok sometimes stops an account from making new posts. ClipForge now says so on the Publishing page, tries one clip again every 6 hours, and carries on by itself once TikTok takes one. "Check again" there tries sooner.
 - The refused clip keeps its video and is sent again, if posting works again within a day of its YouTube post.

@@ -356,18 +356,21 @@ function AppCard() {
   const up = useData<UpdateInfo>(() => api('/api/update/check?force=1'), [], false);
   const s = useData<Settings>(() => api('/api/settings'), [], false);
   const launcher = useData<any>(() => api('/api/launcher'), [], false);
-  const [repo, setRepo] = useState<string | null>(null), [tok, setTok] = useState('');
+  const [repo, setRepo] = useState<string | null>(null), [tok, setTok] = useState(''), [busy, setBusy] = useState(false);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Updates</h2>
         {up.data && <Muted>Installed version {up.data.current_pretty}. {up.data.error ? up.data.error : up.data.available ? `Version ${up.data.latest_pretty} is available.` : 'You have the latest version.'}</Muted>}
+        <div className="flex items-center gap-3">{up.data?.available && up.data.can_apply
+          ? <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await applyUpdate(up.data!.current); } catch (ex) { setBusy(false); toast((ex as Error).message, true); } }}>Update now</Button>
+          : <Button busy={busy} onClick={async () => { setBusy(true); try { const u = await api<UpdateInfo>('/api/update/check?force=1'); up.reload(); toast(u.error || (u.available ? 'A new version is ready. Press Update now.' : 'You have the latest version.'), !!u.error); } catch (ex) { toast((ex as Error).message, true); } finally { setBusy(false); } }}>Check for updates</Button>}</div>
+        <Muted>Update now installs a new version straight away. It only waits if a clip is being posted at that moment. ClipForge restarts, which takes about 30 seconds.</Muted>
         <Check checked={s.data?.auto_update !== '0'} onChange={async v => { await api('/api/settings', { method: 'PUT', body: { auto_update: v ? '1' : '0' } }); s.reload(); up.reload(); toast('Saved'); }}>Install new versions by itself</Check>
-        <Muted>ClipForge waits until no clip is being posted, no recording is being worked on and you haven’t changed anything for 10 minutes. Then it restarts into the new version. If that one doesn’t start, it goes back to the version before it.</Muted>
+        <Muted>By itself, ClipForge waits until no clip is being posted, no recording is being worked on and you haven’t changed anything for 10 minutes. Then it restarts into the new version. If that one doesn’t start, it goes back to the version before it.</Muted>
         {up.data?.available && up.data.auto?.on && up.data.auto.waiting && <Muted>Waiting now: {up.data.auto.waiting}.</Muted>}
         <Field label="Update source (GitHub repository)"><Input value={repo ?? s.data?.update_repo ?? ''} onChange={e => setRepo(e.target.value)} placeholder="your-name/clipforge" /></Field>
         <Field label="Access token" hint="(only for a private repository)"><Input type="password" value={tok} onChange={e => setTok(e.target.value)} placeholder={s.data?.secrets_set?.update_token ? 'Saved and encrypted. Type to replace.' : ''} /></Field>
-        <div className="flex gap-2"><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { update_repo: repo ?? s.data?.update_repo ?? '', update_token: tok } }); up.reload(); toast('Saved'); }}>Save and check</Button>
-          {up.data?.available && up.data.can_apply && <Button variant="primary" onClick={() => applyUpdate(up.data!.current)}>Update now</Button>}</div></Card>
+        <div className="flex gap-2"><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { update_repo: repo ?? s.data?.update_repo ?? '', update_token: tok } }); up.reload(); toast('Saved'); }}>Save</Button></div></Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Open and quit</h2>
         {launcher.data?.mac && <Muted>{launcher.data.installed ? 'The ClipForge app is installed: press Cmd + Space, type ClipForge, press Enter.' : 'The ClipForge app isn’t installed yet.'}</Muted>}
         {launcher.data?.mac && <div><Button onClick={async () => { try { const r = await fetch('/api/launcher', { method: 'POST', headers: { 'X-ClipForge': '1' } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Failed'); toast('ClipForge app installed'); launcher.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>{launcher.data.installed ? 'Repair the ClipForge app' : 'Install the ClipForge app'}</Button></div>}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../services/api';
+import { useToast } from '../hooks/toast';
 import { Button } from './ui';
 
 export interface UpdateInfo { available: boolean; can_apply: boolean; notes?: string; current: number; current_pretty?: string; latest_pretty?: string; configured?: boolean; error?: string;
@@ -18,6 +19,7 @@ export async function applyUpdate(current: number) {
 let cache: { at: number; info: UpdateInfo } | null = null;
 export default function UpdateBanner() {
   const [u, setU] = useState<UpdateInfo | null>(cache?.info ?? null);
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (cache && Date.now() - cache.at < 600000) return;
@@ -27,9 +29,9 @@ export default function UpdateBanner() {
   return (
     <div className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-brand-500/40 bg-brand-500/10 p-4">
       <div className="min-w-0 flex-1"><strong className="text-white">A new version of ClipForge is ready</strong>
-        {u.auto?.on && <p className="mt-1 text-[13px] text-zinc-300">It installs by itself at a quiet moment{u.auto.waiting ? `. Waiting now: ${u.auto.waiting}` : ''}.</p>}
+        {u.auto?.on && <p className="mt-1 text-[13px] text-zinc-300">It installs by itself at a quiet moment, or press Update now{u.auto.waiting ? `. Waiting now: ${u.auto.waiting}` : ''}.</p>}
         {u.notes && <p className="mt-1 whitespace-pre-line text-[13px] text-zinc-300">{u.notes}</p>}</div>
-      {u.can_apply ? <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await applyUpdate(u.current); } catch { setBusy(false); } }}>Update now</Button>
+      {u.can_apply ? <Button variant="primary" busy={busy} onClick={async () => { setBusy(true); try { await applyUpdate(u.current); } catch (ex) { setBusy(false); toast((ex as Error).message, true); } }}>Update now</Button>
         : <span className="text-[13px] text-zinc-400">Automatic updates need macOS or Linux.</span>}
     </div>
   );
