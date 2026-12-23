@@ -1,5 +1,7 @@
-2026-12-23 02 - No slurs in hooks, and Claude lasts through the day.
-- The built-in AI put a slur in a clip's hook and title. It didn't post. From now on a hook, caption or title with a slur is thrown away when it's written, and a clip that has one is never posted by itself. It gets a new hook.
+2026-12-23 02 - Curse words are starred out everywhere, and Claude lasts through the day.
+- Curse words and slurs now show as "Ni***" and "Fu**" in the hook, caption, title and phone alerts, and in the words on the video itself. Hashtags with one are left out. It's done again at the moment of posting, so it covers every way of posting, also by hand and to TikTok. The sound isn't changed.
+- Clips already waiting are checked when ClipForge starts. A video that shows a curse word is made again first. If its recording is gone, it isn't posted.
+- Campaign clips could be posted even when their hook had failed the check. That's how a slur got out on 23 December. They now get a new hook first, like other clips.
 - Claude's 100 requests were used up by 8 AM after a busy night, so the built-in AI wrote everything after that. They are now spread over the day: 40 from midnight, and more every hour until 6 PM.
 
 2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.

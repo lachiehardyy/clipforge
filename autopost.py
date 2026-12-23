@@ -133,7 +133,7 @@ def candidates(user_id, cfg=None, now=None):
     cfg = cfg or settings(user_id)
     now = now or time.time()
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.score>=? AND c.created>=? "
+                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.uncensored IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
                 "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg, True), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
@@ -183,18 +183,9 @@ def passed(c, cfg):
     """Did the clip's check pass, at the confidence you ask for now? (A check made when the bar was higher counts again
     as soon as you lower it, and the other way round.)"""
     k = check_of(c) or {}
-    if has_slur(c):
-        return False
     if k.get("scores"):
         return not blockers(k) and (k.get("confidence") or 0) >= confidence_bar(cfg, _video(c, cfg))
     return bool(k.get("ok"))
-
-
-def has_slur(c):
-    """Also catches clips whose check passed before slurs were looked for."""
-    import captions
-    cap = json.loads(c.get("cap") or "null") or {}
-    return captions.slur(cap.get("title"), cap.get("main"), cap.get("post_title"))
 
 
 def blockers(k):
@@ -281,8 +272,6 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     if pt and not captions.grounded(captions.untitle_names(pt, text + " " + (names or "")), text + " " + (names or "")):
         out.append("the post title mentions names, numbers or events that aren't in the clip")
     for what, line in (("caption", main), ("post title", pt)):
-        if captions.slur(line):
-            out.append(f"the {what} has a slur in it")
         why = captions.pronoun_problem(line, text, names)
         if why:
             out.append(f"the {what}: {why}")

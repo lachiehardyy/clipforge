@@ -17,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 
+import censor
 import db
 import publish
 
@@ -44,7 +45,7 @@ def duplicate(clip_id, platform):
 def safe_opts(body):
     """What is kept on the job so a retry uploads the same thing (never any tokens or secrets)."""
     keep = ("title", "description", "yt_privacy", "tt_privacy", "tt_mode")
-    return {k: body.get(k) for k in keep if body.get(k) is not None}
+    return {k: censor.text(body.get(k)) for k in keep if body.get(k) is not None}
 
 
 def start(user_id, clip, platform, body, how="manual"):
@@ -54,9 +55,8 @@ def start(user_id, clip, platform, body, how="manual"):
     no = gambling.refusal(clip)
     if no:
         raise ValueError(no)
-    import captions
-    if how in AUTO_MODES and captions.slur(body.get("title"), body.get("description")):
-        raise ValueError("Not posted: there's a slur in its title or caption. Change the words, then post it.")
+    if how in AUTO_MODES and clip.get("uncensored"):
+        raise ValueError("Not posted: the video shows a curse word that isn't starred out.")
     with _lock:
         d = duplicate(clip["id"], platform)
         if d and not body.get("repost"):
@@ -72,6 +72,7 @@ def start(user_id, clip, platform, body, how="manual"):
 
 def _launch(jid, user_id, platform, clip, opts):
     import pipeline               # pipeline.DATA is the data folder
+    opts = safe_opts(opts)        # also for a retry of a post made before curse words were starred out
     threading.Thread(target=_run, args=(jid, user_id, platform, str(Path(pipeline.DATA) / clip["file"]), opts),
                      daemon=True).start()
 
@@ -162,10 +163,12 @@ def auto_gates(user_id, st=None):
 def auto_candidates(user_id, st=None, now=None):
     """Clips that would be posted automatically right now, with the platform. Only if all account gates pass."""
     import bufferpost
+    import autopost
     import gambling
     import permissions
     import rules
     st = st or db.get_settings(user_id)
+    cfg = autopost.settings(st=st)
     via_buffer = bool(bufferpost.connection(user_id))     # then TikTok gets every YouTube post by itself (bufferpost.sweep)
     if not all(g["ok"] for g in auto_gates(user_id, st)):
         return []
@@ -184,8 +187,10 @@ def auto_candidates(user_id, st=None, now=None):
         qc = json.loads(c["qc"] or "null") or {}
         if j.get("recommendation") != "publish" or (j.get("total") or 0) < floor or qc.get("ok") is not True:
             continue
-        if c.get("qa") == "fail" or gambling.why(c):
+        if c.get("qa") == "fail" or c.get("uncensored") or gambling.why(c):
             continue
+        if autopost.check_of(c) and not autopost.passed(c, cfg):
+            continue              # its hook failed the check for top clips: it gets a new one first (triage.py)
         proj = db.get_project(c["project_id"])
         for plat in publish.PLATFORMS:
             if plat == "tiktok" and via_buffer:

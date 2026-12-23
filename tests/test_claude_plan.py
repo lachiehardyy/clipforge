@@ -283,26 +283,3 @@ def test_the_share_is_spread_over_the_day(fake, monkeypatch):
     assert claudeplan.share() == 70 and claudeplan.usable() and _write()["model"] == "claude"
     at(23)
     assert claudeplan.share() == claudeplan.DAILY_MAX
-
-
-def test_slurs_never_go_out(client, fake, ready):
-    import autopost
-    import db
-    import publishing
-    uid, cid, local, check = ready
-    for bad in ("This nigga did NOT just say that 😭", "He called him a FAGGOT 💀", "N*ggas were stunned 😭", "Bro is retarded 😭"):
-        assert captions.slur(bad), bad
-        assert captions._hook_problem(bad, bad + " and more") == "it had a slur in it" and captions.post_title(bad, bad) == ""
-    for ok in ("Nigeria won it all 😭", "He was snacking on a spicy fig 😂", "The Maine coon took over 😂", "Chat said flag that 💀",
-               "Kai lost his niece's bag 😭", "Speed is cooking 💀", "Nobody expected the dynamite 😳"):
-        assert not captions.slur(ok), ok
-    c = db.get_clip(cid)
-    cap = {**json.loads(c["cap"]), "post_title": "This Nigga Thought Bro Was Getting Robbed 😭"}
-    db.update("clips", cid, cap=json.dumps(cap))
-    c = db.get_clip(cid)
-    db.update("clips", cid, autocheck=json.dumps({"ok": True, "confidence": 95, "scores": [FINE], "problems": [], "for": autopost._cap_key(c),
-                                                 "v": autopost.CHECK_V}))
-    assert not autopost.passed(db.get_clip(cid), autopost.settings(uid))        # passed before slurs were looked for
-    assert any("slur" in p for p in check()["problems"]) and not fake.calls()
-    with pytest.raises(ValueError, match="slur"):
-        publishing.start(uid, db.get_clip(cid), "youtube", autopost.body_for(db.get_clip(cid), autopost.settings(uid)), how="scheduled")

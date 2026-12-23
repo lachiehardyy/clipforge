@@ -12,6 +12,7 @@ from pathlib import Path
 
 import db
 import captions
+import censor
 import engine
 import clip_profiles
 import cutpoints
@@ -1401,7 +1402,7 @@ def _settings_of(c):
     return {"t0": c["t0"], "t1": c["t1"], "layout": c["layout"], "captions": c["captions"], "cards": c.get("cards"),
             "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used"),
             "cap_style": c.get("cap_style"), "cap_size": c.get("cap_size"), "dead_air": c.get("dead_air"),
-            "jumpcut": c.get("jumpcut")}
+            "jumpcut": c.get("jumpcut"), "uncensored": c.get("uncensored")}
 
 
 def snapshot_current(cid):
@@ -1527,7 +1528,7 @@ def render_clip_row(cid):
         except Exception:
             pass
         db.update("clips", cid, status="ready", file=str(out.relative_to(DATA)), cleared=None, cleared_why=None, w=w, h=h, used=used,
-                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver,
+                  thumb=str(thumb.relative_to(DATA)) if thumb.exists() else None, version=ver, uncensored=None,
                   qc=json.dumps(qres) if qres else None, jumpcut=jumpcut,
                   edit=json.dumps({**cut["edit"], "v": EDIT_VERSION}) if cut.get("edit") else None)
         try:          # the footage around it, small, so it can be trimmed by hand with an instant preview (in the background)
@@ -1586,7 +1587,10 @@ def revert_clip(cid, version_id):
                               "dead_air", "jumpcut") if k in s}
     if "dead_air" not in s:             # a render from before dead air removal existed: it has no cuts
         keep.update(dead_air=0, jumpcut=None)
-    db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", qc=None, **keep)
+    db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", qc=None,
+              uncensored=s["uncensored"] if "uncensored" in s else 1, **keep)
+    if db.get_clip(cid).get("uncensored"):        # an older video may show a curse word
+        _censor_clip(db.get_clip(cid), remake=False)
     try:
         w, h, _ = engine.probe(DATA / v["file"])
         db.update("clips", cid, w=w, h=h)
@@ -1716,7 +1720,69 @@ def _release_redo_hold(max_wait=6 * 3600):
         REDO_HOLD.clear()
 
 
+def _shows_curse(c):
+    """Does the clip's video have a curse word on it, in the hook card or the spoken-word captions?"""
+    if any(censor.found(x.get("text")) for x in _json(c.get("cards"), []) or []):
+        return True
+    if not c.get("captions"):
+        return False
+    tp = project_dir(c["project_id"]) / "transcript.json"
+    if not tp.exists():
+        return censor.found(c.get("transcript"))
+    return any(censor.found(w["w"]) for w in json.loads(tp.read_text()) if c["t0"] - 0.05 <= w["s"] <= c["t1"] + 0.1)
+
+
+def _censor_clip(c, remake=True):
+    """Star out the curse words of a clip made before that was done by itself. -> True when its video is made again."""
+    import footage
+    bad = _shows_curse(c)
+    upd = {k: json.dumps(censor.deep(_json(c.get(k), None))) for k in ("cap", "cards", "hook_spare") if c.get(k)}
+    p = db.get_project(c["project_id"]) or {}
+    posted = c.get("auto_posted") or db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN "
+                                          "('queued','uploading','processing','retrying','done') LIMIT 1", (c["id"],), one=True)
+    live = p.get("live_session") and not p.get("src_path")          # a live recording can't be fetched again
+    again = bool(bad and remake and not posted and p.get("status") == "done" and (
+        footage.have(p["id"], c["t0"] - 1.0, c["t1"] + 1.0) or (_can_remake(p) and not live)))
+    upd.update(title=censor.text(c.get("title")), uncensored=None if not bad else 1 if again else 2)
+    if again:
+        snapshot_current(c["id"])
+        upd["status"] = "queued"
+    db.update("clips", c["id"], **upd)
+    if again:
+        submit(_render_censored, c["id"], prio=1)
+    return again
+
+
+def _render_censored(cid):
+    before = (db.get_clip(cid) or {}).get("version") or 0
+    try:
+        _length_fixed.add(cid)              # a render that fails goes back to the video it had
+        render_clip_row(cid)
+        c = db.get_clip(cid)
+        if c and (c.get("version") or 0) <= before:
+            db.update("clips", cid, uncensored=2)
+    finally:
+        _length_fixed.discard(cid)
+
+
+def censor_waiting():
+    """The clips made before curse words were starred out: their text is put right, and a video that shows one is made
+    again. Until then none of them is posted by itself. -> the ids of the clips being made again"""
+    out = []
+    for r in db.q("SELECT id FROM clips WHERE uncensored=1 AND status='ready' ORDER BY id DESC"):
+        try:
+            if _censor_clip(db.get_clip(r["id"])):
+                out.append(r["id"])
+        except Exception:
+            traceback.print_exc()
+    return out
+
+
 def _startup_jobs():
+    try:
+        censor_waiting()
+    except Exception:
+        traceback.print_exc()
     try:
         audit_clips()
         backfill_judge()
