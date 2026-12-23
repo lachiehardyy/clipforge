@@ -179,7 +179,7 @@ def youtube_exists(token, vid):
     return there
 
 
-def youtube_upload(token, path, title, description, privacy="private", tags=None):
+def youtube_upload(token, path, title, description, privacy="private", tags=None, paid=False):
     size = os.path.getsize(path)
     if "#shorts" not in description.lower():
         description = (description + "\n\n#Shorts").strip()
@@ -188,9 +188,11 @@ def youtube_upload(token, path, title, description, privacy="private", tags=None
                     "tags": tags or [], "categoryId": "22"},
         "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
     }
+    if paid:                     # YouTube's rule for clips you're paid for: it shows "Includes paid promotion"
+        meta["paidProductPlacementDetails"] = {"hasPaidProductPlacement": True}
     r = requests.post(
         "https://www.googleapis.com/upload/youtube/v3/videos",
-        params={"uploadType": "resumable", "part": "snippet,status"},
+        params={"uploadType": "resumable", "part": "snippet,status" + (",paidProductPlacementDetails" if paid else "")},
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
                  "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
         json=meta, timeout=60)
@@ -312,7 +314,10 @@ def run_publish(pub_id, user_id, platform, file_path, opts):
         title = (opts.get("title") or "").strip()
         desc = opts.get("description") or ""
         if platform == "youtube":
-            _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private")
+            import bufferpost
+            clip = db.q("SELECT clip_id FROM publishes WHERE id=?", (pub_id,), one=True)
+            _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private",
+                                    paid=bool(bufferpost._campaign_of(clip["clip_id"])[0]))
             db.update("publishes", pub_id, status="done", url=url, stage="done", updated=time.time(),
                       message="Uploaded to YouTube (" + (opts.get("yt_privacy") or "private") + ")")
         else:

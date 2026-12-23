@@ -5,7 +5,8 @@ A clip goes up on its own only when ALL of these hold (otherwise it simply waits
   * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
     already on YouTube, and made in the last 7 days AND after automatic posting was switched on (top_auto_since), so
     nothing already sitting in ClipForge suddenly goes up,
-  * there's no gambling in it: not said, not on screen, not in the stream around it (gambling.py),
+  * there's no gambling in it: not said, not on screen, not in the stream around it (gambling.py), and nothing else against
+    the community guidelines of YouTube and TikTok (guidelines.py),
   * the caption check below is confident (top_auto_confidence, default 85 out of 100).
 
 The caption check ("is the AI sure the hook and caption are engaging and true to the clip?"):
@@ -152,7 +153,7 @@ def in_order(clips, videos=()):
 
 def candidates(user_id, cfg=None, now=None):
     """Clips that may be posted (or checked) now: newest first (in_order). Doesn't look at the caption check."""
-    import gambling
+    import guidelines
     import publishing
     import queuerules
     import rules
@@ -170,7 +171,7 @@ def candidates(user_id, cfg=None, now=None):
     for c in in_order(rows, videos):
         if c["score"] < score_bar(cfg, c["project_id"] in videos):
             continue
-        if gambling.why(c):
+        if guidelines.reason(c):
             continue          # never posted; triage.py takes it out of the queue
         if c["id"] in hidden or _len(c) < MIN_LEN - 0.5 or rules.broken_rules(c):
             continue
@@ -586,7 +587,7 @@ def sweep(now=None):
 
 
 def _sweep(now=None):
-    import gambling
+    import guidelines
     import instant
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
@@ -598,8 +599,8 @@ def _sweep(now=None):
         if not cands:
             continue
         ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
-        # the picture is checked for gambling in the background, best clip first; until then the clip waits
-        ready = [c for c in ready if gambling.may_post(c, st, now)]
+        # the picture is checked for gambling, and the clip against the guidelines, in the background, best clip first; until then the clip waits
+        ready = [c for c in ready if guidelines.may_post(c, st, now)]
         most = int(_num(cfg, "top_daily_max", 1, 50))
         may = ready and posted_today(u["id"], now) < most and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
         if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:

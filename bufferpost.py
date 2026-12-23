@@ -398,7 +398,7 @@ def check(job, now=None):
 def candidates(user_id, conn, now=None, lost=False):
     """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, oldest first. lost: the ones
     whose video was cleared away before TikTok had it, instead of the ones that can go."""
-    import gambling
+    import guidelines
     import rules
     now = now or time.time()
     out = []
@@ -417,7 +417,7 @@ def candidates(user_id, conn, now=None, lost=False):
             continue
         if bool(c.get("file") and not c.get("cleared")) == lost:
             continue
-        if gambling.why(c) or c.get("uncensored"):
+        if guidelines.reason(c) or c.get("uncensored"):
             continue
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "tiktok")[0]:

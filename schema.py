@@ -297,6 +297,13 @@ def _m34_censor():
     db.x("UPDATE clips SET uncensored=1 WHERE file IS NOT NULL AND cleared IS NULL AND let_go IS NULL")
 
 
+def _m36_guidelines():
+    """clips.guidelines: the AI's answer about the community guidelines (guidelines.py). clips.uncensored 3: made before
+    slurs were muted in the sound, not looked at yet (pipeline.censor_waiting does it at the start)."""
+    _add_cols("clips", (("guidelines", "TEXT"),))
+    db.x("UPDATE clips SET uncensored=3 WHERE uncensored IS NULL AND file IS NOT NULL AND cleared IS NULL AND let_go IS NULL")
+
+
 def _m35_posted_now():
     """A clip's video leaves the Mac as soon as it's posted everywhere (Lachie, 2026-12-23), instead of 1-2 hours or a week
     later. Corrected reposts were marked "keep" by ClipForge, not by you: they follow the same rule."""
@@ -338,7 +345,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (32, "newest streams first, old waiting clips deleted", _m32_newest_first),
               (33, "standout live moments are posted straight away", _m33_instant),
               (34, "curse words are starred out", _m34_censor),
-              (35, "posted clips leave the Mac straight away", _m35_posted_now)]
+              (35, "posted clips leave the Mac straight away", _m35_posted_now),
+              (36, "every post follows the community guidelines", _m36_guidelines)]
 
 
 def migrate():

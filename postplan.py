@@ -7,7 +7,7 @@ your Mac's local time. Picked clips take the earliest free times from now on; wh
 go to tomorrow's, and so on.
 
 You picked them, so the automatic checks (score, caption check, campaign gates) don't apply, and picking a clip
-counts as approving it. They still never go up with gambling in them (gambling.py), never twice, never closer than 15 minutes to another automatic post, and
+counts as approving it. They still never go up against the community guidelines (guidelines.py), never twice, never closer than 15 minutes to another automatic post, and
 only during your posting hours: if your Mac was asleep at a clip's time, it goes up at the next chance inside the
 hours. Your phone gets an alert for each one (alerts.scheduled_post_result).
 
@@ -75,9 +75,10 @@ def _why_not(user_id, c):
         return "its video isn't ready (re-render it first)"
     if publishing.duplicate(c["id"], "youtube"):
         return "it's already on YouTube"
-    import gambling
-    if gambling.why(c):
-        return "it has gambling in it, which ClipForge never posts"
+    import guidelines
+    bad = guidelines.reason(c)
+    if bad:
+        return bad[:1].lower() + bad[1:].rstrip(".")
     if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
         return "it's already scheduled"
     return None
@@ -325,15 +326,15 @@ def _body(c, privacy):
 def due(user_id, st, now):
     """Is a scheduled clip ready to go up now? Top clips (autopost.py) let it go first: posting every 15 minutes, they
     would otherwise keep it waiting for as long as there are any."""
-    import gambling
+    import guidelines
     import publishing
     if publishing.mode(st) == "full_manual":
         return False
     hours = _in_hours(st, now)
     for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=?", (user_id, now)):
         c = db.get_clip(r["clip_id"], user_id)
-        if (hours or r.get("manual")) and c and c.get("status") == "ready" and c.get("uncensored") != 1 \
-                and gambling.state(c, st)[0] == "ok" \
+        if (hours or r.get("manual")) and c and c.get("status") == "ready" and c.get("uncensored") not in (1, 3) \
+                and guidelines.state(c, st)[0] == "ok" \
                 and not (r.get("replaces_url") and _redo_blocker(r, c, user_id, st, now)):
             return True
     return False
@@ -350,20 +351,20 @@ def _remake_missing():
 
 
 def _look_ahead(user_id, st, now):
-    """Clips whose time has (nearly) come get their picture checked for gambling now. Top clips (autopost.py) take every
+    """Clips whose time has (nearly) come get their check for gambling and against the guidelines now. Top clips (autopost.py) take every
     slot until a scheduled clip has passed that check (due), so it can't wait until there's a slot free: the corrected
     Speed/Jamal clip was passed over for as long as there were top clips."""
-    import gambling
+    import guidelines
     for r in db.q("SELECT clip_id FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=? ORDER BY at, id",
                   (user_id, now + LOOK_AHEAD)):
         c = db.get_clip(r["clip_id"], user_id)
-        if c and c.get("status") == "ready" and c.get("file") and c.get("uncensored") != 1:
-            gambling.may_post(c, st, now)
+        if c and c.get("status") == "ready" and c.get("file") and c.get("uncensored") not in (1, 3):
+            guidelines.may_post(c, st, now)
 
 
 def sweep(now=None):
     """Called every minute by the monitor: posts at most one due clip per account."""
-    import gambling
+    import guidelines
     import publishing
     now = now or time.time()
     _remake_missing()
@@ -390,14 +391,14 @@ def sweep(now=None):
             if not hours and not r.get("manual"):
                 continue                     # times you set by hand go up outside your posting hours too
             c = db.get_clip(r["clip_id"], uid)
-            no = gambling.refusal(c)
+            no = guidelines.refusal(c)
             if no:
                 db.update("scheduled_posts", r["id"], status="skipped", message=no[:300])
                 continue
-            if c and c.get("uncensored") == 1:
+            if c and c.get("uncensored") in (1, 3):
                 continue                     # its curse words are being starred out first
             if r.get("replaces_url") and c:
-                if _redo_blocker(r, c, uid, st, now) or not gambling.may_post(c, st, now):
+                if _redo_blocker(r, c, uid, st, now) or not guidelines.may_post(c, st, now):
                     continue
                 try:
                     jid = publishing.start(uid, c, "youtube", {**_body(c, r["privacy"] or "public"), "repost": True},
@@ -414,8 +415,8 @@ def sweep(now=None):
             if publishing.duplicate(c["id"], "youtube"):
                 db.update("scheduled_posts", r["id"], status="skipped", message="Skipped: it's already on YouTube")
                 continue
-            if not gambling.may_post(c, st, now):
-                continue                     # its picture is being checked for gambling first
+            if not guidelines.may_post(c, st, now):
+                continue                     # it's being checked for gambling and against the guidelines first
             try:
                 jid = publishing.start(uid, c, "youtube", _body(c, r["privacy"] or "public"), how=MODE)
             except ValueError as e:

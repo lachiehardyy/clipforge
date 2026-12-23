@@ -33,7 +33,7 @@ def _status(user_id, clip_id, plat):
 
 
 def items(user_id, include_done=False, limit=200):
-    import gambling
+    import guidelines
     rows = db.q("SELECT clip_id, MAX(created) AS yt_at, MAX(url) AS yt_url FROM publishes WHERE user_id=? "
                 "AND platform='youtube' AND status='done' GROUP BY clip_id ORDER BY yt_at DESC LIMIT ?",
                 (user_id, limit))
@@ -46,7 +46,7 @@ def items(user_id, include_done=False, limit=200):
     out = []
     for r in rows:
         c = db.get_clip(r["clip_id"], user_id)
-        if not c or gambling.why(c):
+        if not c or guidelines.reason(c):
             continue
         plats = {}
         for key, label, url in PLATFORMS:

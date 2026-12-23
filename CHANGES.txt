@@ -1,3 +1,9 @@
+2026-12-23 15 - Every post is checked against YouTube's and TikTok's community guidelines.
+- Slurs said out loud are now muted in the video's sound, just for that word. The f-word is muted too when it's said more than twice in a clip. Until now only the text was starred out.
+- Before a clip posts by itself, the built-in AI reads what's said, what's on screen and the title, and looks for hate, threats, sexual content, self-harm, dangerous acts, drugs, private details and serious injuries. A clip that breaks a rule is never posted, by any button or schedule, and leaves the Review Queue with the reason. The gambling block works as before.
+- YouTube posts for a campaign are marked "Includes paid promotion", which YouTube asks for. TikTok posts already had their label.
+- Clips already waiting are checked and muted when this version starts. One that can't be muted any more isn't posted.
+
 2026-12-23 14 - Scheduled and corrected clips no longer miss their posting time.
 - Their picture is now checked for gambling up to an hour before their time. The check used to start only when no other clip had posted for 15 minutes, so automatic clips kept going up first.
 

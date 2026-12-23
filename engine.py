@@ -1298,10 +1298,11 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
                 hint=None, protect=None, edit=None):
     """See _render_clip. A render with an editing style that fails (an older ffmpeg without a filter it needs) is done
     again without the style, so a clip is never lost to a zoom or a sound effect."""
+    mute = censor.mute(words)            # slurs are cut from the sound
     words, cards = censor.words(words), censor.cards(cards)          # curse words are starred out on the video
     kw = dict(layout=layout, captions=captions, font=font, cancel=cancel, cards=cards, watermark=watermark, cap_pct=cap_pct,
               cap_style=cap_style, cap_size=cap_size, dead_air=dead_air, report=report, min_len=min_len, hint=hint,
-              protect=protect)
+              protect=protect, mute=mute)
     if not edit:
         return _render_clip(video, start, end, words, out_path, **kw)
     try:
@@ -1343,7 +1344,7 @@ def _edit_plan(edit, video, words, start, end, cut_start, dur, pieces, db, info,
 
 def _render_clip(video, start, end, words, out_path, layout="auto", captions=True, font="Arial", cancel=None, cards=None,
                 watermark=None, cap_pct=None, cap_style="bold", cap_size=None, dead_air=False, report=None, min_len=0.0,
-                hint=None, protect=None, edit=None):
+                hint=None, protect=None, edit=None, mute=None):
     """Cut [start, end] from video into out_path as a 1080x1920 (9:16) clip.
     layout: auto | crop (follow face) | blur (blur fill) | split (content on top, face camera below; or two people
     far apart, one in each half). Auto looks at the frames (framing.py); hint ("screen" / "camera") nudges it.
@@ -1356,6 +1357,7 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
     highlighted words and speakers the editing style put in.
     edit: the editing style (see editstyle.py): {"recipe", "payoff_t", "peak_t", "names"}, times in the video's seconds.
     None = captions, framing and sound only, as before. If the styled render fails, the clip is rendered plain.
+    mute: [(a, b)] in the video's seconds where the sound is cut (censor.mute).
     Returns the layout actually used. The finished file is checked; anything not exactly 1080x1920 is rejected."""
     layout = layout if layout in LAYOUTS else "auto"
     if layout == "original":
@@ -1499,6 +1501,11 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
             g2, lab = sfxmod.mix_graph("aout", fxp["sfx"], 1 + (1 if wm_in else 0) + len(card_pics))
             graph += ";" + g2
             amap = ["-map", f"[{lab}]"]
+        quiet = censor.mute_filter(mute or [], cut_start)
+        if quiet:                                 # straight after the sound is read, so before any cut moves it
+            first = "aresample=async=1:first_pts=0"
+            graph = graph.replace("[0:a]" + first, f"[0:a]{first},{quiet}")
+            af = [x.replace(first, f"{first},{quiet}", 1) for x in af]
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
             cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in, *card_in,
