@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import censor
 import editstyle
 
 import framing
@@ -1297,6 +1298,7 @@ def render_clip(video, start, end, words, out_path, layout="auto", captions=True
                 hint=None, protect=None, edit=None):
     """See _render_clip. A render with an editing style that fails (an older ffmpeg without a filter it needs) is done
     again without the style, so a clip is never lost to a zoom or a sound effect."""
+    words, cards = censor.words(words), censor.cards(cards)          # curse words are starred out on the video
     kw = dict(layout=layout, captions=captions, font=font, cancel=cancel, cards=cards, watermark=watermark, cap_pct=cap_pct,
               cap_style=cap_style, cap_size=cap_size, dead_air=dead_air, report=report, min_len=min_len, hint=hint,
               protect=protect)
