@@ -4,6 +4,10 @@
 - If a new version doesn't start, ClipForge puts the version before it back and skips the broken one.
 - You can switch this off in Settings > Updates & app. Update now still works when you want a version sooner.
 
+2026-12-23 06 - The corrected Speed/Jamal clip gets its video back.
+- When ClipForge went over its storage limit, it deleted the video of a clip that was still waiting to be posted again. Clips waiting for a post now keep their video and the footage it's made from.
+- If a clip waiting to replace an old post has lost its video, it's made again by itself.
+
 2026-12-23 05 - The second look at Sydeon's and QuarterJade's streams gets finished.
 - After last night's updates, ClipForge had to stop looking for more clips in those two streams each time it restarted, and then gave up. It now starts again after a restart until it has picked the clips.
 

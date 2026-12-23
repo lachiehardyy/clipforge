@@ -207,8 +207,9 @@ def _needed_footage(now=None):
     import footage
     out = set()
     for c in db.q("SELECT project_id, t0, t1 FROM clips WHERE decision IS NULL AND auto_posted IS NULL AND let_go IS NULL "
-                  "AND cleared IS NULL AND status IN ('ready','queued','rendering') AND created>?",
-                  ((now or time.time()) - KEEP_WAITING,)):
+                  "AND cleared IS NULL AND status IN ('ready','queued','rendering') AND created>? "
+                  "UNION SELECT c.project_id, c.t0, c.t1 FROM clips c JOIN scheduled_posts s ON s.clip_id=c.id "
+                  "WHERE s.status='waiting'", ((now or time.time()) - KEEP_WAITING,)):
         try:
             key = footage.source_for(c["project_id"]).key
         except Exception:
@@ -246,6 +247,7 @@ def _posted_clips():
                 "JOIN publishes p ON p.clip_id=c.id AND p.status='done' "
                 "WHERE c.file IS NOT NULL AND c.cleared IS NULL AND NOT EXISTS (SELECT 1 FROM publishes q WHERE "
                 "q.clip_id=c.id AND q.status NOT IN ('done','skipped','failed','error','cancelled')) "
+                "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status IN ('waiting','posting')) "
                 "GROUP BY c.id ORDER BY last_posted")
     return rows
 

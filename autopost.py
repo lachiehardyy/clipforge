@@ -688,7 +688,7 @@ def expired(now=None):
     out = []
     for c in db.q("SELECT c.*, p.user_id AS uid FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.auto_posted "
                   "IS NOT NULL AND c.file IS NOT NULL AND c.cleared IS NULL AND COALESCE(c.auto_keep,0)=0 "
-                  "AND c.status='ready'"):
+                  "AND c.status='ready' AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting')"):
         if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND status IN ('queued','uploading','processing','retrying') "
                 "LIMIT 1", (c["id"],), one=True):
             continue           # you're posting it again right now

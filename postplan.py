@@ -338,11 +338,22 @@ def due(user_id, st, now):
     return False
 
 
+def _remake_missing():
+    """A clip waiting to replace its old post whose video was cleared away in the meantime is made again. The Speed/Jamal
+    clip lost its video this way: it counted as posted, so it went first when ClipForge ran out of its space."""
+    import pipeline
+    for c in db.q("SELECT DISTINCT c.id FROM clips c JOIN scheduled_posts s ON s.clip_id=c.id WHERE s.status='waiting' "
+                  "AND s.replaces_url IS NOT NULL AND c.status='ready' AND c.file IS NULL"):
+        db.update("clips", c["id"], status="queued", cleared=None, cleared_why=None)
+        pipeline.submit(pipeline.render_clip_row, c["id"], prio=0)
+
+
 def sweep(now=None):
     """Called every minute by the monitor: posts at most one due clip per account."""
     import gambling
     import publishing
     now = now or time.time()
+    _remake_missing()
     for u in db.q("SELECT DISTINCT user_id FROM connections WHERE platform='youtube'"):
         try:
             add_approved(u["user_id"], now)
