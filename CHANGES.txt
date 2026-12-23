@@ -1,3 +1,7 @@
+2026-12-23 3 - The corrected Speed/Jamal clip gets its video back.
+- When ClipForge went over its storage limit, it deleted the video of a clip that was still waiting to be posted again. Clips waiting for a post now keep their video and the footage it's made from.
+- If a clip waiting to replace an old post has lost its video, it's made again by itself.
+
 2026-12-23 27 - The newest streams post first.
 - Clips now go up newest stream first, so they aren't out of date. For streams from the same day, campaign clips go first, then the highest score.
 - Once, with this update: waiting clips from streams of 21 December and earlier are deleted. Clips you approved or scheduled stay, and so do clips of campaigns that are still running.

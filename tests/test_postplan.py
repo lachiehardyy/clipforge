@@ -2,6 +2,7 @@
 import time
 
 import alerts
+import autopost
 import db
 import postplan
 import publishing
@@ -222,3 +223,30 @@ def test_a_deleted_post_youtube_still_lists_counts_as_gone(monkeypatch):
     assert ask([{"status": {"uploadStatus": "processed", "privacyStatus": "private"}}]) is False
     assert ask(up, public=OSError()) is True and ask(up, public=500) is True      # not sure: never post twice
     assert ask(up, api=403) is None and ask(up, public=404, api=403) is False
+
+
+def test_a_waiting_repost_keeps_its_video_and_gets_it_back_if_it_is_gone(client, monkeypatch):
+    """Clip 191: over the storage limit, its video was cleared as "posted" while its corrected version waited to go up."""
+    import pipeline
+    import storage
+    rendered = []
+    uid, ids = _setup(client, n=1)
+    cid = ids[0]
+    db.update("clips", cid, version=5, file=f"projects/1/clips/{cid}_v5.mp4", auto_posted=_at(7))
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, created, mode) VALUES(?,?,?,?,?,?,?)",
+         (cid, uid, "youtube", "done", "https://youtube.com/shorts/OLDvid191", _at(7), "auto_top"))
+    db.x("UPDATE scheduled_posts SET status='cancelled' WHERE status='waiting'")
+    sid = db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created, replaces_url, min_version) "
+               "VALUES(?,?,?,?,?,?,?,?,?)", (uid, cid, "youtube", _at(23), "public", "waiting", _at(8),
+                                             "https://youtube.com/shorts/OLDvid191", 5))
+    assert cid not in [c["id"] for c in storage._posted_clips()] and cid not in [c["id"] for c in autopost.expired(_at(23) + 9e5)]
+    monkeypatch.setattr(pipeline, "submit", lambda fn, c, prio=1: rendered.append((fn.__name__, c, prio)))
+    postplan._remake_missing()
+    assert not rendered                                      # its video is there
+    db.update("clips", cid, file=None, cleared=_at(8), cleared_why="posted")
+    postplan._remake_missing()
+    postplan._remake_missing()                               # once: it's in line now
+    assert rendered == [("render_clip_row", cid, 0)] and db.get_clip(cid)["status"] == "queued"
+    db.update("clips", cid, status="ready", file="x.mp4")
+    db.update("scheduled_posts", sid, status="posted")
+    assert cid in [c["id"] for c in storage._posted_clips()]        # up now: may be cleared like any posted clip
