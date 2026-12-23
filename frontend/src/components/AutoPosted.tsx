@@ -1,4 +1,4 @@
-import { ExternalLink, Pencil, Pin, PinOff, Rocket, Smartphone, Sparkles } from 'lucide-react';
+import { ExternalLink, Pencil, Pin, PinOff, Rocket, Smartphone, Sparkles, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, Card, Check, Chip, Field, Input, LinkButton, Muted, Select } from './ui';
 import { useData } from '../hooks/useData';
@@ -6,7 +6,7 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { ago, heat } from '../services/format';
 
-export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; delete_at: number | null; kept: boolean; confidence: number | null };
+export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; delete_at: number | null; kept: boolean; after: string; confidence: number | null };
 type Check_ = { clip_id: number; title: string; score: number; ok: boolean; confidence: number | null; problems: string[]; screen: string | null; checked: number | null; posted: boolean };
 export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
 type Triage = { on: boolean; posting: number; checking: number; fixing: number; deleted_today: number };
@@ -38,6 +38,7 @@ export function AutoPosted() {
               <span className="num font-bold" style={{ color: heat(c.score) }}>{c.score}</span>
               {c.confidence != null && <Chip title="How sure the AI was that the hook and caption are engaging and match the clip"><Sparkles className="mr-1 inline size-3" />{c.confidence}% sure</Chip>}
               {c.status === 'done' ? <Chip tone="ok">Posted {ago(c.posted)}</Chip> : <Chip tone="warn">{c.message || 'Uploading…'}</Chip>}
+              {c.after && <Chip tone="brand" title="A standout live moment: it didn’t wait for a posting time"><Zap className="mr-1 inline size-3" />{c.after} after it happened</Chip>}
               {c.kept ? <Chip tone="brand">Kept in ClipForge</Chip> : c.delete_at ? <span>Deleted from ClipForge at <strong className="text-zinc-200">{clock(c.delete_at)}</strong> ({left(c.delete_at)} left)</span> : null}
             </div>
           </div>
@@ -93,6 +94,13 @@ export function AutoPostCard() {
         <Field label="Most a day"><Input type="number" min={1} max={50} value={f.top_daily_max} onChange={e => setF({ ...f, top_daily_max: e.target.value })} /></Field>
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
+        <Check checked={f.instant !== '0'} onChange={v => { setF({ ...f, instant: v ? '1' : '0' }); save({ instant: v ? '1' : '0' }); }}>Post standout live moments straight away</Check>
+        <Muted>A clip from a stream that is live now goes up as soon as it’s ready and checked, outside your posting times too, when it’s rated {f.instant_score} or more. The rating is the clip’s score plus up to 15 points for how hard live chat reacted. The moment has to be under 2 hours old, and at most 5 a day skip the line.</Muted>
+        {f.instant !== '0' && <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Lowest rating (85+)"><Input type="number" min={85} max={100} value={f.instant_score} onChange={e => setF({ ...f, instant_score: e.target.value })} /></Field>
+        </div>}
+      </div>
+      <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <Check checked={f.video_more !== '0'} onChange={v => { setF({ ...f, video_more: v ? '1' : '0' }); save({ video_more: v ? '1' : '0' }); }}>Make more clips from campaigns about one video or stream</Check>
         <Muted>That one video is all there is to clip, so ClipForge takes every good moment from it, with a lower score than usual, and posts those clips first. The campaign’s own rules still apply. Campaigns that follow a creator’s streams keep the normal bar.</Muted>
         {f.video_more !== '0' && <div className="grid gap-3 sm:grid-cols-3">
@@ -101,7 +109,7 @@ export function AutoPostCard() {
           <Field label="Most clips from the video"><Input type="number" min={1} max={40} value={f.video_max} onChange={e => setF({ ...f, video_max: e.target.value })} /></Field>
         </div>}
       </div>
-      <div><Button variant="primary" onClick={() => { if (+f.video_score < 50 || +f.video_confidence < 60) { toast('For one-video campaigns, use a score of at least 50 and at least 60% sure.', true); return; } if (+f.top_auto_score < 80 || +f.top_auto_confidence < 70) { toast('Use a score of at least 80 and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
+      <div><Button variant="primary" onClick={() => { if (+f.instant_score < 85) { toast('For live moments, use a rating of at least 85.', true); return; } if (+f.video_score < 50 || +f.video_confidence < 60) { toast('For one-video campaigns, use a score of at least 50 and at least 60% sure.', true); return; } if (+f.top_auto_score < 80 || +f.top_auto_confidence < 70) { toast('Use a score of at least 80 and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
       {s.checks.length > 0 && <div>
         <h3 className="mb-2 text-[13px] font-semibold text-white">Latest caption checks</h3>
         <div className="flex flex-col divide-y divide-ink-800 text-[13px]">{s.checks.map(k => (

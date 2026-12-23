@@ -54,6 +54,7 @@ def init(data_dir):
     _requeue_renders()       # before the workers start, or they would pick up a whole recording first
     for _ in range(n):
         threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=_worker, args=(True,), daemon=True, name="urgent-worker").start()
     REDO_HOLD.set()          # creators aren't checked until the Review Queue redo below has finished
     threading.Thread(target=_startup_jobs, daemon=True).start()
 
@@ -159,9 +160,23 @@ def submit(fn, *args, prio=1):
     return True
 
 
-def _worker():
+def _next_urgent():
+    """The next prio 0 job (a moment caught live, a render something waits for), leaving everything else in line."""
+    q = _q
+    with q.not_empty:
+        while not (q.queue and q.queue[0][0] == 0):
+            q.not_empty.notify()           # woken for a job that isn't urgent: pass it on to an ordinary worker
+            q.not_empty.wait(5)
+        return q._get()
+
+
+def _worker(urgent=False):
+    """urgent: only does prio 0 jobs. Without it a live moment waited 20 to 150 minutes whenever long recordings kept every
+    worker busy. Speech-to-text and rendering are still shared (orchestrator.Limits), so the Mac does no more at once."""
+    import claudeplan
     while True:
-        _p, _n, fn, args = _q.get()
+        _p, _n, fn, args = _next_urgent() if urgent else _q.get()
+        claudeplan.urgent(False)
         try:
             fn(*args)
         except Exception:
@@ -640,6 +655,12 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
                           reason=f"Misses the quality standard: {miss}"[:300])
             continue
         kept.append((c, cut, jd, final))
+    # a standout moment that is live right now may use the Claude requests kept for it
+    import autopost
+    import claudeplan
+    import instant
+    acfg = autopost.settings(st=st)
+    claudeplan.urgent(any(instant.hot({"project_id": pid, "t1": c["end"]}, acfg, score=final) for c, _cut, _jd, final in kept))
     # misheard words are put right before anything is written from them: the captions, the hook, the title
     kept = _proofread_picks(pid, prow, ctx, st, kept, allw)
     import seeing
@@ -1339,6 +1360,8 @@ def _render_all(pid, ids, setp, t, p0, span):
         setp("rendering", p0 + span * k / len(ids), msg)
         render_clip_row(cid)
         write_captions(cid)
+        import instant
+        instant.soon(cid)
 
 
 def run_refind(pid, new_opts):

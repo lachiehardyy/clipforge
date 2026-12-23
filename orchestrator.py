@@ -611,6 +611,8 @@ def _produce_one(pid, clip_id):
     with Limits.render:
         pipeline.render_clip_row(clip_id)
     pipeline.write_captions(clip_id)
+    import instant
+    instant.soon(clip_id)
 
 
 # ---------------------------------------------------------------- what the dashboard shows
