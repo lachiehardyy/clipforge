@@ -4,6 +4,7 @@ otherwise a built-in writer does a decent first draft that you can edit before p
 import hashlib
 import re
 
+import censor
 import localai
 
 STOP = set("""a about above after again all also am an and any are aren't as at be because been before being below between both
@@ -583,6 +584,7 @@ def _same_event(word, text):
 
 def grounded(line, text):
     """True if `line` only states numbers, names and serious claims that are in the transcript `text`."""
+    line = censor.STARRED.sub("", line)          # what's left of a starred word isn't a name
     t = " " + re.sub(r"\s+", " ", _norm(text)) + " "
     digits_t = re.sub(r"[^0-9]", "", text)
     for num in re.findall(r"\d[\d,.]*", line):
@@ -690,6 +692,7 @@ The hook you mark best is burned on screen for the first seconds. Its only job i
 - Who did what to whom: say who said it and who it was said to when that's the joke.
 - Write it like a viewer reacting, in third person ("bro", "chat", their names), never as the streamer.
 - Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction to ...", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
+- Never use a slur, not even when someone in the clip says one. Any curse word is starred out by itself ("Fu**").
 - Be specific to THIS clip. "Wait for the reaction" or "Wait for how this goes" fits any video, so it holds nobody: say the reaction to what.
 """
 
@@ -934,8 +937,13 @@ def _by_plan(prompt, look):
     return _in_words(claudeplan.ask(prompt + seen_lines(_seen(look)), claudewriter._schema()), look)
 
 
-def generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
-             creator=None, source_title="", claude_key="", note="", look=None):
+def generate(*a, **kw):
+    """Hook text + captions for one clip (see _generate), with curse words starred out."""
+    return censor.deep(_generate(*a, **kw))
+
+
+def _generate(text, title="", host=None, model=None, brief="", style="", profile_key=None, creator_niche=None,
+              creator=None, source_title="", claude_key="", note="", look=None):
     """Hook text + captions for one clip. Claude writes them when your Claude plan or an Anthropic API key is set up in
     Settings (the best writer); otherwise the local AI does (the bigger "writer" model when it's downloaded, the smaller one if the writer is
     too slow or fails); otherwise the built-in writer does. Names of the streamer and guests are given to the AI.
@@ -1004,4 +1012,4 @@ def clean(c, old=None):
         out["post_title"] = str(c["post_title"])[:100]
     elif old.get("post_title") and out["title"] == str(old.get("title", ""))[:120]:
         out["post_title"] = old["post_title"]       # you changed the hook by hand: the post uses your hook as its title
-    return out
+    return censor.deep(out)

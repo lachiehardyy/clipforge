@@ -23,6 +23,7 @@ PLAN = "claude-plan"        # stands in for an API key where the writer is chose
 MODEL = "sonnet"            # much stronger than what fits on the Mac, and lighter on the plan's limit than Opus
 DAILY_MAX = 100             # about 30 clips a day: write, check, and a rewrite for some
 KEEP_FOR_LIVE = 8           # of DAILY_MAX, only for a standout moment that is live right now (instant.py)
+START, FULL_BY = 40, 18      # the share is spread over the day: this many at midnight, all of it from 6 PM (see share)
 KEEP_FOR_HOOKS = 20         # the day's last requests only write hooks; checking them goes back to the built-in AI
 TIMEOUT = 180
 NEAR_LIMIT = 0.9            # the last 10% of the plan is left for you
@@ -121,10 +122,17 @@ def urgent(yes):
     _me.urgent = bool(yes)
 
 
+def share():
+    """How many of the day's requests may be used by now: START at midnight, all of them by FULL_BY. A night of streams
+    used up a whole day's share by 8 AM (23 December), and then the built-in AI wrote everything until midnight."""
+    now = time.localtime()
+    return int(START + (DAILY_MAX - START) * min(1.0, (now.tm_hour + now.tm_min / 60) / FULL_BY))
+
+
 def usable(spare=0):
     """Claude can be asked right now. spare: how many of today's requests must be left over for something else."""
-    spare = 0 if getattr(_me, "urgent", False) else max(spare, KEEP_FOR_LIVE)
-    return time.time() >= float(_load().get("until") or 0) and used_today() < DAILY_MAX - spare and signed_in()
+    most = DAILY_MAX if getattr(_me, "urgent", False) else min(share() - spare, DAILY_MAX - KEEP_FOR_LIVE)
+    return time.time() >= float(_load().get("until") or 0) and used_today() < most and signed_in()
 
 
 def status():
@@ -251,7 +259,7 @@ def ask(prompt, schema, timeout=TIMEOUT, system=SYSTEM, images=None):
         raise PlanError("Claude Code isn't installed on this Mac.", 3600)
     with _one:
         if not usable():            # paused or used up while this one was waiting its turn
-            raise PlanError(_load().get("error") or "Claude has written its share for today.", 60)
+            raise PlanError(_load().get("error") or "Claude has used its share for now. It gets more through the day.", 60)
         with _lock:
             _save(day=_today(), n=used_today() + 1)
         try:
@@ -290,6 +298,8 @@ def test():
     d = _load()
     if used_today() >= DAILY_MAX:
         return False, "Claude has written its share for today. It starts again tomorrow.", 0
+    if used_today() >= min(share(), DAILY_MAX - KEEP_FOR_LIVE):
+        return False, "You're signed in. Claude has used its share for now and gets more through the day.", 0
     if d.get("until") and time.time() < float(d["until"]):
         _save(until=0, error="")
     try:

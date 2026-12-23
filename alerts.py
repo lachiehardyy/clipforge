@@ -28,6 +28,7 @@ import threading
 
 import requests
 
+import censor
 import db
 
 DEFAULT_SERVER = "https://ntfy.sh"
@@ -120,6 +121,7 @@ def push(user_id, title, message, click="", tags=None, priority=3, st=None, wait
     click: the page opened when the alert is tapped. copy: text the alert puts on the phone's clipboard (Bark only;
     long-press the alert and pick Copy if iOS didn't copy it by itself)."""
     st = st or db.get_settings(user_id)
+    title, message = censor.text(title), censor.text(message)
     if st.get("phone_alerts") != "1" and not wait and not force:
         return False, "Phone alerts are off."
     if app_in_use(st) == "bark":
@@ -263,7 +265,7 @@ def auto_post_result(job_id):
     import time
     plat = publish.PLATFORMS.get(j["platform"], {}).get("label", j["platform"])
     click = copy = ""
-    name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
+    name = censor.text(j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
     st = db.get_settings(j["user_id"])
     if j["status"] == "done":
         posted_today = today_count(j["user_id"])

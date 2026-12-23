@@ -367,6 +367,8 @@ def sweep(now=None):
             if no:
                 db.update("scheduled_posts", r["id"], status="skipped", message=no[:300])
                 continue
+            if c and c.get("uncensored") == 1:
+                continue                     # its curse words are being starred out first
             if r.get("replaces_url") and c:
                 if _redo_blocker(r, c, uid, st, now) or not gambling.may_post(c, st, now):
                     continue

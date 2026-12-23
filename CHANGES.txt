@@ -1,4 +1,4 @@
-2026-12-23 28 - Standout live moments are posted straight away.
+2026-12-23 03 - Standout live moments are posted straight away.
 - When something really good happens on a stream that is live now, the clip no longer waits for a posting time. It goes to YouTube as soon as it's made and checked, and to TikTok right after.
 - It needs a rating of 93. That is the clip's score plus up to 15 points for how hard live chat reacted, because chat is what gives a really funny moment away. You can change the 93, or switch this off, on the Publishing page.
 - The moment has to be less than 2 hours old, and at most 5 clips a day skip the line. They still count towards your most posts a day. The gambling check, the 20-second minimum, campaign rules and the hook and caption check are the same as always.
@@ -6,6 +6,12 @@
 - 8 of Claude's 100 daily requests are kept for these clips, so they get a good hook late in the day too.
 - On long streams ClipForge stopped looking after 15 moments. It now takes up to 10 more, only when chat clearly reacts.
 - The phone alert says how soon after the moment the clip went up.
+
+2026-12-23 02 - Curse words are starred out everywhere, and Claude lasts through the day.
+- Curse words and slurs now show as "Ni***" and "Fu**" in the hook, caption, title and phone alerts, and in the words on the video itself. Hashtags with one are left out. It's done again at the moment of posting, so it covers every way of posting, also by hand and to TikTok. The sound isn't changed.
+- Clips already waiting are checked when ClipForge starts. A video that shows a curse word is made again first. If its recording is gone, it isn't posted.
+- Campaign clips could be posted even when their hook had failed the check. That's how a slur got out on 23 December. They now get a new hook first, like other clips.
+- Claude's 100 requests were used up by 8 AM after a busy night, so the built-in AI wrote everything after that. They are now spread over the day: 40 from midnight, and more every hour until 6 PM.
 
 2026-12-23 27 - The newest streams post first.
 - Clips now go up newest stream first, so they aren't out of date. For streams from the same day, campaign clips go first, then the highest score.

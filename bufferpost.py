@@ -403,7 +403,7 @@ def candidates(user_id, conn, now=None):
         c = db.get_clip(r["clip_id"], user_id)
         if not c or c.get("status") != "ready" or not c.get("file") or c.get("cleared") or c.get("decision") == "rejected":
             continue
-        if gambling.why(c):
+        if gambling.why(c) or c.get("uncensored"):
             continue
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "tiktok")[0]:

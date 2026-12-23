@@ -58,7 +58,7 @@ def waiting(user_id):
     """Clips in the Review Queue that nobody has decided on and that are the AI's to finish."""
     import queuerules
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.decision IS NULL AND c.auto_posted IS NULL AND c.score IS NOT NULL AND c.file IS NOT NULL "
+                "AND c.decision IS NULL AND c.auto_posted IS NULL AND c.score IS NOT NULL AND c.file IS NOT NULL AND c.uncensored IS NOT 1 "
                 f"AND c.cleared IS NULL AND {queuerules.WAITING} AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
                 "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
@@ -98,6 +98,9 @@ def verdict(c, cfg, now=None):
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
     if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
         return "remove", "It waited a week without being posted."
+    if c.get("uncensored"):           # the recording is gone, so the words on the video can't be starred out any more
+        return ("remove", "It shows a curse word that can't be starred out any more.") \
+            if now - (c.get("created") or now) > autopost.FRESH else ("wait", "")
     # (one that passed but never went up, say because YouTube was signed out, is good enough: it stays for you)
     if autopost._len(c) < autopost.MIN_LEN - 0.5:
         return "remove", f"Shorter than {autopost.MIN_LEN} seconds."
