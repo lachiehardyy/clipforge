@@ -395,8 +395,9 @@ def check(job, now=None):
 
 # ---------------------------------------------------------------- YouTube posts go to TikTok too
 
-def candidates(user_id, conn, now=None):
-    """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, oldest first."""
+def candidates(user_id, conn, now=None, lost=False):
+    """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, oldest first. lost: the ones
+    whose video was cleared away before TikTok had it, instead of the ones that can go."""
     import gambling
     import rules
     now = now or time.time()
@@ -412,7 +413,9 @@ def candidates(user_id, conn, now=None):
         if any(c["id"] == r["clip_id"] for c in out) or json.loads(r["opts"] or "{}").get("yt_privacy") != "public":
             continue
         c = db.get_clip(r["clip_id"], user_id)
-        if not c or c.get("status") != "ready" or not c.get("file") or c.get("cleared") or c.get("decision") == "rejected":
+        if not c or c.get("status") != "ready" or c.get("decision") == "rejected" or c.get("let_go"):
+            continue
+        if bool(c.get("file") and not c.get("cleared")) == lost:
             continue
         if gambling.why(c) or c.get("uncensored"):
             continue
@@ -430,6 +433,14 @@ def waiting(user_id, clip_id, now=None):
     c = connection(user_id)
     return bool(c and auto_on(st) and publishing.mode(st) != "full_manual"
                 and any(x["id"] == clip_id for x in candidates(user_id, c, now)))
+
+
+def _remake_lost(user_id, conn, now):
+    """The size limit used to clear the video of a clip that TikTok hadn't taken yet: make it again."""
+    import pipeline
+    for c in candidates(user_id, conn, now, lost=True):
+        db.update("clips", c["id"], status="queued", cleared=None, cleared_why=None)
+        pipeline.submit(pipeline.render_clip_row, c["id"], prio=1)
 
 
 def _sent_on(user_id, now):
@@ -456,6 +467,7 @@ def sweep(now=None):
             st = db.get_settings(uid)
             if not c or not auto_on(st) or publishing.mode(st) == "full_manual":
                 continue
+            _remake_lost(uid, c, now)
             if c.get("problem") and now - float(c.get("problem_at") or 0) < (BLOCK_RETRY if c.get("blocked") else PROBLEM_RETRY):
                 continue
             times = _sent_on(uid, now)

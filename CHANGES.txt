@@ -1,3 +1,7 @@
+2026-12-23 13 - Clips waiting for TikTok keep their video when ClipForge is full.
+- When ClipForge went over its size limit, it also deleted videos that TikTok hadn't taken yet, so those clips could never go to TikTok. They now stay until TikTok has them, for a day at most.
+- Clips from the last day that lost their video this way are made again by themselves.
+
 2026-12-23 12 - A button to update by hand is always in Settings.
 - Settings > Updates & app now has "Check for updates". When there's a new version it turns into "Update now", which installs it straight away. New versions still install by themselves too.
 - Update now no longer cuts off a clip that is being posted: it asks you to try again in a minute.

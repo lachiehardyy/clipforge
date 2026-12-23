@@ -255,10 +255,15 @@ def _posted_clips():
     return rows
 
 
+def _tiktok_waits(c, now):
+    """Is this clip still to go to TikTok (at the next posting time, or once TikTok takes posts again; a day at most)?"""
+    import bufferpost
+    return bufferpost.waiting(db.get_project(c["project_id"])["user_id"], c["id"], now)
+
+
 def posted_everywhere(c, now=None):
     """Is this posted clip (from _posted_clips) up everywhere it goes, so nothing needs its video any more? Nothing of it is
     uploading or scheduled then; this looks at what is still to come. "Keep in ClipForge" keeps it."""
-    import bufferpost
     now = now or time.time()
     if c.get("auto_keep") or c.get("status") != "ready":
         return False
@@ -274,8 +279,7 @@ def posted_everywhere(c, now=None):
         made = 0
     if made > c["last_posted"] and now - made < POSTED_HOLD:
         return False                      # made again after it was posted: you're doing something with it
-    owner = db.get_project(c["project_id"])["user_id"]
-    return not bufferpost.waiting(owner, c["id"], now)         # still to go to TikTok
+    return not _tiktok_waits(c, now)
 
 
 def _clear_posted(st, now):
@@ -356,7 +360,8 @@ def tidy(force=False):
                     freed += b
                     removed["footage"] += 1
             if u > cap:
-                olds = [(c["last_posted"], c, "posted") for c in _posted_clips()] + \
+                olds = [(c["last_posted"], c, "posted") for c in _posted_clips()
+                        if not _tiktok_waits(c, now)] + \
                        [(c["decided"] or now, c, "rejected") for c in _rejected_clips()]
                 for _t, c, why in sorted(olds, key=lambda x: x[0]):
                     if u <= cap:
