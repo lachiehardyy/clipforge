@@ -152,6 +152,8 @@ def sweep(now=None):
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
         cfg = autopost.settings(st=st)
+        if st.get("clear_before"):
+            clear_old(u["id"], st["clear_before"], now)
         if not on(cfg) or not db.get_connection(u["id"], "youtube") or not _ai_ready(st):
             continue
         if not st.get("text_deletes_back"):
@@ -167,7 +169,7 @@ def sweep(now=None):
             elif c["id"] in can_post and autopost.check_of(c) is None:
                 unchecked = True
         videos = queuerules.video_projects(u["id"], cfg)
-        todo.sort(key=lambda c: c["project_id"] not in videos)
+        todo = autopost.in_order(todo, videos)
         # first checks come first: they may pass as they are
         if todo and not unchecked and not _fixing and not autopost._running.is_set():
             autopost._running.set()
@@ -385,6 +387,29 @@ def _remake(before):
     c = db.get_clip(before["id"])
     if c and not c.get("file"):          # its recording is gone after all: as it was
         db.update("clips", c["id"], status="ready", error=None, let_go=before["let_go"], let_go_why=GONE)
+
+
+# ---------------------------------------------------------------- old clips, once (Lachie, 2026-12-23)
+
+def clear_old(user_id, day, now=None):
+    """Once: delete the undecided clips of streams and videos from before `day` (YYYY-MM-DD, Perth), so the newest go up.
+    Stays: clips you approved, scheduled or worked on, clips already posted, clips of a campaign that is still running, and
+    clips where nobody knows when the stream was. -> the clip ids"""
+    import monitor
+    import queuerules
+    db.set_setting(user_id, "clear_before", "")
+    limit = monitor.clip_since({"clip_since": day})
+    rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id LEFT JOIN campaigns k ON k.id=p.campaign_id "
+                "WHERE p.user_id=? AND c.status='ready' AND c.decision IS NULL AND c.auto_posted IS NULL AND c.cleared IS NULL "
+                f"AND {queuerules.WAITING} AND NOT (COALESCE(k.active,0)=1 AND (COALESCE(k.end_date,'')='' OR k.end_date>=?)) "
+                "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
+                "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
+                "('queued','uploading','processing','retrying','done'))", (user_id, time.strftime("%Y-%m-%d")))
+    when = autopost.stream_starts(c["project_id"] for c in rows)
+    old = [c["id"] for c in rows if when.get(c["project_id"], limit) < limit and not _yours(c) and c["id"] not in _fixing]
+    for cid in old:
+        let_go(cid, "From an older stream. You asked for these to be deleted so the newest clips go up first.", now)
+    return old
 
 
 # ---------------------------------------------------------------- for the dashboard

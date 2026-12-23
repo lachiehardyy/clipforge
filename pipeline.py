@@ -1768,6 +1768,11 @@ def _render_censored(cid):
 def censor_waiting():
     """The clips made before curse words were starred out: their text is put right, and a video that shows one is made
     again. Until then none of them is posted by itself. -> the ids of the clips being made again"""
+    import triage
+    for u in db.q("SELECT id FROM users"):          # clips that are about to be deleted as too old aren't made again first
+        day = db.get_settings(u["id"]).get("clear_before")
+        if day:
+            triage.clear_old(u["id"], day)
     out = []
     for r in db.q("SELECT id FROM clips WHERE uncensored=1 AND status='ready' ORDER BY id DESC"):
         try:

@@ -24,7 +24,8 @@ The caption check ("is the AI sure the hook and caption are engaging and true to
   Without a built-in AI (or Ollama) for both text and vision, nothing is posted automatically.
 
 Clips from a campaign about one chosen video (queuerules.py) need less: video_score and video_confidence instead of the
-two bars above. Everything else still applies, and they go up before other clips, best first.
+two bars above. Everything else still applies, and they go up before other clips from the same day.
+The newest streams come first (in_order), so clips don't go up out of date (Lachie, 2026-12-23).
 
 With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
 
@@ -123,9 +124,35 @@ def _len(c):
     return (c.get("t1") or 0) - (c.get("t0") or 0)
 
 
+def stream_starts(project_ids):
+    """{project id: when its stream or video came out}, for the projects where that is known."""
+    out = {}
+    for pid in set(project_ids):
+        r = db.q("SELECT COALESCE((SELECT MAX(s.started) FROM streams s WHERE s.project_id=p.id OR s.id=p.stream_id), "
+                 "(SELECT l.stream_started FROM live_sessions l WHERE l.id=p.live_session)) AS t FROM projects p WHERE p.id=?",
+                 (pid,), one=True)
+        if r and r["t"]:
+            out[pid] = float(r["t"])
+    return out
+
+
+def in_order(clips, videos=()):
+    """The order clips are checked and posted in: the newest stream day (Perth) first, then clips from a one-video
+    campaign (`videos`: those project ids), then the best score. Where nobody knows when it streamed, the day it was added
+    to ClipForge counts."""
+    from datetime import datetime
+    import monitor
+    when = stream_starts(c["project_id"] for c in clips)
+    added = {pid: (db.get_project(pid) or {}).get("created") or 0 for pid in {c["project_id"] for c in clips} - set(when)}
+
+    def key(c):
+        day = datetime.fromtimestamp(when.get(c["project_id"], added.get(c["project_id"])), monitor.PERTH).toordinal()
+        return -day, c["project_id"] not in videos, -(c["score"] or 0), c["id"]
+    return sorted(clips, key=key)
+
+
 def candidates(user_id, cfg=None, now=None):
-    """Clips that may be posted (or checked) now: one-video campaigns first, then best first. Doesn't look at the
-    caption check."""
+    """Clips that may be posted (or checked) now: newest first (in_order). Doesn't look at the caption check."""
     import gambling
     import publishing
     import queuerules
@@ -141,7 +168,7 @@ def candidates(user_id, cfg=None, now=None):
         return []
     hidden, videos = queuerules.held_back(user_id), queuerules.video_projects(user_id, cfg)
     out = []
-    for c in sorted(rows, key=lambda c: c["project_id"] not in videos):
+    for c in in_order(rows, videos):
         if c["score"] < score_bar(cfg, c["project_id"] in videos):
             continue
         if gambling.why(c):
