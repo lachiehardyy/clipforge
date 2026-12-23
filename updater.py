@@ -91,8 +91,45 @@ def check(settings, force=False):
     return {**base, **data}
 
 
+def download(settings, info):
+    """Put the latest code (what check() found) in Update/ as a zip. -> its path"""
+    repo, token = config(settings)
+    upd = HERE / "Update"
+    upd.mkdir(exist_ok=True)
+    dest = upd / f"ClipForge-github-{info['latest']}.zip"
+    part = dest.with_suffix(".part")              # a half download must never look like an update
+    try:
+        with requests.get(f"{API}/repos/{repo}/zipball/{BRANCH}", headers=_headers(token), stream=True, timeout=60) as r:
+            if not r.ok:
+                raise RuntimeError(f"Download failed ({r.status_code}).")
+            with open(part, "wb") as f:
+                for chunk in r.iter_content(1 << 16):
+                    f.write(chunk)
+        try:
+            with zipfile.ZipFile(part) as z:
+                names = z.namelist()
+                ok = z.testzip() is None and any(n.endswith("/app.py") for n in names) \
+                    and any(n.endswith("/VERSION") for n in names)
+        except zipfile.BadZipFile:
+            ok = False
+        if not ok:
+            raise RuntimeError("The download didn't look like a ClipForge update.")
+        part.replace(dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return dest
+
+
+def launch(port, auto=False):
+    """Restart into the downloaded version through a helper that outlives this process. auto: nobody is there to answer
+    a question, so a zip in the Downloads folder is left alone."""
+    subprocess.Popen(["bash", str(HERE / "run_update.sh"), str(port)], cwd=HERE, start_new_session=True,
+                     env={**os.environ, "CLIPFORGE_AUTO": "1" if auto else ""},
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def apply(settings, port):
-    """Download the latest code into Update/, then restart through a helper that outlives this process."""
+    """"Update now": download the latest code and restart into it."""
     info = check(settings, force=True)
     if info.get("error"):
         raise RuntimeError(info["error"])
@@ -100,25 +137,6 @@ def apply(settings, port):
         raise RuntimeError("You already have the latest version.")
     if not info["can_apply"]:
         raise RuntimeError("Automatic updates need macOS or Linux.")
-    repo, token = config(settings)
-    upd = HERE / "Update"
-    upd.mkdir(exist_ok=True)
-    dest = upd / f"ClipForge-github-{info['latest']}.zip"
-    with requests.get(f"{API}/repos/{repo}/zipball/{BRANCH}", headers=_headers(token), stream=True, timeout=60) as r:
-        if not r.ok:
-            raise RuntimeError(f"Download failed ({r.status_code}).")
-        with open(dest, "wb") as f:
-            for chunk in r.iter_content(1 << 16):
-                f.write(chunk)
-    try:
-        with zipfile.ZipFile(dest) as z:
-            names = z.namelist()
-            ok = any(n.endswith("/app.py") for n in names) and any(n.endswith("/VERSION") for n in names)
-    except zipfile.BadZipFile:
-        ok = False
-    if not ok:
-        dest.unlink(missing_ok=True)
-        raise RuntimeError("The download didn't look like a ClipForge update.")
-    subprocess.Popen(["bash", str(HERE / "run_update.sh"), str(port)], cwd=HERE, start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    download(settings, info)
+    launch(port)
     return {"ok": True, "to": info["latest_pretty"]}

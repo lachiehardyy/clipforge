@@ -1,3 +1,9 @@
+2026-12-23 10 - ClipForge installs new versions by itself.
+- No more pressing Update now. ClipForge waits for a quiet moment: no clip being posted, no recording being worked on, and nothing changed by you for 10 minutes. Then it restarts into the new version, which takes about 30 seconds.
+- Versions that come out close together are installed in one go, and there are at least 2 hours between two updates, so restarts no longer cut off long work again and again.
+- If a new version doesn't start, ClipForge puts the version before it back and skips the broken one.
+- You can switch this off in Settings > Updates & app. Update now still works when you want a version sooner.
+
 2026-12-23 27 - The newest streams post first.
 - Clips now go up newest stream first, so they aren't out of date. For streams from the same day, campaign clips go first, then the highest score.
 - Once, with this update: waiting clips from streams of 21 December and earlier are deleted. Clips you approved or scheduled stay, and so do clips of campaigns that are still running.

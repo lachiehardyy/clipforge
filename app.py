@@ -45,6 +45,7 @@ import api2
 import api3
 import api4
 import autopost
+import autoupdate
 import bufferpost
 import captions
 import clip_profiles
@@ -88,6 +89,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 db.init(DATA / "clipforge.db")
 storage.init(DATA)
 storage.be_gentle()          # low priority before any worker starts, so every helper inherits it
+autoupdate.init(DATA, PORT)
 pipeline.init(DATA)
 wideview.init(DATA)
 import livewatch  # noqa: E402
@@ -116,11 +118,12 @@ if not os.environ.get("CLIPFORGE_NO_MONITOR"):
     groups.start_backfill()        # release dates for pasted links already in the Review Queue
 
 app = FastAPI(title="ClipForge", docs_url=None, redoc_url=None)
+app.add_middleware(autoupdate.Activity)
 _oauth_states = {}
 
 SECRET_KEYS = set(db.SECRET_SETTINGS)
 SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_secret",
-                "whisper_model", "english_words", "ollama_model", "builtin_ai", "anthropic_api_key", "claude_writer", "claude_plan", "public_url", "trends_geo", "update_repo", "update_token",
+                "whisper_model", "english_words", "ollama_model", "builtin_ai", "anthropic_api_key", "claude_writer", "claude_plan", "public_url", "trends_geo", "update_repo", "update_token", "auto_update",
                 "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "scan_every", "keep_awake", "min_stream_minutes", "clip_since", "link_import_adhoc",
                 # clip production defaults
                 "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score", "edit_style",
@@ -886,7 +889,8 @@ def clip_publishes(cid: int, user=Depends(current_user)):
 
 @app.get("/api/update/check")
 def update_check(force: int = 0, user=Depends(current_user)):
-    return updater.check(db.get_settings(user["id"]), force=bool(force))
+    st = db.get_settings(user["id"])
+    return {**updater.check(st, force=bool(force)), "auto": autoupdate.status(st)}
 
 
 @app.post("/api/update/apply")

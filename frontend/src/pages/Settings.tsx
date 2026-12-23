@@ -361,6 +361,9 @@ function AppCard() {
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Updates</h2>
         {up.data && <Muted>Installed version {up.data.current_pretty}. {up.data.error ? up.data.error : up.data.available ? `Version ${up.data.latest_pretty} is available.` : 'You have the latest version.'}</Muted>}
+        <Check checked={s.data?.auto_update !== '0'} onChange={async v => { await api('/api/settings', { method: 'PUT', body: { auto_update: v ? '1' : '0' } }); s.reload(); up.reload(); toast('Saved'); }}>Install new versions by itself</Check>
+        <Muted>ClipForge waits until no clip is being posted, no recording is being worked on and you haven’t changed anything for 10 minutes. Then it restarts into the new version. If that one doesn’t start, it goes back to the version before it.</Muted>
+        {up.data?.available && up.data.auto?.on && up.data.auto.waiting && <Muted>Waiting now: {up.data.auto.waiting}.</Muted>}
         <Field label="Update source (GitHub repository)"><Input value={repo ?? s.data?.update_repo ?? ''} onChange={e => setRepo(e.target.value)} placeholder="your-name/clipforge" /></Field>
         <Field label="Access token" hint="(only for a private repository)"><Input type="password" value={tok} onChange={e => setTok(e.target.value)} placeholder={s.data?.secrets_set?.update_token ? 'Saved and encrypted. Type to replace.' : ''} /></Field>
         <div className="flex gap-2"><Button onClick={async () => { await api('/api/settings', { method: 'PUT', body: { update_repo: repo ?? s.data?.update_repo ?? '', update_token: tok } }); up.reload(); toast('Saved'); }}>Save and check</Button>
