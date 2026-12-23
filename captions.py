@@ -690,6 +690,7 @@ The hook you mark best is burned on screen for the first seconds. Its only job i
 - Who did what to whom: say who said it and who it was said to when that's the joke.
 - Write it like a viewer reacting, in third person ("bro", "chat", their names), never as the streamer.
 - Shapes that work (mix them up, don't reuse one): "No way X said that to Y", "X was NOT ready for what Y did", "Wait for Y's reaction to ...", "Chat thought ... ", "X instantly regretted this", "Why would X say this to Y", "This is why X doesn't trust Y anymore".
+- Never use a slur, not even when someone in the clip says one.
 - Be specific to THIS clip. "Wait for the reaction" or "Wait for how this goes" fits any video, so it holds nobody: say the reaction to what.
 """
 
@@ -772,10 +773,21 @@ def _copied(hook, text, run=5):
     return any(" " + " ".join(hw[k:k + run]) + " " in joined for k in range(len(hw) - run + 1))
 
 
+# Slurs never go in a hook, caption or title, also when somebody in the clip says one (YouTube removes channels for it).
+_SLUR = re.compile(r"(?<![a-z])(?:n[i1!*]+[g9*]{2,}(?:[aeu3@*]\w*)?|f[a@4*][g*]{2}[o0*]ts?|fags?|trann(?:y|ies)|k[i1]kes?|ch[i1]nks?|"
+                   r"sp[i1]cs?|gooks?|wetbacks?|beaners?|pakis?|(?<!maine )coons?|dykes?|retard(?:s|ed)?)(?![a-z])", re.I)
+
+
+def slur(*lines):
+    return any(_SLUR.search(x or "") for x in lines)
+
+
 def _hook_problem(hook, text, names=""):
     """Why a hook can't be used, or '' if it's fine. `names`: extra names the hook may use (stream title, guests)."""
     if not hook:
         return "it was empty"
+    if slur(hook):
+        return "it had a slur in it"
     words = re.findall(r"[a-z0-9']+", hook.lower())
     if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "we're", "our"):
         return "it was written as the streamer (I/my); write it about them (bro/chat/their name)"
@@ -905,7 +917,7 @@ def post_title(raw, text, names=""):
     words = re.findall(r"[a-z0-9']+", line.lower())
     if words and words[0] in ("i", "i'm", "im", "my", "me", "we", "our"):
         return ""
-    if not grounded(untitle(line, text), text + " " + (names or "")) or pronoun_problem(line, text, names):
+    if slur(line) or not grounded(untitle(line, text), text + " " + (names or "")) or pronoun_problem(line, text, names):
         return ""
     out, known = _title_case(_with_emoji(line, text)), text + " " + (names or "")
     # it's read once more, in Title Case, before the clip posts (autopost.rule_problems): one that would be turned down

@@ -258,7 +258,7 @@ def _spares(c):
     if cap.get("writer") == "ai" and _usable(k.get("scores")) and not autopost.blockers(k) \
             and not any(o["title"] == cap.get("title") for o in out):
         out.append({**cap, "sure": _sure(k["scores"])})
-    return out
+    return [o for o in out if not autopost.has_slur({"cap": json.dumps(o)})]
 
 
 def _write(st, look):

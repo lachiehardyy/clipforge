@@ -54,6 +54,9 @@ def start(user_id, clip, platform, body, how="manual"):
     no = gambling.refusal(clip)
     if no:
         raise ValueError(no)
+    import captions
+    if how in AUTO_MODES and captions.slur(body.get("title"), body.get("description")):
+        raise ValueError("Not posted: there's a slur in its title or caption. Change the words, then post it.")
     with _lock:
         d = duplicate(clip["id"], platform)
         if d and not body.get("repost"):

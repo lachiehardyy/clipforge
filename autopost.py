@@ -183,9 +183,18 @@ def passed(c, cfg):
     """Did the clip's check pass, at the confidence you ask for now? (A check made when the bar was higher counts again
     as soon as you lower it, and the other way round.)"""
     k = check_of(c) or {}
+    if has_slur(c):
+        return False
     if k.get("scores"):
         return not blockers(k) and (k.get("confidence") or 0) >= confidence_bar(cfg, _video(c, cfg))
     return bool(k.get("ok"))
+
+
+def has_slur(c):
+    """Also catches clips whose check passed before slurs were looked for."""
+    import captions
+    cap = json.loads(c.get("cap") or "null") or {}
+    return captions.slur(cap.get("title"), cap.get("main"), cap.get("post_title"))
 
 
 def blockers(k):
@@ -272,6 +281,8 @@ def rule_problems(c, cap, campaign_tags=(), names=""):
     if pt and not captions.grounded(captions.untitle_names(pt, text + " " + (names or "")), text + " " + (names or "")):
         out.append("the post title mentions names, numbers or events that aren't in the clip")
     for what, line in (("caption", main), ("post title", pt)):
+        if captions.slur(line):
+            out.append(f"the {what} has a slur in it")
         why = captions.pronoun_problem(line, text, names)
         if why:
             out.append(f"the {what}: {why}")

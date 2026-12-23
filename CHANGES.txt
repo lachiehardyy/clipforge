@@ -1,3 +1,7 @@
+2026-12-23 02 - No slurs in hooks, and Claude lasts through the day.
+- The built-in AI put a slur in a clip's hook and title. It didn't post. From now on a hook, caption or title with a slur is thrown away when it's written, and a clip that has one is never posted by itself. It gets a new hook.
+- Claude's 100 requests were used up by 8 AM after a busy night, so the built-in AI wrote everything after that. They are now spread over the day: 40 from midnight, and more every hour until 6 PM.
+
 2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
 - After Content Rewards shows "Clip submitted", Claude leaves a small note in ClipForge's data folder. ClipForge checks for notes every minute, marks that clip submitted and sends the "Submitted to Content Rewards ✅" alert.
 - A note only counts when its post link matches the clip's own post link, so it can't mark the wrong clip. Notes that don't match are kept in a "not matched" folder.
