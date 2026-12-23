@@ -11,6 +11,7 @@ import json
 import time
 
 import campaigns
+import censor
 import db
 
 PLATFORMS = (("tiktok", "TikTok", "https://www.tiktok.com/upload"),
@@ -20,8 +21,8 @@ KEYS = tuple(p[0] for p in PLATFORMS)
 
 def caption_text(clip):
     cap = json.loads(clip.get("cap") or "null") or {}
-    main = (cap.get("main") or clip.get("title") or "").strip()
-    tags = " ".join("#" + t.lstrip("#") for t in cap.get("tags") or [])
+    main = censor.text((cap.get("main") or clip.get("title") or "").strip())
+    tags = " ".join(filter(None, (censor.text("#" + t.lstrip("#")) for t in cap.get("tags") or [])))
     return main, tags, (main + ("\n\n" + tags if tags else "")).strip()
 
 
