@@ -642,14 +642,15 @@ def _create_clips(pid, picks, opts, base_idx, gate=True):
     ask = cut_ask(st)
     kept = []
     import gambling
+    import guidelines
     import triage
     no = gambling.why_stream(prow) if gate else None
     for c in picks:
-        if gate:          # gambling can't be posted, so no time is spent making the clip
-            bad = no or gambling.why({"id": 0, "project_id": pid, "transcript": c.get("text"), "t0": c["start"], "t1": c["end"]}, prow)
+        if gate:          # it can't be posted, so no time is spent making the clip
+            bad = f"Gambling: {no}" if no else guidelines.reason({"id": 0, "project_id": pid, "transcript": c.get("text"), "t0": c["start"], "t1": c["end"]}, prow)
             if bad:
                 if c.get("candidate_id"):
-                    db.update("candidates", c["candidate_id"], status="rejected", reason=f"Gambling: {bad}"[:300])
+                    db.update("candidates", c["candidate_id"], status="rejected", reason=bad[:300])
                 continue
         # where it starts and ends: a clean sentence start, and after the payoff on a finished sentence; the minimum
         # length is a hard rule (widened in whole sentences, never shipped short)
@@ -1459,7 +1460,7 @@ def _settings_of(c):
     return {"t0": c["t0"], "t1": c["t1"], "layout": c["layout"], "captions": c["captions"], "cards": c.get("cards"),
             "wm": c.get("wm"), "cap_pos": c.get("cap_pos"), "used": c.get("used"),
             "cap_style": c.get("cap_style"), "cap_size": c.get("cap_size"), "dead_air": c.get("dead_air"),
-            "jumpcut": c.get("jumpcut"), "uncensored": c.get("uncensored")}
+            "jumpcut": c.get("jumpcut"), "uncensored": c.get("uncensored"), "muted": not c.get("uncensored")}
 
 
 def snapshot_current(cid):
@@ -1643,7 +1644,7 @@ def revert_clip(cid, version_id):
     if "dead_air" not in s:             # a render from before dead air removal existed: it has no cuts
         keep.update(dead_air=0, jumpcut=None)
     db.update("clips", cid, file=v["file"], thumb=v["thumb"], version=v["version"], status="ready", qc=None,
-              uncensored=s["uncensored"] if "uncensored" in s else 1, **keep)
+              uncensored=s["uncensored"] if s.get("muted") else 3 if "uncensored" in s and not s["uncensored"] else 1, **keep)
     if db.get_clip(cid).get("uncensored"):        # an older video may show a curse word
         _censor_clip(db.get_clip(cid), remake=False)
     try:
@@ -1787,14 +1788,50 @@ def _shows_curse(c):
     return any(censor.found(w["w"]) for w in json.loads(tp.read_text()) if c["t0"] - 0.05 <= w["s"] <= c["t1"] + 0.1)
 
 
+def _clip_words(c):
+    tp = project_dir(c["project_id"]) / "transcript.json"
+    if not tp.exists():
+        return [{"w": w, "s": c["t0"] or 0, "e": c["t1"] or 0} for w in (c.get("transcript") or "").split()]      # no times
+    return [w for w in json.loads(tp.read_text()) if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
+
+
+def says_slur(c):
+    """Is there a word in this clip whose sound has to be cut?"""
+    return bool(censor.mute(_clip_words(c)))
+
+
+def _mute_file(c):
+    """Cut the slurs from the sound of a finished clip, without rendering it again. Only for one without jump cuts: there
+    the times in the file are known. -> done?"""
+    path = DATA / (c.get("file") or "-")
+    if (_json(c.get("jumpcut"), {}) or {}).get("cuts") or not path.is_file() or \
+            not (project_dir(c["project_id"]) / "transcript.json").exists():
+        return False
+    quiet = censor.mute_filter(censor.mute(_clip_words(c)), max(0.0, c["t0"] - 0.2))
+    tmp = path.with_name(path.stem + ".mute.mp4")
+    try:
+        engine.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-i", str(path), "-map", "0", "-c:v", "copy", "-af", quiet,
+                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(tmp)])
+        tmp.replace(path)
+        return True
+    except Exception:
+        traceback.print_exc()
+        tmp.unlink(missing_ok=True)
+        return False
+
+
 def _censor_clip(c, remake=True):
-    """Star out the curse words of a clip made before that was done by itself. -> True when its video is made again."""
+    """Star out the curse words, and mute the slurs, of a clip made before that was done by itself. -> True when its video
+    is made again."""
     import footage
-    bad = _shows_curse(c)
+    shows = c.get("uncensored") != 3 and _shows_curse(c)
+    bad = shows or (says_slur(c) and not _mute_file(c))
     upd = {k: json.dumps(censor.deep(_json(c.get(k), None))) for k in ("cap", "cards", "hook_spare") if c.get(k)}
     p = db.get_project(c["project_id"]) or {}
     posted = c.get("auto_posted") or db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN "
                                           "('queued','uploading','processing','retrying','done') LIMIT 1", (c["id"],), one=True)
+    if posted and db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status='waiting' LIMIT 1", (c["id"],), one=True):
+        posted = None                 # it goes up once more, in place of its old post
     live = p.get("live_session") and not p.get("src_path")          # a live recording can't be fetched again
     again = bool(bad and remake and not posted and p.get("status") == "done" and (
         footage.have(p["id"], c["t0"] - 1.0, c["t1"] + 1.0) or (_can_remake(p) and not live)))
@@ -1821,7 +1858,7 @@ def _render_censored(cid):
 
 
 def censor_waiting():
-    """The clips made before curse words were starred out: their text is put right, and a video that shows one is made
+    """The clips made before curse words were starred out or slurs were muted: their text is put right, and a video that shows one is made
     again. Until then none of them is posted by itself. -> the ids of the clips being made again"""
     import triage
     for u in db.q("SELECT id FROM users"):          # clips that are about to be deleted as too old aren't made again first
@@ -1829,7 +1866,7 @@ def censor_waiting():
         if day:
             triage.clear_old(u["id"], day)
     out = []
-    for r in db.q("SELECT id FROM clips WHERE uncensored=1 AND status='ready' ORDER BY id DESC"):
+    for r in db.q("SELECT id FROM clips WHERE uncensored IN (1,3) AND status='ready' ORDER BY id DESC"):
         try:
             if _censor_clip(db.get_clip(r["id"])):
                 out.append(r["id"])

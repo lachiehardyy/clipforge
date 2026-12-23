@@ -9,7 +9,8 @@ autopost.py posts the clips that pass its check. This looks after the ones that 
   * Still none that the check is sure about: the most engaging one that isn't made up is used (SETTLE). A clip never goes up
     with a plain title like "Kai on stream" (Lachie: "not okay at all"); without a single usable hook, the AI keeps
     writing new ones.
-  * Gambling (gambling.py) is never posted, so those clips are deleted too.
+  * Gambling (gambling.py) and anything else against the community guidelines (guidelines.py) is never posted, so those
+    clips are deleted too.
   * The clip itself isn't good enough (rated under your automatic-posting score, too short, breaks a campaign's rule) or it
     has sat a week without passing: it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
     its title, score, transcript and the reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't
@@ -58,7 +59,7 @@ def waiting(user_id):
     """Clips in the Review Queue that nobody has decided on and that are the AI's to finish."""
     import queuerules
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.decision IS NULL AND c.auto_posted IS NULL AND c.score IS NOT NULL AND c.file IS NOT NULL AND c.uncensored IS NOT 1 "
+                "AND c.decision IS NULL AND c.auto_posted IS NULL AND c.score IS NOT NULL AND c.file IS NOT NULL AND COALESCE(c.uncensored,0) NOT IN (1,3) "
                 f"AND c.cleared IS NULL AND {queuerules.WAITING} AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
                 "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
@@ -88,18 +89,18 @@ def _clip_is_the_problem(k):
 def verdict(c, cfg, now=None):
     """What should happen to a waiting clip: (action, reason). action: 'remove', 'fix' (new hook), 'later' (new hook, but
     not yet) or 'wait' (it is about to be checked or posted by autopost.py)."""
-    import gambling
+    import guidelines
     now = now or time.time()
-    bad = gambling.why(c)
+    bad = guidelines.reason(c)
     if bad:
-        return "remove", f"Gambling: {bad}. ClipForge never posts gambling."
+        return "remove", bad
     bar = score_bar(c["project_id"], cfg)
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
     if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
         return "remove", "It waited a week without being posted."
     if c.get("uncensored"):           # the recording is gone, so the words on the video can't be starred out any more
-        return ("remove", "It shows a curse word that can't be starred out any more.") \
+        return ("remove", "It has a curse word or slur in it that can't be taken out any more.") \
             if now - (c.get("created") or now) > autopost.FRESH else ("wait", "")
     # (one that passed but never went up, say because YouTube was signed out, is good enough: it stays for you)
     if autopost._len(c) < autopost.MIN_LEN - 0.5:

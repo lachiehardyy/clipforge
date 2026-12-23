@@ -33,3 +33,11 @@ def client(app_module):
     r = c.post("/api/signup", json={"username": "u" + uuid.uuid4().hex[:10], "password": "password123"})
     assert r.status_code == 200, r.text
     return c
+
+
+@pytest.fixture(autouse=True)
+def within_guidelines(request, monkeypatch):
+    """The AI has read every clip and found nothing against the community guidelines. test_guidelines.py tests the reading."""
+    if request.module.__name__ != "test_guidelines":
+        import guidelines
+        monkeypatch.setattr(guidelines, "seen", lambda c: {"ok": True, "rule": None})

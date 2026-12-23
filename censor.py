@@ -2,7 +2,8 @@
 get a YouTube or TikTok account banned.
 
 Used for the hook, caption, title and hashtags, the words on the video (hook card and spoken-word captions), and once
-more at the moment of posting, so no way of posting can skip it. The sound isn't changed.
+more at the moment of posting, so no way of posting can skip it. In the sound, slurs are muted when a clip is rendered, and
+so is heavy swearing when there is a lot of it (mute()): starring the text doesn't change what is heard.
 """
 import re
 
@@ -19,6 +20,12 @@ _WORDS = [re.compile(rf"(?<![a-z])({pre})({word})(?![a-z])", re.I) for pre, word
     ("", r"(?<!maine )coons?"),
     ("", r"dicks?|dick(?:heads?|ed|ing|rid(?:e|er|ers|ing))|puss(?:y|ies)|cunts?|cunty|cocks?|cocksuck\w*|whores?|sluts?|slutty|"
          r"bastards?|twats?|wank(?:s|ers?|ing)?|titt(?:y|ies)|tits|cum(?:s|ming|shots?)?|hoes?"))]
+# said out loud: slurs about race, religion, disability, gender or sexuality are always muted; the heaviest swearing only when
+# it's more than a slip (YouTube age-restricts "excessive profanity")
+_SLUR = _WORDS[4:8]
+_HEAVY = [_WORDS[0], re.compile(r"(?<![a-z])()(cunts?|cunty|cocksuck\w*)(?![a-z])", re.I)]
+HEAVY_MAX = 2
+_PAD = 0.12               # seconds muted either side of a word: speech-to-text times are a little off
 _TAG = re.compile(r"(?<!\w)#\w[\w*]* ?")
 STARRED = re.compile(r"[A-Za-z0-9]+\*+(?:['’][A-Za-z]+)?")        # a word that was starred out ("Ni***", "Fu**")
 
@@ -62,3 +69,23 @@ def words(ws):
 
 def cards(cs):
     return [{**c, "text": text(c.get("text") or "")} for c in cs or []]
+
+
+def mute(ws):
+    """Which parts of the sound are cut: [(start, end)] in the same seconds as the words' times."""
+    hit = lambda rxs: [w for w in ws or [] if any(rx.search(w.get("w") or "") for rx in rxs)]
+    heavy = hit(_HEAVY)
+    out = []
+    for w in sorted(hit(_SLUR) + (heavy if len(heavy) > HEAVY_MAX else []), key=lambda w: w["s"]):
+        a, b = max(0.0, w["s"] - _PAD), w["e"] + _PAD
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
+
+
+def mute_filter(parts, start=0.0):
+    """ffmpeg audio filter that silences those parts, for sound that begins at `start`. '' when there are none."""
+    on = "+".join(f"between(t,{max(0.0, a - start):.3f},{b - start:.3f})" for a, b in parts if b > start)
+    return f"volume=0:enable='{on}'" if on else ""

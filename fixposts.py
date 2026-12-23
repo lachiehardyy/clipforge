@@ -111,7 +111,7 @@ def _fix(c, fix):
     import postplan
     import publishing
     uid = c["uid"]
-    if c["status"] in ("queued", "rendering") or c.get("uncensored") == 1 or publishing.mode(db.get_settings(uid)) == "full_manual" \
+    if c["status"] in ("queued", "rendering") or c.get("uncensored") in (1, 3) or publishing.mode(db.get_settings(uid)) == "full_manual" \
             or not db.get_connection(uid, "youtube"):
         return False             # not now: tried again in a minute
     text = _right_words(c, fix)
