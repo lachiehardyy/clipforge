@@ -28,6 +28,7 @@ import posttimes
 MODE = "scheduled"            # publishes.mode for these posts
 LEAD = 120                    # a time must be at least this far away (seconds) to be handed out
 MIN_GAP = 15 * 60
+LOOK_AHEAD = 3600           # check a clip's picture this long before its time
 DAYS = 30                     # look this many days ahead for free times
 PRIVACY = ("public", "unlisted", "private")
 LIVE = ("waiting", "posting")
@@ -348,6 +349,18 @@ def _remake_missing():
         pipeline.submit(pipeline.render_clip_row, c["id"], prio=0)
 
 
+def _look_ahead(user_id, st, now):
+    """Clips whose time has (nearly) come get their picture checked for gambling now. Top clips (autopost.py) take every
+    slot until a scheduled clip has passed that check (due), so it can't wait until there's a slot free: the corrected
+    Speed/Jamal clip was passed over for as long as there were top clips."""
+    import gambling
+    for r in db.q("SELECT clip_id FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=? ORDER BY at, id",
+                  (user_id, now + LOOK_AHEAD)):
+        c = db.get_clip(r["clip_id"], user_id)
+        if c and c.get("status") == "ready" and c.get("file") and c.get("uncensored") != 1:
+            gambling.may_post(c, st, now)
+
+
 def sweep(now=None):
     """Called every minute by the monitor: posts at most one due clip per account."""
     import gambling
@@ -360,7 +373,10 @@ def sweep(now=None):
         except Exception:
             import traceback
             traceback.print_exc()
-        retime(u["user_id"], db.get_settings(u["user_id"]), now)
+        st = db.get_settings(u["user_id"])
+        retime(u["user_id"], st, now)
+        if publishing.mode(st) != "full_manual":
+            _look_ahead(u["user_id"], st, now)
     for u in db.q("SELECT DISTINCT user_id FROM scheduled_posts WHERE status='waiting' AND at<=?", (now,)):
         uid = u["user_id"]
         st = db.get_settings(uid)
