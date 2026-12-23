@@ -176,3 +176,49 @@ def test_wide_preview_is_built_served_and_tidied(client, monkeypatch):
 def test_learning_endpoint_explains_trims(client):
     r = client.get("/api/learning")
     assert r.status_code == 200 and "trims" in r.json() and r.json()["trims"]["lines"]
+
+def test_no_wide_preview_without_the_recording(client, monkeypatch, tmp_path):
+    """A live cut is cleared after 2 hours. ClipForge used to try to read it again every 10 minutes for ever."""
+    import footage
+    import wideview
+    pid = _proj(me(client))
+    cid = clip(pid, t0=50.0, t1=75.0)
+    cut = tmp_path / "49_4_500.mp4"
+    db.update("projects", pid, source=str(cut), src_path=None)
+    asked, tried, here = [], [], []
+    monkeypatch.setattr(footage, "is_stream_first", lambda p: p["id"] == pid)
+    monkeypatch.setattr(footage, "have", lambda pid_, a, b, q="final": q in here)
+    monkeypatch.setattr(footage, "ensure", lambda *a, **k: tried.append(a) or 1 / 0)
+    monkeypatch.setattr(wideview, "submit", asked.append)
+    wideview.backfill()
+    assert not asked and wideview.build(cid) is None and wideview.build(cid, force=True) is None and not tried
+    here.append("preview")                        # the stretch itself is still on the Mac
+    wideview.backfill()
+    assert asked == [cid]
+    here.clear()
+    cut.write_bytes(b"x")                         # or the recording is
+    wideview.backfill()
+    assert asked == [cid, cid]
+    for col in ("auto_posted", "let_go", "cleared"):       # posted or deleted: nobody will trim it
+        db.update("clips", cid, **{col: time.time()})
+        wideview.backfill()
+        assert len(asked) == 2 and not wideview.wanted(db.get_clip(cid))
+        db.update("clips", cid, **{col: None})
+
+
+def test_a_wide_preview_that_fails_is_tried_less_and_less(client, monkeypatch):
+    import footage
+    import wideview
+    pid = _proj(me(client))
+    cid = clip(pid, t0=50.0, t1=75.0)
+    db.update("projects", pid, source="https://example.com/v", src_path=None)
+    asked = []
+    monkeypatch.setattr(footage, "is_stream_first", lambda p: p["id"] == pid)
+    monkeypatch.setattr(wideview, "submit", asked.append)
+    monkeypatch.setattr(wideview, "_failed", {})
+    t = time.time()
+    wideview._note_failed(cid, t)
+    assert wideview.backfill(t + 600) == 0 and wideview.backfill(t + 3601) == 1
+    for _ in range(9):
+        wideview._note_failed(cid, t)
+    assert wideview.backfill(t + 23 * 3600) == 0 and wideview.backfill(t + 24 * 3600 + 1) == 1
