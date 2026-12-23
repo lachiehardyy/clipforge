@@ -28,9 +28,12 @@ import db
 
 DATA = None
 KEEP_WAITING = 8 * 86400      # footage of clips not posted yet is kept this long at most
-DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_minutes": "15", "posted_keep_days": "14",
+DEFAULTS = {"storage_cap_gb": "10", "footage_keep_hours": "6", "rejected_keep_minutes": "15", "posted_keep_days": "now",
             "gentle_mode": "1"}
 KEYS = tuple(DEFAULTS)
+POSTED_NOW = "now"         # posted_keep_days: a clip's video goes as soon as it's posted everywhere
+POSTED_KEPT = 7            # ...except the ones posted_everywhere() holds back: those go after this many days
+POSTED_HOLD = 86400        # a copy that failed, or a video you made again after posting: time to do something with it
 EVERY = 5 * 60           # tidy up every 5 minutes
 _lock = threading.Lock()
 _last = {"at": None, "freed": 0, "removed": {}}
@@ -59,7 +62,7 @@ def _num(st, k, lo=0.0, hi=1e9):
     try:
         return max(lo, min(hi, float(st.get(k))))
     except (TypeError, ValueError):
-        return float(DEFAULTS[k])
+        return float(DEFAULTS[k]) if k != "posted_keep_days" else POSTED_KEPT
 
 
 # ---------------------------------------------------------------- speed
@@ -252,6 +255,57 @@ def _posted_clips():
     return rows
 
 
+def posted_everywhere(c, now=None):
+    """Is this posted clip (from _posted_clips) up everywhere it goes, so nothing needs its video any more? Nothing of it is
+    uploading or scheduled then; this looks at what is still to come. "Keep in ClipForge" keeps it."""
+    import bufferpost
+    now = now or time.time()
+    if c.get("auto_keep") or c.get("status") != "ready":
+        return False
+    jobs = db.q("SELECT platform, status, COALESCE(updated, created) AS t FROM publishes WHERE clip_id=? ORDER BY id", (c["id"],))
+    if not any(j["platform"] == "youtube" and j["status"] == "done" for j in jobs):
+        return False                      # only ticked off by hand somewhere: YouTube may still come
+    last = {j["platform"]: j for j in jobs}
+    if any(j["status"] in ("error", "failed") and now - j["t"] < POSTED_HOLD for j in last.values()):
+        return False                      # a copy that didn't go up: you may want to try it again
+    try:
+        made = (Path(DATA) / c["file"]).stat().st_mtime
+    except OSError:
+        made = 0
+    if made > c["last_posted"] and now - made < POSTED_HOLD:
+        return False                      # made again after it was posted: you're doing something with it
+    owner = db.get_project(c["project_id"])["user_id"]
+    return not bufferpost.waiting(owner, c["id"], now)         # still to go to TikTok
+
+
+def _clear_posted(st, now):
+    """Delete the videos of posted clips from this Mac (never the posts themselves). -> (bytes, how many)"""
+    keep = st.get("posted_keep_days")
+    days = POSTED_KEPT if keep == POSTED_NOW else _num(st, "posted_keep_days", 0, 3650)
+    freed = n = 0
+    if days <= 0:
+        return freed, n
+    for c in _posted_clips():
+        if (c["last_posted"] or now) < now - days * 86400 or (keep == POSTED_NOW and posted_everywhere(c, now)):
+            freed += _clear_clip(c, "auto_posted" if c.get("auto_posted") else "posted")
+            n += 1
+    return freed, n
+
+
+def posted_sweep(now=None):
+    """Every minute, from the monitor: a clip's video goes as soon as it's posted everywhere."""
+    if not _lock.acquire(blocking=False):
+        return
+    try:
+        st = settings()
+        if st.get("posted_keep_days") == POSTED_NOW:
+            _clear_posted(st, now or time.time())
+    except Exception:
+        traceback.print_exc()
+    finally:
+        _lock.release()
+
+
 def _rejected_clips():
     for c in db.q("SELECT id FROM clips WHERE decision='rejected' AND decided IS NULL"):
         db.update("clips", c["id"], decided=time.time())      # rejected before this existed: start the clock now
@@ -285,22 +339,9 @@ def tidy(force=False):
                     freed += _clear_clip(c, "rejected")
                     removed["rejected"] += 1
         # 3. posted clips' videos
-        days = _num(st, "posted_keep_days", 0, 3650)
-        if days > 0:
-            for c in _posted_clips():
-                if (c["last_posted"] or now) < now - days * 86400:
-                    freed += _clear_clip(c, "posted")
-                    removed["posted"] += 1
-        # 3b. clips posted to YouTube by themselves: kept 2 hours so you can take the post down and post it yourself,
-        #     then deleted from ClipForge (unless you pressed "Keep in ClipForge" or are posting it again)
-        try:
-            import autopost
-            removed["auto_posted"] = 0
-            for c in autopost.expired(now):
-                freed += _clear_clip(c, "auto_posted")
-                removed["auto_posted"] += 1
-        except Exception:
-            traceback.print_exc()
+        b, n = _clear_posted(st, now)
+        freed += b
+        removed["posted"] += n
         # 4. the size limit
         cap = _num(st, "storage_cap_gb", 0, 10000) * 1e9
         if cap > 0:

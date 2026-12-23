@@ -4,6 +4,12 @@
 - If a new version doesn't start, ClipForge puts the version before it back and skips the broken one.
 - You can switch this off in Settings > Updates & app. Update now still works when you want a version sooner.
 
+2026-12-23 07 - A clip's video leaves your Mac as soon as it's posted.
+- Once a clip is up everywhere it goes (YouTube, and TikTok through Buffer), its video is deleted from the Mac within a minute. It used to stay 1 to 2 hours, or a week for clips you scheduled. The posts themselves are never touched, and the title, picture, links and results stay.
+- A clip keeps its video while a copy is still to go up or is being tried again, and for a day when a copy failed. "Keep in ClipForge" keeps it for a week.
+- Campaign clips stay on the "Post by hand" page until they're submitted, also without their video. Clips for Instagram have to be downloaded before they've gone up everywhere, or made again with one button.
+- You can change this under Settings > Storage & speed.
+
 2026-12-23 06 - The corrected Speed/Jamal clip gets its video back.
 - When ClipForge went over its storage limit, it deleted the video of a clip that was still waiting to be posted again. Clips waiting for a post now keep their video and the footage it's made from.
 - If a clip waiting to replace an old post has lost its video, it's made again by itself.

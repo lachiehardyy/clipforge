@@ -144,26 +144,24 @@ def test_sweep_checks_posts_alerts_and_deletes_after_two_hours(client, monkeypat
     pend = client.get("/api/library?status=pending&limit=200").json()["clips"]
     assert cid not in [x["id"] for x in pend]
 
-    # the upload finished: the phone alert opens the post and says until when the clip stays
+    # the upload finished: the phone alert opens the post
     db.update("publishes", jid, status="done", url="https://youtube.com/shorts/abc", updated=time.time())
     sent = []
     monkeypatch.setattr(alerts, "push", lambda *a, **k: sent.append((a, k)))
     alerts.auto_post_result(jid)
     (a, k), = sent
     assert a[1] == "Posted to YouTube Shorts 🎉" and k["click"] == "https://youtube.com/shorts/abc" and k["force"]
-    assert "stays in ClipForge until" in a[2]
+    assert "Delete it on YouTube" in a[2]
     rec = client.get("/api/autopost").json()["recent"]
-    assert rec[0]["id"] == cid and rec[0]["url"].endswith("abc") and rec[0]["delete_at"] > time.time() + 7000
+    assert rec[0]["id"] == cid and rec[0]["url"].endswith("abc") and rec[0]["goes"]
 
-    # nothing deleted before 2 hours; "Keep in ClipForge" stops it; after 2 hours the video goes
-    assert autopost.expired() == []
-    db.update("publishes", jid, updated=time.time() - 2 * 3600 - 5)
+    # "Keep in ClipForge" keeps its video; without it, it goes straight away
     client.post(f"/api/clips/{cid}/autopost-keep", json={"keep": True})
-    assert autopost.expired() == []
+    storage.posted_sweep()
+    assert db.get_clip(cid)["file"]
     client.post(f"/api/clips/{cid}/autopost-keep", json={"keep": False})
-    assert [x["id"] for x in autopost.expired()] == [cid]
     path = Path(pipeline.DATA) / db.get_clip(cid)["file"]
-    storage.tidy(force=True)
+    storage.posted_sweep()
     c = db.get_clip(cid)
     assert c["file"] is None and c["cleared_why"] == "auto_posted" and not path.exists()
     lib = client.get("/api/library?limit=200").json()["clips"]

@@ -2,7 +2,6 @@
 import time
 
 import alerts
-import autopost
 import db
 import postplan
 import publishing
@@ -239,7 +238,7 @@ def test_a_waiting_repost_keeps_its_video_and_gets_it_back_if_it_is_gone(client,
     sid = db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created, replaces_url, min_version) "
                "VALUES(?,?,?,?,?,?,?,?,?)", (uid, cid, "youtube", _at(23), "public", "waiting", _at(8),
                                              "https://youtube.com/shorts/OLDvid191", 5))
-    assert cid not in [c["id"] for c in storage._posted_clips()] and cid not in [c["id"] for c in autopost.expired(_at(23) + 9e5)]
+    assert cid not in [c["id"] for c in storage._posted_clips()]
     monkeypatch.setattr(pipeline, "submit", lambda fn, c, prio=1: rendered.append((fn.__name__, c, prio)))
     postplan._remake_missing()
     assert not rendered                                      # its video is there

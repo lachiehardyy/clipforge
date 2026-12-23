@@ -11,6 +11,7 @@ import postplan
 import posttimes
 import publishing
 import schema
+import storage
 from helpers import clip, me, project
 
 ON = {"post_times_on": "1", "post_times": json.dumps(posttimes.RECOMMENDED)}
@@ -143,7 +144,7 @@ def test_failed_automatic_posts_try_again_in_a_posting_time(client, launched):
 
 
 def test_tiktok_waits_and_the_video_is_kept_for_it(client, launched, monkeypatch):
-    uid = _on(client, top_auto="1", top_keep_minutes="120")
+    uid = _on(client, top_auto="1")
     db.save_connection(uid, "tiktok", "VYR", "key", None, None, {"via": "buffer", "org": "o", "channel": "c", "since": at(20, 0)})
     cid = clip(project(uid))
     db.update("clips", cid, auto_posted=at(21, 3, 49))
@@ -151,8 +152,8 @@ def test_tiktok_waits_and_the_video_is_kept_for_it(client, launched, monkeypatch
          (cid, uid, "youtube", "done", at(21, 3, 49), at(21, 3, 58), "auto_top", json.dumps({"yt_privacy": "public"})))
     bufferpost.sweep(at(21, 3, 58))
     assert launched == []
-    gone = lambda *a: cid in [c["id"] for c in autopost.expired(at(*a))]
-    assert not gone(21, 5, 59)                                 # 2 hours are up, but TikTok still needs it
+    gone = lambda *a: any(c["id"] == cid and storage.posted_everywhere(c, at(*a)) for c in storage._posted_clips())
+    assert not gone(21, 5, 59)                                 # TikTok still needs it
     bufferpost.sweep(at(21, 6, 0))
     assert launched and launched[0][:2] == ("tiktok", cid)
     db.x("UPDATE publishes SET status='done' WHERE clip_id=?", (cid,))

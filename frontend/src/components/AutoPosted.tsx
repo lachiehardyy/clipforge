@@ -6,13 +6,11 @@ import { useToast } from '../hooks/toast';
 import { api } from '../services/api';
 import { ago, heat } from '../services/format';
 
-export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; delete_at: number | null; kept: boolean; after: string; confidence: number | null };
+export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; goes: boolean; kept: boolean; after: string; confidence: number | null };
 type Check_ = { clip_id: number; title: string; score: number; ok: boolean; confidence: number | null; problems: string[]; screen: string | null; checked: number | null; posted: boolean };
 export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
 type Triage = { on: boolean; posting: number; checking: number; fixing: number; deleted_today: number };
 
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const left = (t: number) => { const m = Math.max(0, Math.round((t - Date.now() / 1000) / 60)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 
 /** Above the Review Queue: clips that went up on YouTube Shorts by themselves, while they're still in ClipForge. */
 export function AutoPosted() {
@@ -22,12 +20,12 @@ export function AutoPosted() {
   useEffect(() => { const t = setInterval(() => { tick(x => x + 1); }, 30000); const r = setInterval(() => a.reload(), 60000); return () => { clearInterval(t); clearInterval(r); }; }, [a.reload]);
   const items = a.data?.recent || [];
   if (!items.length) return null;
-  const keep = async (id: number, k: boolean) => { await api(`/api/clips/${id}/autopost-keep`, { method: 'POST', body: { keep: k } }); toast(k ? 'Kept in ClipForge' : 'It will be deleted after 2 hours'); a.reload(); };
+  const keep = async (id: number, k: boolean) => { await api(`/api/clips/${id}/autopost-keep`, { method: 'POST', body: { keep: k } }); toast(k ? 'Kept in ClipForge' : 'Its video goes once it’s posted everywhere'); a.reload(); };
   return (
     <Card className="mb-6 !p-0">
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-700 px-4 py-3">
         <Rocket className="size-4 text-brand-300" /><h3 className="flex-1 font-semibold text-white">Posted to YouTube Shorts by itself</h3>
-        <span className="text-[12.5px] text-zinc-500">Don’t like one? Delete it on YouTube, then fix it here and post it yourself before it’s deleted.</span>
+        <span className="text-[12.5px] text-zinc-500">Don’t like one? Delete it on YouTube. Press “Keep in ClipForge” first if you want to fix it and post it yourself.</span>
       </div>
       <div className="divide-y divide-ink-800">{items.map(c => (
         <div key={c.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -39,14 +37,14 @@ export function AutoPosted() {
               {c.confidence != null && <Chip title="How sure the AI was that the hook and caption are engaging and match the clip"><Sparkles className="mr-1 inline size-3" />{c.confidence}% sure</Chip>}
               {c.status === 'done' ? <Chip tone="ok">Posted {ago(c.posted)}</Chip> : <Chip tone="warn">{c.message || 'Uploading…'}</Chip>}
               {c.after && <Chip tone="brand" title="A standout live moment: it didn’t wait for a posting time"><Zap className="mr-1 inline size-3" />{c.after} after it happened</Chip>}
-              {c.kept ? <Chip tone="brand">Kept in ClipForge</Chip> : c.delete_at ? <span>Deleted from ClipForge at <strong className="text-zinc-200">{clock(c.delete_at)}</strong> ({left(c.delete_at)} left)</span> : null}
+              {c.kept ? <Chip tone="brand">Kept in ClipForge</Chip> : c.goes ? <span>Its video leaves your Mac once it’s posted everywhere</span> : null}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {c.url && <LinkButton size="sm" variant="primary" href={c.url} target="_blank" rel="noopener"><ExternalLink className="size-3.5" />Open on YouTube</LinkButton>}
             <LinkButton size="sm" href={'#/clip/' + c.id}><Pencil className="size-3.5" />Fix and post myself</LinkButton>
             <LinkButton size="sm" variant="quiet" href="#/handpost"><Smartphone className="size-3.5" />TikTok / Instagram</LinkButton>
-            {c.kept ? <Button size="sm" variant="quiet" onClick={() => keep(c.id, false)}><PinOff className="size-3.5" />Delete after 2 hours</Button>
+            {c.kept ? <Button size="sm" variant="quiet" onClick={() => keep(c.id, false)}><PinOff className="size-3.5" />Don’t keep</Button>
               : <Button size="sm" variant="quiet" onClick={() => keep(c.id, true)}><Pin className="size-3.5" />Keep in ClipForge</Button>}
           </div>
         </div>))}</div>
@@ -85,11 +83,10 @@ export function AutoPostCard() {
       <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.top_auto_score}+ and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
       {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and delete clips that still can’t post</Check>}
       {s.on && s.needs.length > 0 && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">Nothing can be posted until: {s.needs.join(' ')}</div>}
-      <Muted>Only clips made after you switched this on. You get a phone alert with the link for every post. The clip stays in ClipForge for {Math.round(+f.top_keep_minutes / 60 * 10) / 10} hours (on top of the Review Queue) so you can delete the post, fix the clip and post it yourself, then it’s deleted. With TikTok connected above, each post goes to TikTok too. Instagram stays in Post by hand.</Muted>
+      <Muted>Only clips made after you switched this on. You get a phone alert with the link for every post. Once a clip is up everywhere it goes, its video is deleted from your Mac (Settings &gt; Storage &amp; speed). With TikTok connected above, each post goes to TikTok too. Instagram stays in Post by hand.</Muted>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Lowest score (80+)"><Input type="number" min={80} max={100} value={f.top_auto_score} onChange={e => setF({ ...f, top_auto_score: e.target.value })} /></Field>
         <Field label="How sure the AI must be (70+ %)"><Input type="number" min={70} max={100} value={f.top_auto_confidence} onChange={e => setF({ ...f, top_auto_confidence: e.target.value })} /></Field>
-        <Field label="Keep in ClipForge after posting"><Select value={f.top_keep_minutes} onChange={e => setF({ ...f, top_keep_minutes: e.target.value })} options={[['60', '1 hour'], ['90', '1.5 hours'], ['120', '2 hours'], ['180', '3 hours']]} /></Field>
         <Field label="YouTube visibility"><Select value={f.top_yt_privacy} onChange={e => setF({ ...f, top_yt_privacy: e.target.value })} options={[['public', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']]} /></Field>
         <Field label="Most a day"><Input type="number" min={1} max={50} value={f.top_daily_max} onChange={e => setF({ ...f, top_daily_max: e.target.value })} /></Field>
       </div>

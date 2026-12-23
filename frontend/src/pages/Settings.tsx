@@ -316,7 +316,7 @@ function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
   const u = useData<any>(() => api('/api/storage'), [], false);
   const [busy, setBusy] = useState(false);
   const { f, set } = useForm(s, ['storage_cap_gb', 'footage_keep_hours', 'rejected_keep_minutes', 'posted_keep_days', 'gentle_mode'],
-    { storage_cap_gb: '10', footage_keep_hours: '6', rejected_keep_minutes: '15', posted_keep_days: '14', gentle_mode: '1' });
+    { storage_cap_gb: '10', footage_keep_hours: '6', rejected_keep_minutes: '15', posted_keep_days: 'now', gentle_mode: '1' });
   const d = u.data;
   const cap = d?.cap || 0, used = d?.managed || 0;
   const rows: [string, number, string][] = d ? [['Clips', d.clips, 'bg-brand-500'], ['Footage pieces', d.footage, 'bg-violet-400'], ['Working files', d.working, 'bg-zinc-500']] : [];
@@ -335,7 +335,7 @@ function StorageCard({ s, reload }: { s: Settings; reload: () => void }) {
         <Muted>These are the short bits of a stream fetched to make clips. If you re-render a clip later, ClipForge fetches its bit again from the link.</Muted>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Rejected clips’ videos deleted after"><Select value={f.rejected_keep_minutes} onChange={set('rejected_keep_minutes')} options={[['15', '15 minutes (recommended)'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '1 week'], ['0', 'Never']]} /></Field>
-          <Field label="Posted clips’ videos deleted after"><Select value={f.posted_keep_days} onChange={set('posted_keep_days')} options={[['7', '1 week'], ['14', '2 weeks'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']]} /></Field>
+          <Field label="Posted clips’ videos deleted after"><Select value={f.posted_keep_days} onChange={set('posted_keep_days')} options={[['now', 'Posted everywhere (recommended)'], ['7', '1 week'], ['14', '2 weeks'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']]} /></Field>
         </div>
         <Muted>Only the video file goes. The title, score, thumbnail, post links and results stay, ClipForge keeps learning from your decisions, and any clip can be made again with one button. When the size limit is reached, the oldest footage goes first, then the oldest posted and rejected videos.</Muted>
         <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={async () => { await api('/api/settings', { method: 'PUT', body: f }); toast('Saved'); reload(); u.reload(); }}>Save</Button>

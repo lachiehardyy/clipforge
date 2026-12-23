@@ -122,9 +122,9 @@ def _fix(c, fix):
                summary=fix["summary"], people=fix["people"], read=pipeline.WORDS_READ)
     cards = json.loads(c.get("cards") or "[]") or [{"start": 0.3, "end": 4.0}]
     cards[0] = {**cards[0], "text": fix["hook"]}
-    # mine: the hook was written for this clip, so nothing rewrites it; auto_keep: not deleted after 2 hours
+    # mine: the hook was written for this clip, so nothing rewrites it
     db.update("clips", c["id"], transcript=text, title=fix["hook"], cap=json.dumps(cap), cards=json.dumps(cards),
-              autocheck=None, mine=1, auto_keep=1)
+              autocheck=None, mine=1)
     again = bool(postplan.redo(uid, [c["id"]])["redo"])
     if again and fix.get("everywhere"):
         # the old TikTok post and the old submission are of a post that's gone: neither may hold back the new one
