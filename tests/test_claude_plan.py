@@ -66,6 +66,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(claudeplan, "command", lambda: str(exe))
     monkeypatch.setattr(localai, "DATA", tmp_path / "data")
     monkeypatch.setattr(claudeplan, "_job", {"state": "", "message": "", "url": ""})
+    monkeypatch.setattr(claudeplan, "_blind", {"until": 0.0})      # an earlier test may have switched pictures off
     monkeypatch.setattr(claudeplan, "FULL_BY", 1e-9)      # the whole share at any time of day, unless a test is about that
     monkeypatch.setattr(localai, "ask", lambda *a, **k: _reply(["Speed was NOT ready for this 💀"]))
     return Fake(tmp_path)
