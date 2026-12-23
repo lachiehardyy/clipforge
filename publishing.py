@@ -110,8 +110,10 @@ def retry_sweep(now=None):
     now = now or time.time()
     for r in db.q("SELECT * FROM publishes WHERE status='retrying' AND next_try IS NOT NULL AND next_try<=?", (now,)):
         if r["mode"] in AUTO_MODES and not posttimes.may_start(db.get_settings(r["user_id"]), now, posttimes.LAST_TIKTOK) \
+                and not (db.get_clip(r["clip_id"]) or {}).get("instant") \
                 and not db.q("SELECT 1 FROM scheduled_posts WHERE job_id=? AND manual=1", (r["id"],), one=True):
-            continue                  # waits for your next posting time, unless you chose this post's time yourself
+            continue                  # waits for your next posting time, unless you chose this post's time yourself or it
+                                      # is a standout live moment (instant.py)
         clip = db.get_clip(r["clip_id"])
         if not clip or not clip.get("file"):
             db.update("publishes", r["id"], status="error", message="The clip file is gone, so it can't be posted.")

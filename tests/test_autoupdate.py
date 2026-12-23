@@ -43,6 +43,8 @@ def up(client, monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "download", lambda st, i: Path(f"{i['latest']}.zip"))
     monkeypatch.setattr(updater, "launch", lambda port, auto=False: done.append(auto))
     yield type("Up", (), {"info": info, "done": done})
+    db.x("DELETE FROM publishes")            # rows for made-up clips would confuse other tests
+    db.x("DELETE FROM scheduled_posts")
     autoupdate._hold = False
     pipeline.start_held()
 

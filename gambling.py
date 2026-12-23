@@ -263,6 +263,8 @@ def _look_bg(cid, st):
         traceback.print_exc()
     finally:
         _busy.clear()
+        import instant
+        instant.soon(cid)
 
 
 def refusal(c):

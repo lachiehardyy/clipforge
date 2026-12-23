@@ -31,6 +31,8 @@ WATCH_BAR = 58             # how strong a moment must look to the watcher before
 CUT_BEFORE, CUT_AFTER = 50.0, 40.0     # the stretch sent to the clipper around the moment's peak
 CUT_GAP = 120.0            # seconds between two moments sent to the clipper
 MAX_CUTS = 15              # moments sent to the clipper per stream at most (keeps the Mac cool on long streams)
+EXTRA_CUTS = 10            # ...and this many more, only for moments that chat clearly reacts to (long streams use up the first 15)
+EXTRA_BOOST = 5.0          # what counts as that: chat_boost points
 CHAT_LAG = 6.0             # chat reacts a few seconds after the moment itself
 KEEP_CUTS = 2 * 3600       # a cut whose clip is made is kept 2 h (so "Make the video again" still works), then deleted
 MAX_WATCHES = 2            # streams watched at once at most (each one is a live video download and speech-to-text)
@@ -182,7 +184,7 @@ class Watch(live.Session):
     def find_moment(self, now):
         """The strongest new moment in the last ~90 s, from what is said and how loud, lifted by chat; or a chat flood
         on its own. -> (peak, cand) or None."""
-        if len(self.cuts) >= MAX_CUTS or self.accepted() + self.waiting() >= self.cap:
+        if len(self.cuts) >= MAX_CUTS + EXTRA_CUTS or self.accepted() + self.waiting() >= self.cap:
             return None
         import scoring
         win0 = max(0.0, now - 90)
@@ -210,6 +212,8 @@ class Watch(live.Session):
                 return None
         peak = float(best.get("peak_t") or (best["start"] + best["end"]) / 2)
         if any(abs(peak - p) < CUT_GAP for p, _ in self.cuts):
+            return None
+        if len(self.cuts) >= MAX_CUTS and chat_boost(best.get("chat")) < EXTRA_BOOST:
             return None
         return (peak, best)
 
