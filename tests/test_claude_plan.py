@@ -66,6 +66,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(claudeplan, "command", lambda: str(exe))
     monkeypatch.setattr(localai, "DATA", tmp_path / "data")
     monkeypatch.setattr(claudeplan, "_job", {"state": "", "message": "", "url": ""})
+    monkeypatch.setattr(claudeplan, "FULL_BY", 1e-9)      # the whole share at any time of day, unless a test is about that
     monkeypatch.setattr(localai, "ask", lambda *a, **k: _reply(["Speed was NOT ready for this 💀"]))
     return Fake(tmp_path)
 
@@ -266,3 +267,19 @@ def test_a_title_case_a_is_not_a_name():
     assert captions._hook_problem(captions.untitle(captions._title_case(hook), hook, text), text) == ""
     assert captions.post_title("The plan to help broke Sydney took a turn 😂", text) == "The Plan To Help Broke Sydney Took A Turn 😂"
     assert "Drake" in captions.untitle("Sydney Became A Drake Fan 😭", hook, text)      # a made-up name is still caught
+
+
+def test_the_share_is_spread_over_the_day(fake, monkeypatch):
+    monkeypatch.setattr(claudeplan, "FULL_BY", 18)
+    real = time.localtime
+    at = lambda h: monkeypatch.setattr(claudeplan.time, "localtime", lambda *a: time.struct_time((2026, 12, 23, h, 0, 0, 2, 357, 0)) if not a else real(*a))
+    at(0)
+    assert claudeplan.share() == claudeplan.START
+    monkeypatch.setattr(claudeplan, "_today", lambda: "2026-12-23")
+    claudeplan._save(day="2026-12-23", n=claudeplan.START)
+    assert not claudeplan.usable() and not claudeplan.test()[0] and _write()["model"] == "writer" and not fake.calls()
+    assert not claudeplan.status()["error"]                     # only waiting for more, nothing is wrong
+    at(9)
+    assert claudeplan.share() == 70 and claudeplan.usable() and _write()["model"] == "claude"
+    at(23)
+    assert claudeplan.share() == claudeplan.DAILY_MAX

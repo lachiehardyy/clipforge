@@ -160,7 +160,7 @@ def candidates(user_id, cfg=None, now=None):
     cfg = cfg or settings(user_id)
     now = now or time.time()
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
-                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.score>=? AND c.created>=? "
+                "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.uncensored IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
                 "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
                 "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg, True), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
