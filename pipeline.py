@@ -1832,7 +1832,7 @@ def _startup_jobs():
         traceback.print_exc()
 
 
-LOOKS = 3               # an app closed in the middle of looking again: tried at this many starts at most
+LOOKS = 12              # looking again takes up to an hour and every update cuts it off: started this many times at most
 
 
 def look_again():
@@ -1849,8 +1849,14 @@ def look_again():
             bar = queuerules.limits(st, pid)[0]
             opts = _json(p.get("options"), {}) or {}
             seen = opts.get("looked_again") or {}
-            tries = seen.get("tries", 0) if seen.get("bar") == bar else 0
-            if p["status"] != "done" or had is None or had <= bar or tries >= LOOKS or not footage.is_stream_first(p):
+            if seen.get("bar") != bar:
+                seen = {}
+            tries = seen.get("tries", 0)
+            # begun but cut off before its clips were picked: the bar is already noted then, so that alone says nothing.
+            # (one that finished before this was kept track of says so in its message)
+            cut_off = tries and not seen.get("done") and "new clips" not in (p.get("message") or "").lower()
+            if p["status"] != "done" or had is None or seen.get("done") or not (had > bar or cut_off) or tries >= LOOKS \
+                    or not footage.is_stream_first(p):
                 continue
             opts["looked_again"] = {"bar": bar, "tries": tries + 1}
             db.update("projects", pid, options=json.dumps(opts), status="analyzing", progress=0.1, error=None,
@@ -1858,6 +1864,14 @@ def look_again():
             submit(run_refind, pid, {}, prio=1)
             out.append(pid)
     return out
+
+
+def looked(pid):
+    """The second look at a campaign's video has picked its clips (or found none), so it isn't needed again."""
+    opts = _json((db.get_project(pid) or {}).get("options"), {}) or {}
+    if opts.get("looked_again"):
+        opts["looked_again"]["done"] = True
+        db.update("projects", pid, options=json.dumps(opts))
 
 
 def refresh_review_hooks(render_ids=()):
