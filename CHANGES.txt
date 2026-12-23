@@ -1,5 +1,12 @@
-2026-12-23 01 - The second look at Sydeon's and QuarterJade's streams gets finished.
+2026-12-23 03 - The second look at Sydeon's and QuarterJade's streams gets finished.
 - After last night's updates, ClipForge had to stop looking for more clips in those two streams each time it restarted, and then gave up. It now starts again after a restart until it has picked the clips.
+
+2026-12-23 02 - Curse words are starred out everywhere, and Claude lasts through the day.
+- Curse words and slurs now show as "Ni***" and "Fu**" in the hook, caption, title and phone alerts, and in the words on the video itself. Hashtags with one are left out. It's done again at the moment of posting, so it covers every way of posting, also by hand and to TikTok. The sound isn't changed.
+- Clips already waiting are checked when ClipForge starts. A video that shows a curse word is made again first. If its recording is gone, it isn't posted.
+- Campaign clips could be posted even when their hook had failed the check. That's how a slur got out on 23 December. They now get a new hook first, like other clips.
+- The Jason clip you deleted is made again with a new hook, title and caption, and the word starred out on the video. It waits under your scheduled clips until it has been checked, then goes to YouTube and TikTok.
+- Claude's 100 requests were used up by 8 AM after a busy night, so the built-in AI wrote everything after that. They are now spread over the day: 40 from midnight, and more every hour until 6 PM.
 
 2026-12-23 27 - The newest streams post first.
 - Clips now go up newest stream first, so they aren't out of date. For streams from the same day, campaign clips go first, then the highest score.
