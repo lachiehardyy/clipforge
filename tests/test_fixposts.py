@@ -34,7 +34,7 @@ def test_both_posts_are_corrected_and_made_again_once(client, monkeypatch):
     c = db.get_clip(a)
     assert "So, Jamal, how do you feel" in c["transcript"] and "Jamal" in c["title"]
     assert json.loads(c["cards"])[0] == {"text": c["title"], "start": 0.3, "end": 4.0}
-    assert json.loads(c["cap"])["tags"] == ["#fyp"] and c["auto_keep"] == 1 and c["mine"] == 1
+    assert json.loads(c["cap"])["tags"] == ["#fyp"] and c["mine"] == 1
     db.update("clips", a, status="ready", version=3)
     tb = _posted(uid, b, "H3UcCmMBgEc", [("night", 7600.0), ("the", 7715.0), ("night.", 7715.3), ("Night", 7800.0)], 7708.54, 7746.33)
     assert fixposts.sweep() == [b]

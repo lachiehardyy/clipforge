@@ -30,9 +30,8 @@ The newest streams come first (in_order), so clips don't go up out of date (Lach
 With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
 A standout moment that was live just now doesn't wait: it goes up as soon as it has passed (instant.py).
 
-After posting, your phone gets an alert with the link to the post. The clip stays in ClipForge for 2 hours
-(top_keep_minutes) so you can take the post down, fix the clip and post it yourself. Then its video is deleted from
-ClipForge (storage.py). "Keep in ClipForge" on the Review Queue stops that for one clip.
+After posting, your phone gets an alert with the link to the post. Once the clip is up everywhere it goes, its video is
+deleted from the Mac (storage.posted_everywhere). "Keep in ClipForge" on the Review Queue stops that for one clip.
 
 With TikTok connected through Buffer, each post is sent on to TikTok as well (bufferpost.py). Instagram stays in Post
 by hand.
@@ -51,7 +50,7 @@ import postplan
 import posttimes
 import rising
 
-DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
+DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85",
             "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1",   # queue_auto: see triage.py
             # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
             "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30",
@@ -112,10 +111,6 @@ def _video(c, cfg):
     """Is this clip from a one-video campaign, with the easier bars switched on?"""
     import queuerules
     return queuerules.one_video(c["project_id"], cfg)
-
-
-def keep_minutes(cfg):
-    return _num(cfg, "top_keep_minutes", 15, 24 * 60)
 
 
 def on(cfg):
@@ -670,39 +665,12 @@ def post(user_id, c, cfg, straight_away=False):
 
 # ---------------------------------------------------------------- after posting
 
-def delete_at(c, cfg):
-    """When the clip's video leaves ClipForge (epoch seconds), or None if it stays."""
-    if not c.get("auto_posted") or c.get("auto_keep"):
-        return None
-    r = db.q("SELECT MIN(COALESCE(updated, created)) AS t FROM publishes WHERE clip_id=? AND mode=? AND status='done'",
-             (c["id"], MODE), one=True)
-    if not r or not r["t"]:
-        return None
-    return r["t"] + keep_minutes(cfg) * 60
-
-
-def expired(now=None):
-    """Auto-posted clips whose 2 hours are up and that you haven't touched since: [clip]."""
-    import bufferpost
-    now = now or time.time()
-    out = []
-    for c in db.q("SELECT c.*, p.user_id AS uid FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.auto_posted "
-                  "IS NOT NULL AND c.file IS NOT NULL AND c.cleared IS NULL AND COALESCE(c.auto_keep,0)=0 "
-                  "AND c.status='ready' AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting')"):
-        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND status IN ('queued','uploading','processing','retrying') "
-                "LIMIT 1", (c["id"],), one=True):
-            continue           # you're posting it again right now
-        t = delete_at(c, settings(c["uid"]))
-        if t and t <= now and not bufferpost.waiting(c["uid"], c["id"], now):      # TikTok still needs its video
-            out.append(c)
-    return out
-
-
 def recent(user_id, now=None):
     """Auto-posted clips still in ClipForge, for the Review Queue, newest first."""
     import instant
+    import storage
     now = now or time.time()
-    cfg = settings(user_id)
+    goes = storage.settings().get("posted_keep_days") == storage.POSTED_NOW
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.auto_posted "
                 "IS NOT NULL AND c.cleared IS NULL AND c.auto_posted>=? ORDER BY c.auto_posted DESC",
                 (user_id, now - 3 * 86400))
@@ -713,7 +681,7 @@ def recent(user_id, now=None):
         chk = check_of(c) or {}
         out.append({"id": c["id"], "title": c["title"], "score": c["score"], "version": c["version"],
                     "has_thumb": bool(c.get("thumb")), "posted": c["auto_posted"], "status": j.get("status"),
-                    "url": j.get("url"), "message": j.get("message"), "delete_at": delete_at(c, cfg),
+                    "url": j.get("url"), "message": j.get("message"), "goes": goes,
                     "after": instant.after(c), "kept": bool(c.get("auto_keep")), "confidence": chk.get("confidence")})
     return out
 

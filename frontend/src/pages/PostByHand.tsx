@@ -9,7 +9,7 @@ import { SubmitToRewards } from '../components/campaignParts';
 import type { Submission } from '../types';
 
 type Plat = { label: string; upload_url: string; state: 'todo' | 'done' | 'skipped'; url: string | null; at: number | null };
-type Item = { clip_id: number; title: string; has_thumb: boolean; youtube_url: string | null; youtube_at: number; caption: string; tags: string; caption_full: string; platforms: Record<string, Plat>; todo: boolean; download: string; on_youtube: boolean; to_submit: Submission[] };
+type Item = { clip_id: number; title: string; has_thumb: boolean; youtube_url: string | null; youtube_at: number; caption: string; tags: string; caption_full: string; platforms: Record<string, Plat>; todo: boolean; download: string | null; on_youtube: boolean; to_submit: Submission[] };
 
 function PlatRow({ it, k, p, reload }: { it: Item; k: string; p: Plat; reload: () => void }) {
   const toast = useToast();
@@ -41,7 +41,7 @@ export default function PostByHand() {
   const copy = async (t: string, what: string) => toast((await copyText(t)) ? `${what} copied` : 'Could not copy', false);
   return (
     <>
-      <PageHeader title="Post by hand" sub="Every clip that goes up on YouTube waits here for TikTok and Instagram. Download it, copy the caption, post it in the app, then tick it off. With TikTok connected on the Publishing page, ClipForge does the TikTok part for you. Campaign clips also wait here to be submitted: “Submit to Content Rewards” copies the post link and opens the campaign’s submit page." />
+      <PageHeader title="Post by hand" sub="Clips that are up on YouTube wait here for TikTok and Instagram while their video is on your Mac. Download it, copy the caption, post it in the app, then tick it off. With TikTok connected on the Publishing page, ClipForge does the TikTok part for you. Campaign clips also wait here to be submitted: “Submit to Content Rewards” copies the post link and opens the campaign’s submit page." />
       <div className="mb-4 flex flex-wrap items-center gap-4">
         <Check checked={showDone} onChange={setShowDone}>Show finished ones too</Check>
         <Muted className="flex items-center gap-1.5"><Smartphone className="size-4" />Posting from your phone? AirDrop the downloaded file to it (it lands in Photos), and copy the caption into Notes or a message to yourself.</Muted>
@@ -58,7 +58,7 @@ export default function PostByHand() {
               </div>
               {it.to_submit.map(sub => <SubmitToRewards key={sub.id} s={sub} onDone={d.reload} />)}
               <div className="flex flex-wrap gap-2">
-                <LinkButton size="sm" variant="primary" href={it.download} download><Download className="size-3.5" />Download video</LinkButton>
+                {it.download ? <LinkButton size="sm" variant="primary" href={it.download} download><Download className="size-3.5" />Download video</LinkButton> : <Muted>Posted everywhere, so its video has left your Mac.</Muted>}
                 <Button size="sm" onClick={() => copy(it.caption_full, 'Caption and hashtags')}><Copy className="size-3.5" />Copy caption + hashtags</Button>
                 {it.tags && <Button size="sm" variant="quiet" onClick={() => copy(it.tags, 'Hashtags')}>Copy hashtags only</Button>}
               </div>

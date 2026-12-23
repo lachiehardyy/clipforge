@@ -895,6 +895,11 @@ def tick():
         postplan.sweep()          # clips you picked and scheduled go up at their times
     except Exception:
         traceback.print_exc()
+    try:
+        import storage
+        storage.posted_sweep()    # posted everywhere: its video leaves the Mac (last, so nothing above still needs it)
+    except Exception:
+        traceback.print_exc()
     threading.Thread(target=_scan_due, daemon=True).start()
     try:
         import livewatch

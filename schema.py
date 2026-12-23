@@ -297,6 +297,15 @@ def _m34_censor():
     db.x("UPDATE clips SET uncensored=1 WHERE file IS NOT NULL AND cleared IS NULL AND let_go IS NULL")
 
 
+def _m35_posted_now():
+    """A clip's video leaves the Mac as soon as it's posted everywhere (Lachie, 2026-12-23), instead of 1-2 hours or a week
+    later. Corrected reposts were marked "keep" by ClipForge, not by you: they follow the same rule."""
+    for u in db.q("SELECT id FROM users"):
+        db.set_setting(u["id"], "posted_keep_days", "now")
+    db.x("DELETE FROM settings WHERE key='top_keep_minutes'")
+    db.x("UPDATE clips SET auto_keep=0 WHERE id IN (SELECT clip_id FROM scheduled_posts WHERE replaces_url IS NOT NULL)")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -328,7 +337,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (31, "every clip gets an engaging hook", _m31_hook_spare),
               (32, "newest streams first, old waiting clips deleted", _m32_newest_first),
               (33, "standout live moments are posted straight away", _m33_instant),
-              (34, "curse words are starred out", _m34_censor)]
+              (34, "curse words are starred out", _m34_censor),
+              (35, "posted clips leave the Mac straight away", _m35_posted_now)]
 
 
 def migrate():

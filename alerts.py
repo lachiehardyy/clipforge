@@ -316,8 +316,7 @@ def tiktok_post_result(j):
 
 
 def top_post_result(j):
-    """A top clip went to YouTube Shorts by itself (autopost.py): the alert opens the post, and says until when the clip
-    stays in ClipForge in case you take the post down and want to fix it and post it yourself."""
+    """A top clip went to YouTube Shorts by itself (autopost.py): the alert opens the post."""
     import time
     import autopost
     import instant
@@ -325,18 +324,14 @@ def top_post_result(j):
     c = db.get_clip(j["clip_id"]) or {}
     name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
     if j["status"] == "done":
-        cfg = autopost.settings(st=st)
-        until = autopost.delete_at(c, cfg) or (time.time() + autopost.keep_minutes(cfg) * 60)
-        when = time.strftime("%-I:%M %p", time.localtime(until)).lower()
         chk = autopost.check_of(c) or {}
         conf = f", AI {chk.get('confidence')}% sure of the caption" if chk.get("confidence") else ""
         after = instant.after(c)
         title = "Live moment posted to YouTube Shorts ⚡" if after else "Posted to YouTube Shorts 🎉"
         msg = (f"“{name}”\n" + (f"Posted {after} after it happened. " if after else "") + f"Scored {c.get('score')}{conf}. Tap to watch it.\n"
-               f"Don't like it? Delete it on YouTube. The clip stays in ClipForge until {when} so you can fix it and "
-               f"post it yourself, then it's deleted.")
+               "Don't like it? Delete it on YouTube.")
         tags, prio = ["tada"], 3
-        text = f"Posted '{name}' to YouTube Shorts by itself (score {c.get('score')}). It stays in ClipForge until {when}."
+        text = f"Posted '{name}' to YouTube Shorts by itself (score {c.get('score')})."
         click = j.get("url") or ""
     else:
         title = "Automatic YouTube post failed"
