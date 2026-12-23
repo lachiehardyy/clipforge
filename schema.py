@@ -285,6 +285,11 @@ def _m32_newest_first():
             db.set_setting(u["id"], "clip_since", "2026-12-22")
 
 
+def _m33_instant():
+    """When a standout live moment was posted straight away, outside the posting times (instant.py)."""
+    _add_cols("clips", (("instant", "REAL"),))
+
+
 def _m34_censor():
     """clips.uncensored: 1 = made before curse words were starred out, not looked at yet (pipeline.censor_waiting does it at
     the start), 2 = the video shows one and can't be made again. NULL = fine. Nothing with a number is posted by itself."""
@@ -322,6 +327,7 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (30, "good clips are kept when their text is wrong", _m30_keep_good_clips),
               (31, "every clip gets an engaging hook", _m31_hook_spare),
               (32, "newest streams first, old waiting clips deleted", _m32_newest_first),
+              (33, "standout live moments are posted straight away", _m33_instant),
               (34, "curse words are starred out", _m34_censor)]
 
 

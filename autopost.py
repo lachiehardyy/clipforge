@@ -28,6 +28,7 @@ two bars above. Everything else still applies, and they go up before other clips
 The newest streams come first (in_order), so clips don't go up out of date (Lachie, 2026-12-23).
 
 With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
+A standout moment that was live just now doesn't wait: it goes up as soon as it has passed (instant.py).
 
 After posting, your phone gets an alert with the link to the post. The clip stays in ClipForge for 2 hours
 (top_keep_minutes) so you can take the post down, fix the clip and post it yourself. Then its video is deleted from
@@ -53,7 +54,9 @@ import rising
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85", "top_keep_minutes": "120",
             "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1",   # queue_auto: see triage.py
             # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
-            "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30"}
+            "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30",
+            # a standout moment from a stream that is live now (instant.py): posted straight away
+            "instant": "1", "instant_score": "93"}
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
 MODE = "auto_top"            # publishes.mode for these posts
 MIN_SCORE, MIN_CONF = 80, 70
@@ -72,6 +75,7 @@ SIGNED_OUT_WAIT = 3600       # YouTube signed ClipForge out: try one post an hou
 UNSURE = "the AI is only "
 _lock = threading.Lock()
 _running = threading.Event()
+_turn = threading.RLock()     # one sweep at a time (this one and triage.py's): instant.py also starts them between minutes
 
 
 # ---------------------------------------------------------------- settings
@@ -582,24 +586,33 @@ def body_for(c, cfg):
 def sweep(now=None):
     """Called every minute by the monitor. Posts at most one clip per sweep, and checks at most one clip at a time (in
     the background, the AI is slow). Posting needs no AI, so it never waits for a check or a hook being written."""
+    with _turn:
+        _sweep(now)
+
+
+def _sweep(now=None):
     import gambling
+    import instant
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
         cfg = settings(st=st)
         if not on(cfg) or not db.get_connection(u["id"], "youtube"):
             continue
-        cands = candidates(u["id"], cfg, now)
+        cands = instant.first(candidates(u["id"], cfg, now), cfg, now)
         if not cands:
             continue
         ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
         # the picture is checked for gambling in the background, best clip first; until then the clip waits
         ready = [c for c in ready if gambling.may_post(c, st, now)]
         most = int(_num(cfg, "top_daily_max", 1, 50))
-        if ready and posted_today(u["id"], now) < most and posttimes.may_start(st, now) \
+        may = ready and posted_today(u["id"], now) < most and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
+        if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:
+            post(u["id"], ready[0], cfg, straight_away=True)      # no posting time, no gap, no turn to wait for
+            return
+        if may and posttimes.may_start(st, now) \
                 and posttimes.room(st, now, most, _times_today(u["id"], now)) \
                 and now - _last_post(u["id"]) >= MIN_GAP \
-                and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT \
                 and not postplan.due(u["id"], st, now):
             post(u["id"], ready[0], cfg)
             return
@@ -614,7 +627,10 @@ def sweep(now=None):
 
 
 def _check_bg(cid, st):
+    import claudeplan
+    import instant
     try:
+        claudeplan.urgent(instant.is_hot(cid))
         c = db.get_clip(cid)
         if c:
             import pipeline
@@ -633,17 +649,20 @@ def _check_bg(cid, st):
                                                       "problems": ["the check crashed"], "v": CHECK_V}))
     finally:
         _running.clear()
+        instant.soon(cid)
 
 
-def post(user_id, c, cfg):
+def post(user_id, c, cfg, straight_away=False):
     import publishing
     with _lock:
         fresh = db.get_clip(c["id"])
         if not fresh or rising.held(fresh) or fresh.get("auto_posted") or fresh.get("status") != "ready" or fresh.get("decision") == "rejected":
             return None
+        db.update("clips", c["id"], instant=time.time() if straight_away else None)     # known before the upload can finish or fail
         try:
             jid = publishing.start(user_id, fresh, "youtube", body_for(fresh, cfg), how=MODE)
         except ValueError:
+            db.update("clips", c["id"], instant=None)
             return None
         db.update("clips", c["id"], auto_posted=time.time())
         return jid
@@ -681,6 +700,7 @@ def expired(now=None):
 
 def recent(user_id, now=None):
     """Auto-posted clips still in ClipForge, for the Review Queue, newest first."""
+    import instant
     now = now or time.time()
     cfg = settings(user_id)
     rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.auto_posted "
@@ -694,7 +714,7 @@ def recent(user_id, now=None):
         out.append({"id": c["id"], "title": c["title"], "score": c["score"], "version": c["version"],
                     "has_thumb": bool(c.get("thumb")), "posted": c["auto_posted"], "status": j.get("status"),
                     "url": j.get("url"), "message": j.get("message"), "delete_at": delete_at(c, cfg),
-                    "kept": bool(c.get("auto_keep")), "confidence": chk.get("confidence")})
+                    "after": instant.after(c), "kept": bool(c.get("auto_keep")), "confidence": chk.get("confidence")})
     return out
 
 

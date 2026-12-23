@@ -320,6 +320,7 @@ def top_post_result(j):
     stays in ClipForge in case you take the post down and want to fix it and post it yourself."""
     import time
     import autopost
+    import instant
     st = db.get_settings(j["user_id"])
     c = db.get_clip(j["clip_id"]) or {}
     name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
@@ -329,8 +330,9 @@ def top_post_result(j):
         when = time.strftime("%-I:%M %p", time.localtime(until)).lower()
         chk = autopost.check_of(c) or {}
         conf = f", AI {chk.get('confidence')}% sure of the caption" if chk.get("confidence") else ""
-        title = "Posted to YouTube Shorts 🎉"
-        msg = (f"“{name}”\nScored {c.get('score')}{conf}. Tap to watch it.\n"
+        after = instant.after(c)
+        title = "Live moment posted to YouTube Shorts ⚡" if after else "Posted to YouTube Shorts 🎉"
+        msg = (f"“{name}”\n" + (f"Posted {after} after it happened. " if after else "") + f"Scored {c.get('score')}{conf}. Tap to watch it.\n"
                f"Don't like it? Delete it on YouTube. The clip stays in ClipForge until {when} so you can fix it and "
                f"post it yourself, then it's deleted.")
         tags, prio = ["tada"], 3
@@ -342,7 +344,7 @@ def top_post_result(j):
         tags, prio = ["warning"], 4
         text = f"Automatic post of '{name}' to YouTube failed: {(j.get('message') or '')[:160]}"
         click = ""
-        db.update("clips", j["clip_id"], auto_posted=None)      # back in the Review Queue, never tried again by itself
+        db.update("clips", j["clip_id"], auto_posted=None, instant=None)      # back in the Review Queue, never tried again by itself
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     # always sent, even if "phone alerts" were switched off: you asked to know about every automatic post
