@@ -895,6 +895,8 @@ def update_check(force: int = 0, user=Depends(current_user)):
 
 @app.post("/api/update/apply")
 def update_apply(user=Depends(current_user)):
+    if autoupdate.posting(time.time()):          # the only thing "Update now" waits for: a cut-off post can't be retried safely
+        raise HTTPException(409, "A clip is being posted right now. Try again in a minute.")
     try:
         return updater.apply(db.get_settings(user["id"]), PORT)
     except Exception as e:

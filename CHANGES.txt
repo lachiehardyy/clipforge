@@ -1,3 +1,7 @@
+2026-12-23 12 - A button to update by hand is always in Settings.
+- Settings > Updates & app now has "Check for updates". When there's a new version it turns into "Update now", which installs it straight away. New versions still install by themselves too.
+- Update now no longer cuts off a clip that is being posted: it asks you to try again in a minute.
+
 2026-12-23 10 - ClipForge installs new versions by itself.
 - No more pressing Update now. ClipForge waits for a quiet moment: no clip being posted, no recording being worked on, and nothing changed by you for 10 minutes. Then it restarts into the new version, which takes about 30 seconds.
 - Versions that come out close together are installed in one go, and there are at least 2 hours between two updates, so restarts no longer cut off long work again and again.

@@ -297,3 +297,13 @@ def test_a_version_that_crashes_is_undone(tmp_path):
     assert (home / "data" / "ran").read_text().split() == ["2026010101", "2026010102", "2026010101"]
     assert (home / "data" / "bad_version").read_text().strip() == "2026010102"
     assert not list((home / "Update").glob("*.zip")) and (home / "data" / "mine.txt").read_text() == "keep"
+
+
+def test_update_now_is_straight_away_but_never_during_a_post(up, client):
+    autoupdate._state["updated"] = time.time()                  # updated a moment ago, and you're using ClipForge: no matter
+    t = time.time()
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, updated) VALUES(1,1,'youtube','uploading',?,?)", (t, t))
+    r = client.post("/api/update/apply")
+    assert r.status_code == 409 and "being posted" in r.json()["detail"] and not up.done
+    db.x("UPDATE publishes SET status='done'")
+    assert client.post("/api/update/apply").status_code == 200 and up.done == [False]
