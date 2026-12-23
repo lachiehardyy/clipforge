@@ -249,3 +249,19 @@ def test_a_waiting_repost_keeps_its_video_and_gets_it_back_if_it_is_gone(client,
     db.update("clips", cid, status="ready", file="x.mp4")
     db.update("scheduled_posts", sid, status="posted")
     assert cid in [c["id"] for c in storage._posted_clips()]        # up now: may be cleared like any posted clip
+
+
+def test_the_picture_check_doesnt_wait_for_a_free_slot(client, monkeypatch):
+    """Clips 191 and 308: the check only started once no top clip had posted for 15 minutes, and top clips took each slot."""
+    import guidelines
+    looked = []
+    uid, ids = _setup(client, n=2)
+    db.x("UPDATE scheduled_posts SET status='cancelled' WHERE status='waiting'")
+    now = _at(9)
+    for cid, at in ((ids[0], now - 60), (ids[1], now + 5 * 3600)):
+        db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created) VALUES(?,?,?,?,?,?,?)",
+             (uid, cid, "youtube", at, "public", "waiting", now))
+    monkeypatch.setattr(postplan, "_last_auto_post", lambda u: now - 60)      # a top clip has just gone up
+    monkeypatch.setattr(guidelines, "may_post", lambda c, st, t=None: looked.append(c["id"]))
+    postplan.sweep(now)
+    assert ids[0] in looked and ids[1] not in looked
