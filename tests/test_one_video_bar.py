@@ -159,10 +159,31 @@ def test_already_clipped_videos_are_gone_through_again(client, monkeypatch):
     mine = {old, new, busy}
     assert set(pipeline.look_again()) & mine == {old} and ("run_refind", old) in jobs
     assert db.get_project(old)["status"] == "analyzing"
-    for _ in range(5):                    # closed in the middle each time: not for ever
+    for _ in range(pipeline.LOOKS + 3):   # closed in the middle each time: not for ever
         db.update("projects", old, status="done")
         pipeline.look_again()
     assert jobs.count(("run_refind", old)) == pipeline.LOOKS
+
+
+def test_a_second_look_cut_off_by_an_update_starts_again_until_it_has_its_clips(client, monkeypatch):
+    uid = me(client)
+    client.put("/api/settings", json={"quality_threshold": "75"})
+    monkeypatch.setattr(footage, "is_stream_first", lambda p: True)
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, prio=1: True)
+    look = {"bar": 65, "tries": 3}
+    # moments were reviewed at the new bar, then the app closed before any became a clip (Sydeon's stream)
+    cut, _ = _video_project(uid)
+    # finished on the version before this one, which kept no note of it (Masayoshi's stream)
+    fine, _ = _video_project(uid)
+    for pid, msg in ((cut, "4 clips ready"), (fine, "24 new clips added")):
+        db.update("projects", pid, message=msg, ingest=json.dumps({"stage2": {"threshold": 65}}),
+                  options=json.dumps({"campaign_video": True, "looked_again": look}))
+    assert set(pipeline.look_again()) & {cut, fine} == {cut}
+    db.update("projects", cut, status="done", message="4 clips ready")
+    assert cut in pipeline.look_again()              # closed again
+    pipeline.looked(cut)
+    db.update("projects", cut, status="done", message="4 clips ready")
+    assert cut not in pipeline.look_again()
 
 
 def test_looking_again_adds_to_the_clips_there_are(client, monkeypatch):
