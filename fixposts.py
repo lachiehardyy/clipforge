@@ -14,6 +14,7 @@ On 23 December a Jason clip went up with a slur in its hook and title. Lachie de
 for it again with other words. "everywhere": it goes to TikTok again too, and is submitted to its campaign again.
 """
 import json
+import time
 import traceback
 
 import db
@@ -21,6 +22,8 @@ import db
 # old posts Lachie has said they deleted (22 December 2026; the public page is gone too). ClipForge's own check kept
 # answering that this one still exists, so it isn't asked again (postplan._redo_blocker).
 DELETED = ("dde4hW4FVd8", "8KJHUgCFSgI")
+
+ON_HOLD = 5 * 86400
 
 FIXES = [
     {"video": "dde4hW4FVd8",
@@ -128,6 +131,8 @@ def _fix(c, fix):
         db.x("UPDATE publishes SET status='removed', message='You deleted this post on TikTok.' WHERE clip_id=? AND platform='tiktok'",
              (c["id"],))
         db.x("UPDATE submissions SET clip_id=NULL WHERE clip_id=?", (c["id"],))
+        # Lachie is asked about its sound first (the word can still be heard): it waits until it's given a time
+        db.x("UPDATE scheduled_posts SET at=? WHERE clip_id=? AND status='waiting'", (time.time() + ON_HOLD, c["id"]))
     return again
 
 

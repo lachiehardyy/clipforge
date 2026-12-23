@@ -132,6 +132,7 @@ def test_the_jason_clip_goes_everywhere_again_with_clean_words(client, monkeypat
     db.update("clips", a, uncensored=None)
     assert fixposts.sweep() == [a]
     c = db.get_clip(a)
+    assert db.q("SELECT at FROM scheduled_posts WHERE clip_id=? AND status='waiting'", (a,), one=True)["at"] > now + 4 * 86400
     assert "Jason" in c["title"] and not censor.found(c["title"], c["cards"], c["cap"]) and "ban that" not in c["cap"].lower()
     assert db.q("SELECT status FROM publishes WHERE id=?", (tt,), one=True)["status"] == "removed"
     assert db.q("SELECT clip_id, status FROM submissions WHERE id=?", (sub,), one=True) == {"clip_id": None, "status": "submitted"}
