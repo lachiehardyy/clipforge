@@ -147,6 +147,12 @@ def let_go(cid, why, now=None):
 def sweep(now=None):
     """Called every minute, just after autopost.sweep. Takes out what can't be posted, and starts at most one new hook,
     in the background, never at the same time as a caption check (they share the AI)."""
+    with autopost._turn:
+        _sweep(now)
+
+
+def _sweep(now=None):
+    import instant
     import queuerules
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
@@ -169,16 +175,19 @@ def sweep(now=None):
             elif c["id"] in can_post and autopost.check_of(c) is None:
                 unchecked = True
         videos = queuerules.video_projects(u["id"], cfg)
-        todo = autopost.in_order(todo, videos)
-        # first checks come first: they may pass as they are
-        if todo and not unchecked and not _fixing and not autopost._running.is_set():
+        todo = instant.first(autopost.in_order(todo, videos), cfg, now)
+        # first checks come first: they may pass as they are (but not before a standout moment that was live just now)
+        if todo and (not unchecked or instant.hot(todo[0], cfg, now)) and not _fixing and not autopost._running.is_set():
             autopost._running.set()
             threading.Thread(target=_fix_bg, args=(todo[0]["id"], st), daemon=True, name="hook-fix").start()
             return
 
 
 def _fix_bg(cid, st):
+    import claudeplan
+    import instant
     try:
+        claudeplan.urgent(instant.is_hot(cid))
         c = db.get_clip(cid)
         if c:
             fix(c, st)
@@ -186,6 +195,7 @@ def _fix_bg(cid, st):
         traceback.print_exc()
     finally:
         autopost._running.clear()
+        instant.soon(cid)
 
 
 # ---------------------------------------------------------------- a new hook
@@ -333,7 +343,8 @@ def fix(c, st, ask=None, write=None):
     _fixing.add(c["id"])
     pipeline.snapshot_current(c["id"])
     db.update("clips", c["id"], cards=json.dumps(cards), status="queued", **upd)
-    pipeline.submit(_render, c, prio=3)
+    import instant
+    pipeline.submit(_render, c, prio=0 if instant.is_hot(c["id"]) else 3)
     return True
 
 
@@ -358,6 +369,8 @@ def _render(before):
     finally:
         pipeline._length_fixed.discard(cid)
         _fixing.discard(cid)
+        import instant
+        instant.soon(cid)
 
 
 # ---------------------------------------------------------------- clips deleted for their text, before that stopped

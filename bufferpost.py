@@ -18,7 +18,7 @@ sweep() (every minute, from the monitor) also sends each clip that ClipForge pos
   * clips that never had a TikTok job of any kind (posted by hand and skipped ones count too),
   * clips whose campaign allows TikTok,
   * at most 15 in 24 hours (TikTok's limit for posts from other apps), 10 minutes apart,
-  * during your posting times, when those are on (posttimes.py).
+  * during your posting times, when those are on (posttimes.py). A standout live moment goes straight away (instant.py).
 """
 import base64
 import json
@@ -449,12 +449,14 @@ def sweep(now=None):
                 continue
             if c.get("problem") and now - float(c.get("problem_at") or 0) < PROBLEM_RETRY:
                 continue
-            if not posttimes.may_start(st, now, posttimes.LAST_TIKTOK):
-                continue
             times = _sent_on(uid, now)
-            if len(times) >= MAX_DAY or (times and now - max(times) < MIN_GAP):
+            if len(times) >= MAX_DAY:
                 continue
-            for clip in candidates(uid, c, now)[:1]:
+            todo = candidates(uid, c, now)
+            now_too = [x for x in todo if x.get("instant")]        # went up on YouTube straight away, so TikTok gets it now too
+            if not now_too and (not posttimes.may_start(st, now, posttimes.LAST_TIKTOK) or (times and now - max(times) < MIN_GAP)):
+                continue
+            for clip in (now_too or todo)[:1]:
                 body = {"title": "", "description": autopost.body_for(clip, {})["description"]}
                 try:
                     publishing.start(uid, clip, "tiktok", body, how=MODE)
