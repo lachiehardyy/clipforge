@@ -46,7 +46,7 @@ def items(user_id, include_done=False, limit=200):
     out = []
     for r in rows:
         c = db.get_clip(r["clip_id"], user_id)
-        if not c or not c.get("file") or gambling.why(c):
+        if not c or gambling.why(c):
             continue
         plats = {}
         for key, label, url in PLATFORMS:
@@ -54,6 +54,10 @@ def items(user_id, include_done=False, limit=200):
             plats[key] = {"label": label, "upload_url": url, "state": (s["status"] if s else "todo"),
                           "url": s["url"] if s else None, "at": s["created"] if s else None}
         to_submit = campaigns.waiting_for_clip(user_id, c["id"])
+        if not c.get("file"):              # its video left the Mac: nothing to post by hand, but it may still have to be submitted
+            plats = {k: p for k, p in plats.items() if p["state"] != "todo"}
+            if not to_submit:
+                continue
         todo = any(p["state"] == "todo" for p in plats.values()) or bool(to_submit)
         if not todo and not include_done:
             continue
@@ -61,7 +65,7 @@ def items(user_id, include_done=False, limit=200):
         out.append({"clip_id": c["id"], "title": c["title"], "has_thumb": bool(c.get("thumb")),
                     "youtube_url": r["yt_url"], "youtube_at": r["yt_at"], "on_youtube": not r.get("off_yt"), "caption": main, "tags": tags,
                     "caption_full": full, "platforms": plats, "todo": todo, "to_submit": to_submit,
-                    "download": f"/media/clip/{c['id']}?dl=1"})
+                    "download": f"/media/clip/{c['id']}?dl=1" if c.get("file") else None})
     return out
 
 
