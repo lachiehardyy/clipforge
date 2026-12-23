@@ -51,10 +51,12 @@ def test_both_posts_are_corrected_and_made_again_once(client, monkeypatch):
 
 def test_the_new_hooks_pass_our_own_check():
     for fix in fixposts.FIXES:
-        text = " ".join(w for w, *_ in fix.get("words") or []) or "Clix, are you an idiot? Why would you give me the knight?"
+        text = " ".join(w for w, *_ in fix.get("words") or []) or (
+            "when they send me links and it's not funny, bro, I can't fake a laugh" if fix.get("everywhere") else
+            "Clix, are you an idiot? Why would you give me the knight?")
         for line in (fix["hook"], fix["caption"], fix["post_title"]):
-            line = re.sub(r"[A-Z]\w+", lambda m: m[0] if m[0] in ("Lacy", "Clix", "Speed", "Jamal", "Japan") else m[0].lower(), line)
-            assert captions._hook_problem(line, text, "Lacy Clix Speed Jamal Japan") == ""
+            line = re.sub(r"[A-Z]\w+", lambda m: m[0] if m[0] in ("Lacy", "Clix", "Speed", "Jamal", "Japan", "Jason") else m[0].lower(), line)
+            assert captions._hook_problem(line, text, "Lacy Clix Speed Jamal Japan Jason") == ""
     ws = fixposts.FIXES[0]["words"]
     assert all(x[1] <= y[1] and x[2] > x[1] for x, y in zip(ws, ws[1:]))
 
@@ -109,3 +111,34 @@ def test_the_speed_repost_no_longer_asks_youtube(monkeypatch):
     assert postplan._redo_blocker(r, {"status": "ready", "version": 4}, 1, {}, 200.0) == "Making the fixed version…"
     other = {**r, "replaces_url": "https://youtube.com/shorts/H3UcCmMBgEc"}
     assert postplan._redo_blocker(other, {"status": "ready", "version": 5}, 1, {}, 200.0) == postplan.WAIT_DELETE
+
+
+def test_the_jason_clip_goes_everywhere_again_with_clean_words(client, monkeypatch):
+    import bufferpost
+    import censor
+    import time
+    uid, (a,) = _setup(client, n=1)
+    monkeypatch.setattr(pipeline, "submit", lambda fn, c, **k: None)
+    _posted(uid, a, "8KJHUgCFSgI", [("ban", 10.0), ("that", 10.3), ("nigga", 10.6)], 9.0, 35.0)
+    now = time.time()
+    db.x("UPDATE publishes SET created=?, mode='auto', opts=? WHERE clip_id=?", (now - 600, json.dumps({"yt_privacy": "public"}), a))
+    tt = db.x("INSERT INTO publishes(clip_id, user_id, platform, status, stage, created, mode) VALUES(?,?,'tiktok','processing','buffer',?,'auto_tt')",
+              (a, uid, now - 500))
+    k = db.x("INSERT INTO campaigns(user_id, name, active, joined, created) VALUES(?,'Jason',1,1,?)", (uid, now))
+    sub = db.x("INSERT INTO submissions(user_id, campaign_id, clip_id, platform, post_url, status, created) VALUES(?,?,?,'youtube','https://x/old','submitted',?)",
+               (uid, k, a, now))
+    db.update("clips", a, uncensored=1)
+    assert fixposts.sweep() == []                        # its older text is starred out first
+    db.update("clips", a, uncensored=None)
+    assert fixposts.sweep() == [a]
+    c = db.get_clip(a)
+    assert "Jason" in c["title"] and not censor.found(c["title"], c["cards"], c["cap"]) and "ban that" not in c["cap"].lower()
+    assert db.q("SELECT status FROM publishes WHERE id=?", (tt,), one=True)["status"] == "removed"
+    assert db.q("SELECT clip_id, status FROM submissions WHERE id=?", (sub,), one=True) == {"clip_id": None, "status": "submitted"}
+    db.update("clips", a, status="ready", version=3)
+    ids = lambda: [x["id"] for x in bufferpost.candidates(uid, {"since": now - 3600}, now)]
+    assert a not in ids()                                # the deleted post isn't sent to TikTok, only the new one
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, url, created, mode, opts) VALUES(?,?,'youtube','done','https://youtube.com/shorts/new','%s','scheduled',?)" % now,
+         (a, uid, json.dumps({"yt_privacy": "public"})))
+    assert ids() == [a] and fixposts.sweep() == []
+    db.x("DELETE FROM publishes WHERE clip_id=?", (a,))

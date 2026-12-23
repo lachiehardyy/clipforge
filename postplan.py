@@ -331,7 +331,7 @@ def due(user_id, st, now):
     hours = _in_hours(st, now)
     for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=?", (user_id, now)):
         c = db.get_clip(r["clip_id"], user_id)
-        if (hours or r.get("manual")) and c and c.get("status") == "ready" \
+        if (hours or r.get("manual")) and c and c.get("status") == "ready" and c.get("uncensored") != 1 \
                 and gambling.state(c, st)[0] == "ok" \
                 and not (r.get("replaces_url") and _redo_blocker(r, c, user_id, st, now)):
             return True

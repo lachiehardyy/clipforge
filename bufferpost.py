@@ -393,11 +393,13 @@ def candidates(user_id, conn, now=None):
     now = now or time.time()
     out = []
     marks = ",".join("?" * len(SOURCES))
+    waits = [r["u"] for r in db.q("SELECT replaces_url AS u FROM scheduled_posts WHERE replaces_url IS NOT NULL")]
+    gone = ",".join("?" * len(waits))          # posts that are being replaced: only the new one goes to TikTok
     # a sign-in problem posted nothing, so those clips are tried again once it's solved
     for r in db.q(f"SELECT y.clip_id, y.opts FROM publishes y WHERE y.user_id=? AND y.platform='youtube' AND y.status='done' "
-                  f"AND y.mode IN ({marks}) AND y.created>=? AND NOT EXISTS (SELECT 1 FROM publishes t WHERE "
-                  "t.clip_id=y.clip_id AND t.platform='tiktok' AND NOT (t.status='error' AND COALESCE(t.stage,'')='signin')) "
-                  "ORDER BY y.created", (user_id, *SOURCES, max(now - BACK, float(conn.get("since") or now)))):
+                  f"AND y.mode IN ({marks}) AND y.created>=? AND COALESCE(y.url,'') NOT IN ({gone}) AND NOT EXISTS (SELECT 1 FROM publishes t WHERE "
+                  "t.clip_id=y.clip_id AND t.platform='tiktok' AND t.status<>'removed' AND NOT (t.status='error' AND COALESCE(t.stage,'')='signin')) "
+                  "ORDER BY y.created", (user_id, *SOURCES, max(now - BACK, float(conn.get("since") or now)), *waits)):
         if any(c["id"] == r["clip_id"] for c in out) or json.loads(r["opts"] or "{}").get("yt_privacy") != "public":
             continue
         c = db.get_clip(r["clip_id"], user_id)

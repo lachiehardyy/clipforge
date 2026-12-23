@@ -9,6 +9,9 @@ rendered straight away and takes the old post's place once the old post has been
 It runs once per clip: afterwards the clip has a repost in the plan. (Signing in to Claude then rewrote both hooks once
 more, because the hook refresh didn't skip corrected clips. "rewritten" is that line: a repost still waiting with it gets
 its corrected hook back.)
+
+On 23 December a Jason clip went up with a slur in its hook and title. Lachie deleted it on YouTube and on TikTok and asked
+for it again with other words. "everywhere": it goes to TikTok again too, and is submitted to its campaign again.
 """
 import json
 import traceback
@@ -17,7 +20,7 @@ import db
 
 # old posts Lachie has said they deleted (22 December 2026; the public page is gone too). ClipForge's own check kept
 # answering that this one still exists, so it isn't asked again (postplan._redo_blocker).
-DELETED = ("dde4hW4FVd8",)
+DELETED = ("dde4hW4FVd8", "8KJHUgCFSgI")
 
 FIXES = [
     {"video": "dde4hW4FVd8",
@@ -58,6 +61,14 @@ FIXES = [
      "summary": "Lacy can't believe Clix gave up a knight in their chess game.",
      "people": ["Lacy", "Clix"],
      "swap": {"night": "knight"}},
+    {"video": "8KJHUgCFSgI",
+     "everywhere": True,
+     "hook": "Jason Can't Fake A Laugh At Your Links 😭",
+     "caption": "Jason said he can't fake a laugh when your link isn't funny 😭",
+     "post_title": "Jason Got Honest About The Links People Send Him 😭",
+     "summary": "Jason says he can't fake a laugh when people send him links that aren't funny, so he skips them.",
+     "people": ["Jason"],
+     "swap": {}},
 ]
 
 
@@ -97,7 +108,7 @@ def _fix(c, fix):
     import postplan
     import publishing
     uid = c["uid"]
-    if c["status"] in ("queued", "rendering") or publishing.mode(db.get_settings(uid)) == "full_manual" \
+    if c["status"] in ("queued", "rendering") or c.get("uncensored") == 1 or publishing.mode(db.get_settings(uid)) == "full_manual" \
             or not db.get_connection(uid, "youtube"):
         return False             # not now: tried again in a minute
     text = _right_words(c, fix)
@@ -111,13 +122,19 @@ def _fix(c, fix):
     # mine: the hook was written for this clip, so nothing rewrites it; auto_keep: not deleted after 2 hours
     db.update("clips", c["id"], transcript=text, title=fix["hook"], cap=json.dumps(cap), cards=json.dumps(cards),
               autocheck=None, mine=1, auto_keep=1)
-    return bool(postplan.redo(uid, [c["id"]])["redo"])
+    again = bool(postplan.redo(uid, [c["id"]])["redo"])
+    if again and fix.get("everywhere"):
+        # the old TikTok post and the old submission are of a post that's gone: neither may hold back the new one
+        db.x("UPDATE publishes SET status='removed', message='You deleted this post on TikTok.' WHERE clip_id=? AND platform='tiktok'",
+             (c["id"],))
+        db.x("UPDATE submissions SET clip_id=NULL WHERE clip_id=?", (c["id"],))
+    return again
 
 
 def _to_do(c, fix):
     r = db.q("SELECT status FROM scheduled_posts WHERE clip_id=? AND replaces_url IS NOT NULL ORDER BY id DESC LIMIT 1",
              (c["id"],), one=True)
-    return not r or (r["status"] == "waiting" and c["title"] == fix["rewritten"])
+    return not r or (r["status"] == "waiting" and c["title"] == fix.get("rewritten"))
 
 
 def sweep():
