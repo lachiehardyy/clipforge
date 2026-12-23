@@ -218,6 +218,28 @@ def test_sign_in_problem_stops_and_recovers(client, buf):
     assert _tt(cid)[0]["status"] == "processing" and len(buf.posts) == 1
 
 
+def test_blocked_by_tiktok_pauses_keeps_the_clip_and_sends_it_later(client, buf):
+    uid = me(client)
+    _connect(client, uid)
+    cid = _on_youtube(uid)
+    now = time.time()
+    bufferpost.sweep(now)
+    buf.state = {"status": "error", "error": {"message": "TikTok is not allowing this post to publish due to the TikTok "
+                                                         "account being banned."}}
+    bufferpost.sweep(now + 60)
+    assert _tt(cid)[0]["status"] == "error" and "TikTok isn't letting" in client.get("/api/tiktok-buffer").json()["problem"]
+    assert bufferpost.waiting(uid, cid)                      # so its video stays
+    bufferpost.sweep(now + 3 * 3600)
+    assert len(buf.posts) == 1                               # paused, not hammered
+    bufferpost.sweep(now + 7 * 3600)
+    assert len(buf.posts) == 2 and client.get("/api/tiktok-buffer").json()["problem"]     # not over until TikTok takes one
+    buf.state = {"status": "sent", "externalLink": "https://www.tiktok.com/@v/video/9"}
+    bufferpost.sweep(now + 7 * 3600 + 120)
+    assert _tt(cid)[0]["status"] == "done" and client.get("/api/tiktok-buffer").json()["problem"] is None
+    told = db.q("SELECT 1 FROM notifications WHERE user_id=? AND text LIKE 'TikTok posting has stopped%'", (uid,))
+    assert len(told) == 1
+
+
 def test_failures(client, buf):
     uid = me(client)
     _connect(client, uid)

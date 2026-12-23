@@ -51,6 +51,10 @@ BACK = 24 * 3600                  # a YouTube post older than this isn't sent on
 LINK_WAIT = 15 * 60               # it's up, but TikTok's link can take a little longer
 GIVE_UP = 3 * 3600
 PROBLEM_RETRY = 3600              # after a sign-in problem, look again this often
+BLOCK_RETRY = 6 * 3600            # after TikTok blocked the account from posting, try one clip again this often
+BLOCKED = re.compile(r"account being banned|banned from posting|banned from making", re.I)
+BLOCK_MSG = ("TikTok isn't letting this account make new posts right now. Open the TikTok app and look in your Inbox for a "
+             "notice about it. ClipForge tries one clip again every 6 hours.")
 # Lachie's TikTok hashtags, in Lachie's order (2026-12-22). A campaign's own come first; these fill the places left.
 TIKTOK_TAGS = ("#explore", "#fyp", "#foryoupage", "#trending", "#foryou", "#capcut", "#viral")
 SHORTS_TAGS = ("#shorts", "#ytshorts", "#youtubeshorts", "#short")
@@ -284,7 +288,7 @@ def connect(user_id, key, channel=None):
     return {"connected": name}
 
 
-def _problem(user_id, msg):
+def _problem(user_id, msg, blocked=False):
     """Only you can fix this one: say it once in ClipForge, and show it on the Publishing page until it's solved."""
     c = connection(user_id)
     if not c:
@@ -292,7 +296,7 @@ def _problem(user_id, msg):
     if not c.get("problem"):
         db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
              (user_id, f"TikTok posting has stopped. {msg}", "#/connections", time.time()))
-    _save_extra(user_id, problem=msg, problem_at=time.time())
+    _save_extra(user_id, problem=msg, problem_at=time.time(), blocked=blocked)
 
 
 def auto_on(st):
@@ -333,7 +337,7 @@ def run(pub_id, user_id, path, opts, note):
         db.update("publishes", pub_id, stage="signin")        # nothing went up
         _problem(user_id, str(e))
         raise
-    if c.get("problem"):
+    if c.get("problem") and not c.get("blocked"):           # a block is only over once TikTok has taken a post (check)
         _save_extra(user_id, problem=None, problem_at=None)
     now = time.time()
     db.update("publishes", pub_id, status="processing", stage=STAGE, updated=now, next_try=now + 30,
@@ -366,10 +370,15 @@ def check(job, now=None):
     if p.get("status") == "sent" and (url or now - (sent or asked) >= LINK_WAIT):
         db.update("publishes", job["id"], status="done", stage="done", url=url, next_try=None, updated=now,
                   message="Posted to TikTok")
+        if c and c.get("blocked"):
+            _save_extra(job["user_id"], problem=None, problem_at=None, blocked=False)
         publishing.finished(job["id"], when=sent)
     elif p.get("status") == "error":
         why = (p.get("error") or {}).get("message") or "no reason given"
-        db.update("publishes", job["id"], status="error", next_try=None, updated=now,
+        block = bool(BLOCKED.search(why))      # nothing went up: like a sign-in problem, the clip is sent again later
+        if block:
+            _problem(job["user_id"], BLOCK_MSG, blocked=True)
+        db.update("publishes", job["id"], status="error", stage="signin" if block else job["stage"], next_try=None, updated=now,
                   message=f"TikTok didn't take it: {why[:300]}")
         publishing.finished(job["id"])
     elif now - asked >= GIVE_UP:
@@ -395,7 +404,7 @@ def candidates(user_id, conn, now=None):
     marks = ",".join("?" * len(SOURCES))
     waits = [r["u"] for r in db.q("SELECT replaces_url AS u FROM scheduled_posts WHERE replaces_url IS NOT NULL")]
     gone = ",".join("?" * len(waits))          # posts that are being replaced: only the new one goes to TikTok
-    # a sign-in problem posted nothing, so those clips are tried again once it's solved
+    # a sign-in problem or a block posted nothing, so those clips are tried again once it's solved
     for r in db.q(f"SELECT y.clip_id, y.opts FROM publishes y WHERE y.user_id=? AND y.platform='youtube' AND y.status='done' "
                   f"AND y.mode IN ({marks}) AND y.created>=? AND COALESCE(y.url,'') NOT IN ({gone}) AND NOT EXISTS (SELECT 1 FROM publishes t WHERE "
                   "t.clip_id=y.clip_id AND t.platform='tiktok' AND t.status<>'removed' AND NOT (t.status='error' AND COALESCE(t.stage,'')='signin')) "
@@ -447,7 +456,7 @@ def sweep(now=None):
             st = db.get_settings(uid)
             if not c or not auto_on(st) or publishing.mode(st) == "full_manual":
                 continue
-            if c.get("problem") and now - float(c.get("problem_at") or 0) < PROBLEM_RETRY:
+            if c.get("problem") and now - float(c.get("problem_at") or 0) < (BLOCK_RETRY if c.get("blocked") else PROBLEM_RETRY):
                 continue
             times = _sent_on(uid, now)
             if len(times) >= MAX_DAY:
