@@ -22,6 +22,7 @@ import db
 import publish
 
 MODES = ("manual_review", "campaign_auto", "full_manual")
+UPDATING = "ClipForge is restarting into a new version. Try again in a minute."
 ACTIVE = ("queued", "uploading", "processing", "retrying", "done")
 AUTO_MODES = ("auto", "auto_top", "auto_tt", "scheduled")     # posts ClipForge makes by itself
 MIN_AUTO_OUTCOMES = 30
@@ -51,7 +52,10 @@ def safe_opts(body):
 def start(user_id, clip, platform, body, how="manual"):
     """Create the job and start it. -> job id. Raises ValueError for a duplicate unless body['repost'] is set, and for
     a clip with gambling in it (gambling.py), whoever asks."""
+    import autoupdate
     import gambling
+    if autoupdate.installing():
+        raise ValueError(UPDATING)
     no = gambling.refusal(clip)
     if no:
         raise ValueError(no)
@@ -125,6 +129,9 @@ def retry_sweep(now=None):
 def retry_now(job):
     if job["status"] not in ("error", "retrying"):
         raise ValueError("Only a failed or waiting job can be retried.")
+    import autoupdate
+    if autoupdate.installing():
+        raise ValueError(UPDATING)
     clip = db.get_clip(job["clip_id"])
     if not clip or clip["status"] != "ready":
         raise ValueError("The clip isn't ready.")

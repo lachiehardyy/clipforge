@@ -859,6 +859,12 @@ def tick():
     except Exception:
         traceback.print_exc()
     try:
+        import autoupdate
+        if autoupdate.sweep():
+            return           # restarting into a new version in a few seconds: start nothing
+    except Exception:
+        traceback.print_exc()
+    try:
         import fixposts
         fixposts.sweep()         # two posts that went up with wrong words are made again, once
     except Exception:

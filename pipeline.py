@@ -160,6 +160,34 @@ def submit(fn, *args, prio=1):
     return True
 
 
+_doing = {}                     # what each worker is on right now
+_held = []                      # recordings put aside until a waiting update is installed (autoupdate.py)
+
+
+def busy():
+    return bool(_doing)
+
+
+def _hold_back(job):
+    """Put a recording aside while an update waits for the running work to finish. Moments caught live (prio 0) go on."""
+    import autoupdate
+    if job[2] is not run_project or job[0] == 0:
+        return False
+    with _active_lock:
+        if not autoupdate.holding():
+            return False
+        _held.append(job)
+    return True
+
+
+def start_held():
+    """No update is waiting any more: the recordings put aside go back in line, in their old order."""
+    with _active_lock:
+        back, _held[:] = _held[:], []
+    for job in back:
+        _q.put(job)
+
+
 def _next_urgent():
     """The next prio 0 job (a moment caught live, a render something waits for), leaving everything else in line."""
     q = _q
@@ -175,13 +203,19 @@ def _worker(urgent=False):
     worker busy. Speech-to-text and rendering are still shared (orchestrator.Limits), so the Mac does no more at once."""
     import claudeplan
     while True:
-        _p, _n, fn, args = _next_urgent() if urgent else _q.get()
+        job = _next_urgent() if urgent else _q.get()
+        if _hold_back(job):
+            _q.task_done()
+            continue
+        _p, _n, fn, args = job
+        _doing[threading.get_ident()] = fn.__name__
         claudeplan.urgent(False)
         try:
             fn(*args)
         except Exception:
             traceback.print_exc()
         finally:
+            _doing.pop(threading.get_ident(), None)
             _q.task_done()
 
 

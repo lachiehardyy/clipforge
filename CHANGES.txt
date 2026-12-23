@@ -1,3 +1,9 @@
+2026-12-23 10 - ClipForge installs new versions by itself.
+- No more pressing Update now. ClipForge waits for a quiet moment: no clip being posted, no recording being worked on, and nothing changed by you for 10 minutes. Then it restarts into the new version, which takes about 30 seconds.
+- Versions that come out close together are installed in one go, and there are at least 2 hours between two updates, so restarts no longer cut off long work again and again.
+- If a new version doesn't start, ClipForge puts the version before it back and skips the broken one.
+- You can switch this off in Settings > Updates & app. Update now still works when you want a version sooner.
+
 2026-12-23 07 - A clip's video leaves your Mac as soon as it's posted.
 - Once a clip is up everywhere it goes (YouTube, and TikTok through Buffer), its video is deleted from the Mac within a minute. It used to stay 1 to 2 hours, or a week for clips you scheduled. The posts themselves are never touched, and the title, picture, links and results stay.
 - A clip keeps its video while a copy is still to go up or is being tried again, and for a day when a copy failed. "Keep in ClipForge" keeps it for a week.

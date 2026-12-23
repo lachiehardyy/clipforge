@@ -16,7 +16,8 @@ consider() {
   if [ "$v" -gt "$BESTV" ]; then BEST="$1"; BESTV="$v"; SRC="$2"; fi
 }
 for z in Update/*.zip; do consider "$z" drop; done
-for z in "$HOME"/Downloads/ClipForge*.zip; do consider "$z" downloads; done
+# (an update ClipForge installs by itself never asks anything, so it leaves Downloads alone)
+[ -n "$CLIPFORGE_AUTO" ] || for z in "$HOME"/Downloads/ClipForge*.zip; do consider "$z" downloads; done
 [ -n "$BEST" ] || exit 0
 
 if [ "$SRC" = downloads ]; then

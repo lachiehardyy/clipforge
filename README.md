@@ -22,7 +22,9 @@ You create your account on the first screen. It is stored only on your computer.
 
 ## Updating ClipForge
 
-When a new version is ready, a banner appears at the top of ClipForge. Click **Update now**: it downloads the update, restarts itself and reloads in about 30 seconds. Your account, videos, clips and connected accounts live in the `data` folder and are never touched.
+ClipForge installs new versions by itself. It waits for a quiet moment: no clip being posted, no recording being worked on, and nothing changed by you for 10 minutes. If a new version doesn't start, it puts the old one back. You can switch this off in **Settings → Updates & app**.
+
+To get a new version sooner, click **Update now** in the banner at the top of ClipForge: it downloads the update, restarts itself and reloads in about 30 seconds. Your account, videos, clips and connected accounts live in the `data` folder and are never touched.
 
 Updates come from a GitHub repository. Set it once in **Settings → Updates** (for example `your-name/clipforge`). If the repository is private, add a read-only access token there too.
 
