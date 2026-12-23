@@ -305,3 +305,26 @@ def test_caption_fits_tiktok():
     assert bufferpost.fit_caption("Hi #a #b") == "Hi #a #b"
     long = bufferpost.fit_caption("word " * 900 + "#a #b")
     assert len(long) <= 2200 and long.endswith("#a #b")
+
+
+def test_the_size_limit_leaves_what_tiktok_still_needs(client, buf, monkeypatch):
+    import storage
+    uid = me(client)
+    _connect(client, uid)
+    waits, gone, let_go = _on_youtube(uid), _on_youtube(uid), _on_youtube(uid)
+    done = _on_youtube(uid)
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, updated) VALUES(?,?,?,?,?,?)",
+         (done, uid, "tiktok", "done", time.time(), time.time()))
+    for c, why in ((gone, "posted"), (let_go, "let_go")):
+        db.update("clips", c, file=None, cleared=time.time(), cleared_why=why, let_go=time.time() if why == "let_go" else None)
+    monkeypatch.setattr(storage, "settings", lambda: {**storage.DEFAULTS, "storage_cap_gb": "0.000000001"})
+    monkeypatch.setattr(storage, "_busy", lambda: False)
+    storage.tidy()
+    assert db.get_clip(waits)["file"] and not db.get_clip(done)["file"]
+    # one that lost its video before TikTok had it is made again, once
+    made = []
+    monkeypatch.setattr(pipeline, "submit", lambda fn, cid, prio=5: made.append(cid))
+    conn = bufferpost.connection(uid)
+    bufferpost._remake_lost(uid, conn, time.time())
+    bufferpost._remake_lost(uid, conn, time.time())
+    assert made == [gone] and db.get_clip(gone)["status"] == "queued"
