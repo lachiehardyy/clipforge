@@ -1,3 +1,6 @@
+2026-12-23 14 - Scheduled and corrected clips no longer miss their posting time.
+- Their picture is now checked for gambling up to an hour before their time. The check used to start only when no other clip had posted for 15 minutes, so automatic clips kept going up first.
+
 2026-12-23 13 - Clips waiting for TikTok keep their video when ClipForge is full.
 - When ClipForge went over its size limit, it also deleted videos that TikTok hadn't taken yet, so those clips could never go to TikTok. They now stay until TikTok has them, for a day at most.
 - Clips from the last day that lost their video this way are made again by themselves.
