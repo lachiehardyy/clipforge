@@ -497,6 +497,7 @@ def _produce(run, items, setp, T, base_idx=0):
     if not base_idx:
         db.x("DELETE FROM clips WHERE project_id=?", (pid,))
     ids = pipeline._create_clips(pid, picks, opts, base_idx)     # links each clip to its moment; drops any under the bar
+    pipeline.looked(pid)            # closed from here on, the clips picked are still made at the next start
     if not ids:
         return
     produce_clips(run, ids, setp, 0.64, 0.34)
@@ -555,10 +556,12 @@ def refind_stream(pid, new_opts, setp, cancel):
     try:
         items = _decide(run, r0, r1, setp, T, exclude=have)
     except RuntimeError as e:
+        pipeline.looked(pid)
         setp("done", 1.0, str(e))
         return 0
     n0 = len(db.clips_for(pid))
     _produce(run, items, setp, T, base_idx=n0)
+    pipeline.looked(pid)
     run.set_stage("done")
     n = len(db.clips_for(pid)) - n0
     setp("done", 1.0, f"{n} new clips added" if n else "No new clips cleared the quality bar.")

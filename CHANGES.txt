@@ -1,3 +1,6 @@
+2026-12-23 01 - The second look at Sydeon's and QuarterJade's streams gets finished.
+- After last night's updates, ClipForge had to stop looking for more clips in those two streams each time it restarted, and then gave up. It now starts again after a restart until it has picked the clips.
+
 2026-12-22 26 - Clips Claude submits to Content Rewards now show as submitted, with a phone alert.
 - After Content Rewards shows "Clip submitted", Claude leaves a small note in ClipForge's data folder. ClipForge checks for notes every minute, marks that clip submitted and sends the "Submitted to Content Rewards ✅" alert.
 - A note only counts when its post link matches the clip's own post link, so it can't mark the wrong clip. Notes that don't match are kept in a "not matched" folder.
