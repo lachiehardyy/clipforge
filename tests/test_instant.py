@@ -92,7 +92,7 @@ def test_everything_else_waits(client, what):
                 db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode) VALUES(?,?,?,?,?,?)",
                      (x, uid, "youtube", "done", time.time(), "auto_top"))
         if what == "most a day":
-            client.put("/api/settings", json={"top_daily_max": "5"})
+            client.put("/api/settings", json={"daily_posts": "5"})
     autopost.sweep()
     assert not _posts(cid) and not db.get_clip(cid)["instant"]
 

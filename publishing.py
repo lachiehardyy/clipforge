@@ -218,11 +218,14 @@ def auto_candidates(user_id, st=None, now=None):
 
 
 # ---------------------------------------------------------------- daily schedule for automatic posts
-# ClipForge aims for `daily_posts` clips a day (default 8), spread evenly between `post_from` and `post_until`
+# `daily_posts` ("Videos to post a day" on the Publishing page) is the one limit for everything ClipForge posts by itself:
+# top clips (autopost.py), scheduled and approved clips (postplan.py) and Campaign automation together. A clip that goes to
+# YouTube and TikTok counts once. What you post by hand isn't held back.
+# Campaign automation aims for that many clips a day (default 10), spread evenly between `post_from` and `post_until`
 # (your Mac's local time, default 9:00 to 22:00). One clip goes out per time slot, to every platform it is allowed on.
 # If there aren't enough clips that pass every check, it posts fewer: it never lowers the bar to hit the number.
 
-DEFAULT_DAILY = 8
+DEFAULT_DAILY, MAX_DAILY = 10, 50
 DEFAULT_FROM, DEFAULT_UNTIL = 9, 22
 MIN_GAP = 15 * 60          # never two automatic posts closer than 15 minutes, even when catching up
 
@@ -236,9 +239,8 @@ def _int(st, key, default, lo, hi):
 
 
 def daily_target(st):
-    if st.get("daily_posts"):
-        return _int(st, "daily_posts", DEFAULT_DAILY, 1, 24)
-    return DEFAULT_DAILY
+    """The most clips ClipForge posts by itself in a day, all kinds together."""
+    return _int(st, "daily_posts", DEFAULT_DAILY, 1, MAX_DAILY)
 
 
 def window(st):
@@ -270,8 +272,9 @@ def slots(st, now=None):
 
 def _auto_jobs_today(user_id, now=None):
     now = now or time.time()
-    # clips you scheduled yourself use up the same daily times, so the two never post on top of each other
-    return db.q("SELECT clip_id, MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto','scheduled') AND created>=? "
+    # every kind of automatic post uses up the same day's number, so they never add up to more than you asked for
+    return db.q("SELECT clip_id, MIN(created) AS t0, MAX(created) AS t, MIN(status='error') AS failed FROM publishes "
+                "WHERE user_id=? AND mode IN ('auto','auto_top','scheduled') AND created>=? "
                 "GROUP BY clip_id", (user_id, _midnight(now)))
 
 
@@ -280,13 +283,30 @@ def posted_today(user_id, now=None):
     return len(_auto_jobs_today(user_id, now))
 
 
+def times_today(user_id, now=None):
+    return [j["t0"] for j in _auto_jobs_today(user_id, now)]
+
+
+def daily_state(user_id, st=None, now=None):
+    """For "Videos to post a day" on the Publishing page. A failed post uses up one of the day's posts (so a broken
+    connection isn't tried with clip after clip), but isn't counted as posted. fits: how many your posting times can hold
+    [today, the shortest day, the longest day], or None when posting times are off."""
+    import posttimes
+    st = st or db.get_settings(user_id)
+    now = now or time.time()
+    jobs = _auto_jobs_today(user_id, now)
+    failed = sum(1 for j in jobs if j["failed"])
+    return {"per_day": daily_target(st), "max": MAX_DAILY, "posted": len(jobs) - failed, "failed": failed,
+            "fits": posttimes.fits(st, now) if posttimes.on(st) else None}
+
+
 def schedule_state(user_id, st=None, now=None):
     """Where today's plan stands, in plain words, for the Publishing page."""
     st = st or db.get_settings(user_id)
     now = now or time.time()
     import posttimes
     sl = slots(st, now)
-    target = len(sl)                     # your posting times can hold fewer than daily_posts
+    target = min(daily_target(st), len(sl))      # your posting times can hold fewer than daily_posts
     first = posttimes.clock(posttimes.next_start(st, _midnight(now) + 86400 - 1)) if posttimes.on(st) else f"{window(st)[0]}:00"
     done = posted_today(user_id, now)
     due = sum(1 for t in sl if t <= now)
@@ -298,8 +318,8 @@ def schedule_state(user_id, st=None, now=None):
     if mode(st) != "campaign_auto":
         note = "Campaign automation is off, so nothing is posted automatically."
     elif not gates_ok:
-        note = ("Automatic posting is waiting on the checks marked ✗ above, so nothing will be posted yet. "
-                "Until they all pass, ClipForge posts 0 a day, not your target.")
+        note = ("Campaign automation is waiting on the checks marked ✗ above, so it posts nothing until they all pass. "
+                "Top clips and scheduled clips still go up.")
     elif done >= target:
         note = f"Today's target is reached ({done} of {target}). The next posts go out from {first}{'' if posttimes.on(st) else ' tomorrow'}."
     elif ready == 0:
@@ -324,6 +344,7 @@ def auto_sweep(notify=None, now=None):
     allowed on. Uses your privacy defaults (private / only me unless you chose otherwise). The phone alert goes out
     when each upload finishes (alerts.auto_post_result)."""
     import guidelines
+    import postplan
     import posttimes
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
@@ -333,7 +354,7 @@ def auto_sweep(notify=None, now=None):
         jobs = _auto_jobs_today(u["id"], now)
         done = len(jobs)
         due = sum(1 for t in slots(st, now) if t <= now)
-        if done >= min(due, daily_target(st)):
+        if done >= min(due, daily_target(st) - postplan.reserved_today(u["id"], st, now)):
             continue
         if jobs and now - max(j["t"] for j in jobs) < MIN_GAP:
             continue

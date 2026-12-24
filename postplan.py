@@ -2,7 +2,7 @@
 
 In the Review Queue (or Clip Opportunities) you tick a handful of clips and press "Schedule to YouTube Shorts".
 Each one gets its own posting time from the same daily plan as Campaign automation (Settings: post_from,
-post_until and daily_posts, shown on the Publishing page): that many evenly spaced times a day between those hours,
+post_until and daily_posts, shown on the Publishing page): at most that many evenly spaced times a day between those hours,
 your Mac's local time. Picked clips take the earliest free times from now on; when today's times run out, the rest
 go to tomorrow's, and so on.
 
@@ -54,11 +54,30 @@ def _taken(user_id):
                                   (user_id,))]
 
 
-def _free(st, taken, now, n):
+def reserved_today(user_id, st, now):
+    """How many of today's posts are kept for clips scheduled for today. Redos aren't counted: they can wait for days."""
+    import publishing
+    if publishing.mode(st) == "full_manual":
+        return 0
+    return db.q("SELECT COUNT(*) AS n FROM scheduled_posts WHERE user_id=? AND status='waiting' AND replaces_url IS NULL AND at<?",
+                (user_id, publishing._midnight(now) + 86400), one=True)["n"]
+
+
+def _full_today(user_id, st, now):
+    """Are today's posts used up (publishing.daily_target)? Times you set by hand and Post now still go up."""
+    import publishing
+    return publishing.posted_today(user_id, now) >= publishing.daily_target(st)
+
+
+def _free(user_id, st, taken, now, n):
     """The next n posting times that nobody has yet."""
+    import publishing
     out = []
+    today = publishing.daily_target(st) - publishing.posted_today(user_id, now) - reserved_today(user_id, st, now)
     for d in range(DAYS):
         for t in _day_slots(st, d, now):
+            if d == 0 and len(out) >= today:
+                break
             if t < now + LEAD or any(abs(t - x) < 60 for x in taken + out):
                 continue
             out.append(t)
@@ -103,7 +122,7 @@ def plan(user_id, clip_ids, now=None):
             skipped.append({"clip_id": cid, "title": (c or {}).get("title") or f"Clip {cid}", "why": why})
         else:
             ok.append(c)
-    times = _free(st, _taken(user_id), now, len(ok))
+    times = _free(user_id, st, _taken(user_id), now, len(ok))
     out = [{"clip_id": c["id"], "title": c["title"], "score": c.get("score"), "at": t} for c, t in zip(ok, times)]
     for c in ok[len(times):]:
         skipped.append({"clip_id": c["id"], "title": c["title"], "why": f"no free posting time in the next {DAYS} days"})
@@ -204,7 +223,7 @@ def redo(user_id, clip_ids, privacy="public", now=None):
         db.update("clips", c["id"], status="queued")
         pipeline.submit(pipeline.render_clip_row, c["id"], prio=0)      # a post is waiting for it
         done.append({"clip_id": c["id"], "title": c["title"], "old": old, "version": (c.get("version") or 0) + 1})
-    times = _free(st, _taken(user_id), now, len(done))
+    times = _free(user_id, st, _taken(user_id), now, len(done))
     for row, t in zip(done, times):
         db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created, replaces_url, min_version) "
              "VALUES(?,?,?,?,?,?,?,?,?)", (user_id, row["clip_id"], "youtube", t, privacy, "waiting", now, row["old"],
@@ -330,7 +349,7 @@ def due(user_id, st, now):
     import publishing
     if publishing.mode(st) == "full_manual":
         return False
-    hours = _in_hours(st, now)
+    hours = _in_hours(st, now) and not _full_today(user_id, st, now)
     for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=?", (user_id, now)):
         c = db.get_clip(r["clip_id"], user_id)
         if (hours or r.get("manual")) and c and c.get("status") == "ready" and c.get("uncensored") not in (1, 3) \
@@ -385,11 +404,11 @@ def sweep(now=None):
             continue
         if now - _last_auto_post(uid) < MIN_GAP:
             continue
-        hours = _in_hours(st, now)
+        hours = _in_hours(st, now) and not _full_today(uid, st, now)
         for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=? ORDER BY at, id",
                       (uid, now)):
             if not hours and not r.get("manual"):
-                continue                     # times you set by hand go up outside your posting hours too
+                continue                     # times you set by hand go up outside your posting hours, and past the day's number
             c = db.get_clip(r["clip_id"], uid)
             no = guidelines.refusal(c)
             if no:
@@ -447,7 +466,7 @@ def retime(user_id, st, now):
                             "AND replaces_url IS NULL ORDER BY at, id", (user_id,)) if not posttimes.inside(st, r["at"])]
     if not rows:
         return
-    for r, t in zip(rows, _free(st, _taken(user_id), now, len(rows))):
+    for r, t in zip(rows, _free(user_id, st, _taken(user_id), now, len(rows))):
         db.update("scheduled_posts", r["id"], at=t)
 
 
@@ -459,7 +478,7 @@ def left_today(user_id, now=None):
     return (r or {}).get("n") or 0
 
 
-def _why_waiting(r, now, hours, gap_left, st):
+def _why_waiting(r, now, hours, gap_left, st, full=False):
     """For a clip whose time has come but that hasn't gone up yet: why, in plain words."""
     if r["status"] != "waiting":
         return None
@@ -471,6 +490,8 @@ def _why_waiting(r, now, hours, gap_left, st):
             return WAIT_DELETE
     if r["at"] > now:
         return None
+    if full and not r.get("manual"):
+        return "Today’s videos are all up, so this goes up on the next day"
     if not hours and not r.get("manual"):
         return "Waiting for your next posting time" if posttimes.on(st) else "Waiting for your posting hours"
     if gap_left > 0:
@@ -488,7 +509,7 @@ def listing(user_id, now=None):
                 "WHERE s.user_id=? AND (s.status='waiting' OR COALESCE(s.posted, s.created)>=?) ORDER BY s.at",
                 (user_id, now - 86400))
     items = []
-    hours = _in_hours(st, now)
+    hours, full = _in_hours(st, now), _full_today(user_id, st, now)
     gap_left = MIN_GAP - (now - _last_auto_post(user_id))
     for r in rows:
         if r["status"] == "cancelled":
@@ -501,7 +522,7 @@ def listing(user_id, now=None):
                       "privacy": r["privacy"], "status": r["status"], "message": msg, "url": r["url"],
                       "late": r["status"] == "waiting" and r["at"] < now - 120, "manual": bool(r.get("manual")),
                       "replaces": r.get("replaces_url"),
-                      "why": _why_waiting(r, now, hours, gap_left, st)})
+                      "why": _why_waiting(r, now, hours, gap_left, st, full)})
     a, b = publishing.window(st)
     return {"items": items, "window": [a, b], "per_day": publishing.daily_target(st), "post_times": posttimes.on(st), "approved_on": approved_on(st),
             "privacy": privacy_of(st),

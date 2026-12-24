@@ -8,7 +8,7 @@ import { ago, heat } from '../services/format';
 
 export type AutoRecent = { id: number; title: string; score: number; version: number; has_thumb: boolean; posted: number; status: string | null; url: string | null; message: string | null; goes: boolean; kept: boolean; after: string; confidence: number | null };
 type Check_ = { clip_id: number; title: string; score: number; ok: boolean; confidence: number | null; problems: string[]; screen: string | null; checked: number | null; posted: boolean };
-export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; posted_today: number; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
+export type AutoState = { settings: Record<string, string>; on: boolean; needs: string[]; youtube: boolean; checks: Check_[]; recent: AutoRecent[]; triage: Triage };
 type Triage = { on: boolean; posting: number; checking: number; fixing: number; deleted_today: number };
 
 
@@ -79,7 +79,7 @@ export function AutoPostCard() {
   return (
     <Card className="mb-8 flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2"><Rocket className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Post top clips to YouTube Shorts by themselves</h2>
-        {s.on ? <Chip tone="ok">On · {s.posted_today} today</Chip> : <Chip>Off</Chip>}</div>
+        {s.on ? <Chip tone="ok">On</Chip> : <Chip>Off</Chip>}</div>
       <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.top_auto_score}+ and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
       {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and delete clips that still can’t post</Check>}
       {s.on && s.needs.length > 0 && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">Nothing can be posted until: {s.needs.join(' ')}</div>}
@@ -88,11 +88,10 @@ export function AutoPostCard() {
         <Field label="Lowest score (80+)"><Input type="number" min={80} max={100} value={f.top_auto_score} onChange={e => setF({ ...f, top_auto_score: e.target.value })} /></Field>
         <Field label="How sure the AI must be (70+ %)"><Input type="number" min={70} max={100} value={f.top_auto_confidence} onChange={e => setF({ ...f, top_auto_confidence: e.target.value })} /></Field>
         <Field label="YouTube visibility"><Select value={f.top_yt_privacy} onChange={e => setF({ ...f, top_yt_privacy: e.target.value })} options={[['public', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']]} /></Field>
-        <Field label="Most a day"><Input type="number" min={1} max={50} value={f.top_daily_max} onChange={e => setF({ ...f, top_daily_max: e.target.value })} /></Field>
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <Check checked={f.instant !== '0'} onChange={v => { setF({ ...f, instant: v ? '1' : '0' }); save({ instant: v ? '1' : '0' }); }}>Post standout live moments straight away</Check>
-        <Muted>A clip from a stream that is live now goes up as soon as it’s ready and checked, outside your posting times too, when it’s rated {f.instant_score} or more. The rating is the clip’s score plus up to 15 points for how hard live chat reacted. The moment has to be under 2 hours old, and at most 5 a day skip the line.</Muted>
+        <Muted>A clip from a stream that is live now goes up as soon as it’s ready and checked, outside your posting times too, when it’s rated {f.instant_score} or more. The rating is the clip’s score plus up to 15 points for how hard live chat reacted. The moment has to be under 2 hours old, and no more than 5 can skip the line before midnight. They count as part of your videos for the day.</Muted>
         {f.instant !== '0' && <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Lowest rating (85+)"><Input type="number" min={85} max={100} value={f.instant_score} onChange={e => setF({ ...f, instant_score: e.target.value })} /></Field>
         </div>}

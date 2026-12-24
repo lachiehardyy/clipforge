@@ -1,3 +1,8 @@
+2026-12-25 01 - One number for how many videos are posted a day.
+- The top of the Publishing page now has "Videos to post a day": tap 5, 10, 15, 20 or 30, or type your own (up to 50). It shows how many went up today, and says so when your posting times can't fit that many.
+- It counts everything ClipForge posts by itself: top clips, scheduled and approved clips, and Campaign automation. There used to be separate numbers for these further down the page, and they added up. Those are gone, and your number is kept.
+- Clips you scheduled for today keep their place in the day's number. Once it's reached, the rest go up the next day. Post now, Publish and times you set yourself still go up when you say.
+
 2026-12-24 02 - ClipForge stops retrying previews it can't make.
 - The wide previews for the trim editor were tried again every 10 minutes for clips whose live recording had already been cleared. ClipForge now skips those, and clips that were posted or deleted.
 - When a preview can't be made for another reason, it's tried again after an hour, then less and less often, up to once a day.

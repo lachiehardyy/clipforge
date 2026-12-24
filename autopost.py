@@ -52,7 +52,7 @@ import posttimes
 import rising
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85",
-            "top_yt_privacy": "public", "top_daily_max": "10", "queue_auto": "1",   # queue_auto: see triage.py
+            "top_yt_privacy": "public", "queue_auto": "1",   # queue_auto: see triage.py
             # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
             "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30",
             # a standout moment from a stream that is live now (instant.py): posted straight away
@@ -552,20 +552,6 @@ def _owner(c):
 
 # ---------------------------------------------------------------- posting
 
-def posted_today(user_id, now=None):
-    import publishing
-    now = now or time.time()
-    r = db.q("SELECT COUNT(DISTINCT clip_id) AS n FROM publishes WHERE user_id=? AND mode=? AND created>=?",
-             (user_id, MODE, publishing._midnight(now)), one=True)
-    return r["n"] if r else 0
-
-
-def _times_today(user_id, now):
-    import publishing
-    return [r["t"] for r in db.q("SELECT MIN(created) AS t FROM publishes WHERE user_id=? AND mode=? AND created>=? GROUP BY clip_id",
-                                 (user_id, MODE, publishing._midnight(now)))]
-
-
 def _last_post(user_id):
     r = db.q("SELECT MAX(created) AS t FROM publishes WHERE user_id=? AND mode IN ('auto', 'scheduled', ?)", (user_id, MODE), one=True)
     return (r or {}).get("t") or 0
@@ -589,6 +575,7 @@ def sweep(now=None):
 def _sweep(now=None):
     import guidelines
     import instant
+    import publishing
     now = now or time.time()
     for u in db.q("SELECT id FROM users"):
         st = db.get_settings(u["id"])
@@ -601,13 +588,15 @@ def _sweep(now=None):
         ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
         # the picture is checked for gambling, and the clip against the guidelines, in the background, best clip first; until then the clip waits
         ready = [c for c in ready if guidelines.may_post(c, st, now)]
-        most = int(_num(cfg, "top_daily_max", 1, 50))
-        may = ready and posted_today(u["id"], now) < most and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
+        # one number for the day (publishing.daily_target), and clips you scheduled for later today keep their place in it
+        most = publishing.daily_target(st) - postplan.reserved_today(u["id"], st, now)
+        posted = publishing.times_today(u["id"], now)
+        may = ready and len(posted) < most and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
         if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:
             post(u["id"], ready[0], cfg, straight_away=True)      # no posting time, no gap, no turn to wait for
             return
         if may and posttimes.may_start(st, now) \
-                and posttimes.room(st, now, most, _times_today(u["id"], now)) \
+                and posttimes.room(st, now, most, posted) \
                 and now - _last_post(u["id"]) >= MIN_GAP \
                 and not postplan.due(u["id"], st, now):
             post(u["id"], ready[0], cfg)
@@ -709,5 +698,4 @@ def status(user_id):
         checks.append({"clip_id": c["id"], "title": c["title"], "score": c["score"], "ok": passed(c, cfg),
                        "confidence": k.get("confidence"), "problems": k.get("problems") or [], "screen": k.get("screen"),
                        "checked": k.get("checked"), "posted": bool(c["auto_posted"])})
-    return {"settings": cfg, "on": on(cfg), "needs": needs, "youtube": bool(yt), "posted_today": posted_today(user_id),
-            "checks": checks}
+    return {"settings": cfg, "on": on(cfg), "needs": needs, "youtube": bool(yt), "checks": checks}

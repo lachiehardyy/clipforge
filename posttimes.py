@@ -114,6 +114,12 @@ def slots(st, day, n):
     return out
 
 
+def fits(st, now):
+    """How many posts the chosen hours can hold: [today, the shortest day with any hours, the longest day]."""
+    n = [PER_HOUR * len(h) for h in saved(st).values() if h]
+    return [PER_HOUR * len(_hours_on(st, now)), min(n), max(n)]
+
+
 def room(st, now, most, posted):
     """Is there room for another post in this hour? The day's `most` posts are shared over the hours that are left, so
     they don't all go up in the morning. `posted`: times of today's posts."""
