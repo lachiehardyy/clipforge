@@ -6,6 +6,7 @@ rendered until you approve. The whole stream is never downloaded, only that stre
 
 It is deleted once the clip is decided (15 minutes after approving or rejecting, so an undo still works), or with the
 clip. A clip trimmed later than that simply fetches its stretch again on demand.
+Nothing is made for clips that were posted or deleted, or whose recording is gone (a live cut is cleared after 2 hours).
 For uploaded videos and full downloads there is nothing to make: the trim editor plays the original file.
 """
 import json
@@ -26,6 +27,9 @@ _q = queue.Queue()
 _pending = set()
 _plock = threading.Lock()
 _started = False
+RETRY = 3600                  # a preview that couldn't be made is tried again after this long, then twice as long each time...
+RETRY_MAX = 24 * 3600         # ...up to once a day
+_failed = {}                  # clip id -> (how often it failed, when to try again)
 
 
 def init(data_dir):
@@ -61,7 +65,7 @@ def window(c, p):
 
 def wanted(c):
     """Only clips still waiting for a decision, from stream-first projects (others play their original file)."""
-    if not c or c.get("decision") or c.get("status") not in ("ready", "queued", "rendering"):
+    if not c or c.get("decision") or c.get("auto_posted") or c.get("let_go") or c.get("cleared") or c.get("status") not in ("ready", "queued", "rendering"):
         return False
     p = db.get_project(c["project_id"])
     if not p or p.get("src_path"):
@@ -76,6 +80,19 @@ def covers(c, p, w=None):
         return False
     lo, hi = window(c, p)
     return w["t0"] <= lo + 1.0 and w["t1"] >= hi - 1.0
+
+
+def available(c, p):
+    """The stretch around the clip is already on the Mac, or its recording is still there to get it from."""
+    import footage
+    import pipeline
+    lo, hi = window(c, p)
+    return pipeline._can_remake(p) or any(footage.have(p["id"], lo, hi, q) for q in ("final", "preview"))
+
+
+def _note_failed(cid, now=None):
+    n = _failed.get(cid, (0, 0))[0] + 1
+    _failed[cid] = (n, (now or time.time()) + min(RETRY * 2 ** min(n - 1, 10), RETRY_MAX))
 
 
 def submit(cid):
@@ -94,6 +111,8 @@ def build(cid, force=False):
     p = db.get_project(c["project_id"])
     if not force and covers(c, p):
         return info(c)
+    if not available(c, p):
+        return None
     import footage
     lo, hi = window(c, p)
     try:
@@ -139,21 +158,27 @@ def _worker():
             while _hold():               # the Review Queue redo (new hooks, reframing) goes first
                 time.sleep(30)
             build(cid)
-        except Exception:
-            traceback.print_exc()
+            _failed.pop(cid, None)
+        except Exception as e:
+            _note_failed(cid)
+            print(f"wide preview of clip {cid} not made: {str(e)[:300]}", flush=True)
         finally:
             with _plock:
                 _pending.discard(cid)
             _q.task_done()
 
 
-def backfill():
+def backfill(now=None):
     """Queue a wide preview for every clip waiting for review that doesn't have one yet (newest first)."""
+    now = now or time.time()
     n = 0
     for c in db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE c.decision IS NULL "
+                  "AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.cleared IS NULL "
                   "AND c.status='ready' AND p.src_path IS NULL ORDER BY c.id DESC LIMIT 300"):
         p = db.get_project(c["project_id"])
-        if not covers(c, p) and wanted(c):
+        if _failed.get(c["id"], (0, 0))[1] > now:
+            continue
+        if not covers(c, p) and wanted(c) and available(c, p):
             submit(c["id"])
             n += 1
     return n

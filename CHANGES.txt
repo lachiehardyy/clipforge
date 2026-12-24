@@ -3,6 +3,10 @@
 - It counts everything ClipForge posts by itself: top clips, scheduled and approved clips, and Campaign automation. There used to be separate numbers for these further down the page, and they added up. Those are gone, and your number is kept.
 - Clips you scheduled for today keep their place in the day's number. Once it's reached, the rest go up the next day. Post now, Publish and times you set yourself still go up when you say.
 
+2026-12-24 02 - ClipForge stops retrying previews it can't make.
+- The wide previews for the trim editor were tried again every 10 minutes for clips whose live recording had already been cleared. ClipForge now skips those, and clips that were posted or deleted.
+- When a preview can't be made for another reason, it's tried again after an hour, then less and less often, up to once a day.
+
 2026-12-24 01 - Trending picks need a real audience.
 - ClipForge had added a small Twitch channel because its clips went from 2,000 to 11,000 views. That's growth, but hardly anyone was watching. A Twitch streamer's best clips now need 30,000 views in the last week, and a streamer needs 5,000 viewers (was 2,000, change it under Options).
 - ASMR channels and YouTube channels that aren't in English are left out.
