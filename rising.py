@@ -33,7 +33,7 @@ import db
 import finder
 import scout
 
-DEFAULTS = {"rising_on": "1", "rising_max": "3", "rising_min_viewers": "2000", "rising_post": "1"}
+DEFAULTS = {"rising_on": "1", "rising_max": "3", "rising_min_viewers": "5000", "rising_post": "1"}
 KEYS = tuple(DEFAULTS)
 PLATFORMS = ("kick", "twitch", "youtube")
 LABEL = {"kick": "Kick", "twitch": "Twitch", "youtube": "YouTube"}
@@ -44,8 +44,9 @@ ADD_EVERY = 20 * 3600         # one new creator a day at most
 BAR = 65                      # score a streamer needs to be added
 MIN_GROWTH = 1.5
 MIN_VIEWS = 30000             # YouTube: middle view count of their recent streams. Less than this and nobody is talking about them
+MIN_CLIP_VIEWS = 30000        # Twitch: views on their 20 best clips of the week. Less, and their clips aren't being watched
 MAX_HOURS = 10                # YouTube: hours of video a day, on average. More is a loop or a channel left running
-RULES = "2"                   # raised when the rules here change: everyone, followed ones included, is judged again
+RULES = "3"                   # raised when the rules here change: everyone, followed ones included, is judged again
 MIN_DAYS = 3                  # different days they must have been live
 BUSY = 8                      # streams already waiting to be clipped: nobody new is added until the Mac catches up
 TRIAL = 14 * 86400            # how long a new pick is followed before it can be dropped
@@ -58,7 +59,8 @@ BAD_CATEGORY = re.compile(r"slots|casino|gambl|poker|roulette|betting|asmr|hot t
 BAD_TITLE = re.compile(r"\b(24/7|24-7|re-?run|re-?stream|re-?broadcast|slots?|casino|bonus (buy|hunt)|roulette|"
                        r"full (movie|episode)s?|watch ?party|nsfw|18\+|lo-?fi|sermon|prayers?|worship|"
                        r"(rain|sleep|relax\w*) (sounds?|music)|breaking news|live news)(?!\w)", re.I)
-BAD_NAME = re.compile(r"\b(prophet|pastor|apostle|church|ministr\w+)\b|\bsounds?\b|^epl|_en\d*$|esports|league|tournament|championship|news\b|radio|casino|slots|\b(official channel|fc)\b", re.I)
+ENGLISH = {"US", "GB", "CA", "AU", "NZ", "IE"}     # a channel from elsewhere must say its videos are in English
+BAD_NAME = re.compile(r"asmr|\b(prophet|pastor|apostle|church|ministr\w+)\b|\bsounds?\b|^epl|_en\d*$|esports|league|tournament|championship|news\b|radio|casino|slots|\b(official channel|fc)\b", re.I)
 YT_CATEGORIES = {"20", "22", "23", "24"}      # Gaming, People & Blogs, Comedy, Entertainment
 
 _busy = threading.Lock()
@@ -272,6 +274,8 @@ def from_twitch(ext_id, viewers, st, now):
         d = _get(f"{HELIX}/clips", {"broadcaster_id": ext_id, "started_at": iso(end - 7 * 86400), "ended_at": iso(end),
                                     "first": 20}, hd).get("data") or []
         weeks.append(sum(x.get("view_count") or 0 for x in d))
+    if weeks[0] < MIN_CLIP_VIEWS:
+        raise Unfit(f"their top clips only got {_n(weeks[0])} views this week")
     vids = _get(f"{HELIX}/videos", {"user_id": ext_id, "type": "archive", "first": 30}, hd).get("data") or []
     times = [t for t in (scout._iso(v.get("created_at") or "") for v in vids) if t and now - t < 7 * 86400]
     base = max(statistics.mean(weeks[1:]), 2000)     # a tiny base would make any clip look like an explosion
@@ -292,7 +296,7 @@ def from_youtube(user_id, ext_id, viewers, st, now):
                                          "playlistId": ch["contentDetails"]["relatedPlaylists"]["uploads"]}, auth)
     ids = [x["contentDetails"]["videoId"] for x in pl.get("items") or []]
     vids = scout._yt_get("videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids)}, auth) if ids else {}
-    recent, before, days, titles, secs = [], [], set(), [], 0
+    recent, before, days, titles, secs, langs = [], [], set(), [], 0, []
     for v in vids.get("items") or []:
         t, length = scout._iso(v["snippet"].get("publishedAt") or ""), scout._iso_dur(v["contentDetails"].get("duration"))
         views = int((v.get("statistics") or {}).get("viewCount") or 0)
@@ -303,9 +307,13 @@ def from_youtube(user_id, ext_id, viewers, st, now):
             recent.append(views)
             titles.append(norm(v["snippet"].get("title")))
             secs += length
+            langs.append((v["snippet"].get("defaultAudioLanguage") or "").lower()[:2])
             days.add(_day(t))
         elif age <= 56:
             before.append(views)
+    known = [x for x in langs if x]
+    if known and known.count("en") < len(known) / 2 or not known and (ch["snippet"].get("country") or "US") not in ENGLISH:
+        raise Unfit("doesn't seem to be in English")
     if secs / 3600 / 14 > MAX_HOURS:
         raise Unfit("streams nearly around the clock")
     if len(titles) >= 5 and titles.count(max(titles, key=titles.count)) / len(titles) >= 0.7:
@@ -315,7 +323,7 @@ def from_youtube(user_id, ext_id, viewers, st, now):
     if len(recent) < 2 or len(before) < 3:
         return None
     a, b = statistics.median(recent), statistics.median(before)
-    return {"viewers": viewers, "growth": a / max(b, 1000), "days": len(days), "handle": ch["snippet"].get("customUrl") or "",
+    return {"viewers": viewers, "growth": a / max(b, 10000), "days": len(days), "handle": ch["snippet"].get("customUrl") or "",
             "name": ch["snippet"].get("title"),
             "why": f"about {_n(viewers)} live viewers, and recent streams get {_n(a)} views against {_n(b)} before"}
 
@@ -504,15 +512,16 @@ def creator_removed(c):
 
 
 def recheck(user_id, st, now):
-    """The rules got stricter: stop following YouTube picks that wouldn't be made today. Kept ones are yours and stay."""
+    """The rules got stricter: stop following YouTube and Twitch picks that wouldn't be made today. Kept ones are yours and stay."""
     import monitor
     for r in following(user_id):
-        if r["platform"] != "youtube":
-            continue
         try:
-            from_youtube(user_id, r["ext_id"], r["viewers"], st, now)
+            if r["platform"] == "youtube":
+                from_youtube(user_id, r["ext_id"], r["viewers"], st, now)
+            elif r["platform"] == "twitch":
+                from_twitch(r["ext_id"], r["viewers"], st, now)
         except Unfit as e:
-            drop(user_id, r, str(e), now, "dismissed")
+            drop(user_id, r, str(e), now)
             monitor.notify(user_id, f"Stopped following {r['name'] or r['handle']}: {e}. Clips already made are kept.", "#/creators")
 
 
