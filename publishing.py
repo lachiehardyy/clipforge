@@ -318,8 +318,8 @@ def schedule_state(user_id, st=None, now=None):
     if mode(st) != "campaign_auto":
         note = "Campaign automation is off, so nothing is posted automatically."
     elif not gates_ok:
-        note = ("Automatic posting is waiting on the checks marked ✗ above, so nothing will be posted yet. "
-                "Until they all pass, ClipForge posts 0 a day, not your target.")
+        note = ("Campaign automation is waiting on the checks marked ✗ above, so it posts nothing until they all pass. "
+                "Top clips and scheduled clips still go up.")
     elif done >= target:
         note = f"Today's target is reached ({done} of {target}). The next posts go out from {first}{'' if posttimes.on(st) else ' tomorrow'}."
     elif ready == 0:
