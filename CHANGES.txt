@@ -1,3 +1,8 @@
+2026-12-25 01 - One number for how many videos are posted a day.
+- The top of the Publishing page now has "Videos to post a day": tap 5, 10, 15, 20 or 30, or type your own (up to 50). It shows how many went up today, and says so when your posting times can't fit that many.
+- It counts everything ClipForge posts by itself: top clips, scheduled and approved clips, and Campaign automation. There used to be separate numbers for these further down the page, and they added up. Those are gone, and your number is kept.
+- Clips you scheduled for today keep their place in the day's number. Once it's reached, the rest go up the next day. Post now, Publish and times you set yourself still go up when you say.
+
 2026-12-24 01 - Trending picks need a real audience.
 - ClipForge had added a small Twitch channel because its clips went from 2,000 to 11,000 views. That's growth, but hardly anyone was watching. A Twitch streamer's best clips now need 30,000 views in the last week, and a streamer needs 5,000 viewers (was 2,000, change it under Options).
 - ASMR channels and YouTube channels that aren't in English are left out.

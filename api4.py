@@ -326,7 +326,8 @@ def register(app, current_user, data_dir):
                              [{"key": "instagram", "label": "Instagram", "connected": False, "upload": False,
                                "note": publishing.INSTAGRAM_NOTE}],
                 "schedule": publishing.schedule_state(user["id"], st),
-                "settings": {k: st.get(k, "") for k in ("auto_min_outcomes", "auto_min_score", "max_daily_posts",
+                "daily": publishing.daily_state(user["id"], st),
+                "settings": {k: st.get(k, "") for k in ("auto_min_outcomes", "auto_min_score",
                                                         "auto_yt_privacy", "auto_tt_privacy", "daily_posts",
                                                         "post_from", "post_until")}}
 

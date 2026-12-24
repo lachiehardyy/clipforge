@@ -313,6 +313,17 @@ def _m35_posted_now():
     db.x("UPDATE clips SET auto_keep=0 WHERE id IN (SELECT clip_id FROM scheduled_posts WHERE replaces_url IS NOT NULL)")
 
 
+def _m37_one_daily_number():
+    """One number for how many videos go up a day (Lachie, 2026-12-24). Top clips had their own ("Most a day") next to the
+    one for scheduled clips and Campaign automation, and the two added up. The top clips' number is kept where they're on."""
+    for u in db.q("SELECT id FROM users"):
+        st = db.get_settings(u["id"])
+        old = st.get("top_daily_max") or "10"
+        if st.get("top_auto") == "1" or not st.get("daily_posts"):
+            db.set_setting(u["id"], "daily_posts", old)
+    db.x("DELETE FROM settings WHERE key IN ('top_daily_max', 'max_daily_posts')")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -346,7 +357,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (33, "standout live moments are posted straight away", _m33_instant),
               (34, "curse words are starred out", _m34_censor),
               (35, "posted clips leave the Mac straight away", _m35_posted_now),
-              (36, "every post follows the community guidelines", _m36_guidelines)]
+              (36, "every post follows the community guidelines", _m36_guidelines),
+              (37, "one number for how many videos are posted a day", _m37_one_daily_number)]
 
 
 def migrate():
