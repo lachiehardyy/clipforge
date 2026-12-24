@@ -1,6 +1,11 @@
-2026-12-23 16 - ClipForge stops retrying previews it can't make.
+2026-12-24 02 - ClipForge stops retrying previews it can't make.
 - The wide previews for the trim editor were tried again every 10 minutes for clips whose live recording had already been cleared. ClipForge now skips those, and clips that were posted or deleted.
 - When a preview can't be made for another reason, it's tried again after an hour, then less and less often, up to once a day.
+
+2026-12-24 01 - Trending picks need a real audience.
+- ClipForge had added a small Twitch channel because its clips went from 2,000 to 11,000 views. That's growth, but hardly anyone was watching. A Twitch streamer's best clips now need 30,000 views in the last week, and a streamer needs 5,000 viewers (was 2,000, change it under Options).
+- ASMR channels and YouTube channels that aren't in English are left out.
+- Streamers already added on Twitch or YouTube are checked against the new rules once after the update. "Always keep" ones stay.
 
 2026-12-23 15 - Every post is checked against YouTube's and TikTok's community guidelines.
 - Slurs said out loud are now muted in the video's sound, just for that word. The f-word is muted too when it's said more than twice in a clip. Until now only the text was starred out.

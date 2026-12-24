@@ -82,7 +82,7 @@ def test_new_to_the_list(uid):
 @pytest.mark.parametrize("bad", [
     {"category": "Slots & Casino"}, {"mature": True}, {"title": "24/7 best moments"}, {"title": "RERUN: yesterday"},
     {"name": "ESL Esports"}, {"category": "Sports"}, {"platform": "youtube", "started": time.time() - 40 * 3600},
-    {"name": "PROPHET SOMEONE"}, {"name": "Rain Sound Natural"}, {"name": "eplcs_en"}, {"title": "Sunday worship live"}])
+    {"name": "PROPHET SOMEONE"}, {"name": "Rain Sound Natural"}, {"name": "Lili Rainbow ASMR"}, {"name": "eplcs_en"}, {"title": "Sunday worship live"}])
 def test_unsuitable_streams_are_left_out(bad):
     assert rising.suitable({**live("x", 9000), **bad})
 
@@ -208,27 +208,38 @@ def test_twitch_growth_from_clips(monkeypatch):
     monkeypatch.setattr(rising, "_get", get)
     m = rising.from_twitch("1", 8000, {}, now)
     assert m["growth"] == 12 and m["days"] >= 6 and rising.score(m) >= rising.BAR
+    monkeypatch.setattr(rising, "_get", lambda url, p, h: {"data": [{"view_count": 11000 if p.get("ended_at") == iso(now) else 1900}]})
+    with pytest.raises(rising.Unfit, match="only got 11K views"):       # like the second real pick: 5x growth, but tiny
+        rising.from_twitch("1", 2000, {}, now)
 
 
 def test_youtube_growth_from_recent_streams(monkeypatch):
     now = time.time()
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-    hours, title, views = 3, "stream {}", 400000
+    hours, title, views, lang, country = 3, "stream {}", 400000, None, None
     ages = [2, 4, 6, 9, 20, 25, 30, 40]
     monkeypatch.setattr(scout, "_yt_auth", lambda u, st: ({}, {}))
 
     def get(path, p, auth):
         if path == "channels":
-            return {"items": [{"snippet": {"title": "Abc", "customUrl": "@abc"}, "contentDetails": {"relatedPlaylists": {"uploads": "U"}}}]}
+            return {"items": [{"snippet": {"title": "Abc", "customUrl": "@abc", "country": country}, "contentDetails": {"relatedPlaylists": {"uploads": "U"}}}]}
         if path == "playlistItems":
             return {"items": [{"contentDetails": {"videoId": str(a)}} for a in ages]}
-        return {"items": [{"snippet": {"publishedAt": iso(now - a * DAY), "title": title.format(a)}, "contentDetails": {"duration": f"PT{hours}H"},
+        return {"items": [{"snippet": {"publishedAt": iso(now - a * DAY), "title": title.format(a), "defaultAudioLanguage": lang}, "contentDetails": {"duration": f"PT{hours}H"},
                            "statistics": {"viewCount": str(views) if a <= 14 else "100000"}} for a in ages]
                 + [{"snippet": {"publishedAt": iso(now - 3 * DAY)}, "contentDetails": {"duration": "PT40S"}, "statistics": {"viewCount": "9000000"}}]}
     monkeypatch.setattr(scout, "_yt_get", get)
     m = rising.from_youtube(1, "UC1", 9000, {}, now)
     assert m["growth"] == 4 and m["days"] == 4 and m["handle"] == "@abc"          # the Short doesn't count
-    views = 17000
+    country = "VN"
+    with pytest.raises(rising.Unfit, match="English"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
+    lang = "en-US"
+    assert rising.from_youtube(1, "UC1", 9000, {}, now)["growth"] == 4            # abroad, but says it's in English
+    lang, country = "vi", "US"
+    with pytest.raises(rising.Unfit, match="English"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
+    lang, views = None, 17000
     with pytest.raises(rising.Unfit, match="only get about 17K views"):
         rising.from_youtube(1, "UC1", 9000, {}, now)
     # like the first real pick: 12-hour streams every day under one title
@@ -276,4 +287,4 @@ def test_stricter_rules_drop_an_earlier_bad_pick(uid, monkeypatch):
     monkeypatch.setattr(rising, "from_youtube", unfit)
     run(uid, now, [live("steady", 20000)], monkeypatch)
     assert creators(uid)["@loop"]["status"] == "paused"
-    assert db.q("SELECT status FROM rising WHERE id=?", (rid,), one=True)["status"] == "dismissed"
+    assert db.q("SELECT status FROM rising WHERE id=?", (rid,), one=True)["status"] == "dropped"
