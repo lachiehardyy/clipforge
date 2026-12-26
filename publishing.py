@@ -206,8 +206,10 @@ def auto_candidates(user_id, st=None, now=None):
                 continue
             if not db.get_connection(user_id, plat) or duplicate(c["id"], plat):
                 continue
-            if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' LIMIT 1",
-                    (c["id"], plat), one=True):
+            if plat == "youtube" and yt_full(st, now):
+                continue
+            if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' "
+                    "AND INSTR(COALESCE(message,''), ?)=0 LIMIT 1", (c["id"], plat, publish.FULL), one=True):
                 continue          # an automatic try already failed: you get an alert, and it's left for you to retry
             if not rules.platform_allowed(proj, plat)[0]:
                 continue
@@ -268,6 +270,14 @@ def slots(st, now=None):
     base = _midnight(now)
     step = (b - a) * 3600 / n
     return [base + a * 3600 + i * step for i in range(n)]
+
+
+FULL_WAIT = 2 * 3600        # YouTube takes no more videos from the channel for now: try one clip this often until it does
+
+
+def yt_full(st, now=None):
+    """Did YouTube just refuse a clip because the channel has uploaded too many (publish.FULL)?"""
+    return (now or time.time()) - float(st.get("yt_full") or 0) < FULL_WAIT
 
 
 def _auto_jobs_today(user_id, now=None):

@@ -35,6 +35,11 @@ class TryLater(Exception):
     """The service is busy or out of reach for now, and nothing was posted: worth another try later."""
 
 
+# YouTube takes only so many videos from a channel in a day (it doesn't say how many) and refuses the rest before anything is
+# uploaded. The clip is fine, and goes up once YouTube takes videos again.
+FULL = "exceeded the number of videos they may upload"
+
+
 def _err(r, what):
     try:
         j = r.json()

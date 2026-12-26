@@ -347,7 +347,7 @@ def due(user_id, st, now):
     would otherwise keep it waiting for as long as there are any."""
     import guidelines
     import publishing
-    if publishing.mode(st) == "full_manual":
+    if publishing.mode(st) == "full_manual" or publishing.yt_full(st, now):
         return False
     hours = _in_hours(st, now) and not _full_today(user_id, st, now)
     for r in db.q("SELECT * FROM scheduled_posts WHERE user_id=? AND status='waiting' AND at<=?", (user_id, now)):
@@ -400,7 +400,7 @@ def sweep(now=None):
     for u in db.q("SELECT DISTINCT user_id FROM scheduled_posts WHERE status='waiting' AND at<=?", (now,)):
         uid = u["user_id"]
         st = db.get_settings(uid)
-        if publishing.mode(st) == "full_manual" or not db.get_connection(uid, "youtube"):
+        if publishing.mode(st) == "full_manual" or not db.get_connection(uid, "youtube") or publishing.yt_full(st, now):
             continue
         if now - _last_auto_post(uid) < MIN_GAP:
             continue
@@ -447,11 +447,14 @@ def sweep(now=None):
 
 def job_finished(job):
     """publishing._run calls this (through alerts) once the upload is done or has failed for good."""
+    import publish
     r = db.q("SELECT * FROM scheduled_posts WHERE job_id=?", (job["id"],), one=True)
     if not r:
         return None
     if job["status"] == "done":
         db.update("scheduled_posts", r["id"], status="posted", message="Posted")
+    elif publish.FULL in (job.get("message") or ""):         # nothing was uploaded: it goes up once YouTube takes videos again
+        db.update("scheduled_posts", r["id"], status="waiting", job_id=None, posted=None, message=None)
     else:
         db.update("scheduled_posts", r["id"], status="failed", message=(job.get("message") or "Upload failed")[:300])
     return db.q("SELECT * FROM scheduled_posts WHERE id=?", (r["id"],), one=True)
@@ -480,6 +483,7 @@ def left_today(user_id, now=None):
 
 def _why_waiting(r, now, hours, gap_left, st, full=False):
     """For a clip whose time has come but that hasn't gone up yet: why, in plain words."""
+    import publishing
     if r["status"] != "waiting":
         return None
     if r.get("replaces_url"):
@@ -490,6 +494,8 @@ def _why_waiting(r, now, hours, gap_left, st, full=False):
             return WAIT_DELETE
     if r["at"] > now:
         return None
+    if publishing.yt_full(st, now):
+        return "YouTube isn’t taking more videos from your channel for now, so ClipForge tries again every 2 hours"
     if full and not r.get("manual"):
         return "Today’s videos are all up, so this goes up on the next day"
     if not hours and not r.get("manual"):
