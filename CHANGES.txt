@@ -1,3 +1,7 @@
+2026-12-26 01 - Clips are no longer lost when YouTube stops taking videos.
+- YouTube only takes so many videos from a channel in a day. When it refuses a clip for that reason, ClipForge now keeps the clip and tries again every 2 hours, at your posting times. Until now that clip was never posted, and the next one was tried and lost the same way.
+- Scheduled clips keep their place too. Clips refused this way in the last few days are picked up again by themselves.
+
 2026-12-25 01 - One number for how many videos are posted a day.
 - The top of the Publishing page now has "Videos to post a day": tap 5, 10, 15, 20 or 30, or type your own (up to 50). It shows how many went up today, and says so when your posting times can't fit that many.
 - It counts everything ClipForge posts by itself: top clips, scheduled and approved clips, and Campaign automation. There used to be separate numbers for these further down the page, and they added up. Those are gone, and your number is kept.
