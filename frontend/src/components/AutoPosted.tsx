@@ -98,14 +98,14 @@ export function AutoPostCard() {
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <Check checked={f.video_more !== '0'} onChange={v => { setF({ ...f, video_more: v ? '1' : '0' }); save({ video_more: v ? '1' : '0' }); }}>Make more clips from campaigns about one video or stream</Check>
-        <Muted>That one video is all there is to clip, so ClipForge takes every good moment from it, with a lower score than usual, and posts those clips first. The campaign’s own rules still apply. Campaigns that follow a creator’s streams keep the normal bar.</Muted>
+        <Muted>That one video is all there is to clip, so ClipForge takes every good moment from it, with a lower score than usual (never under 75), and posts those clips first. The campaign’s own rules still apply. Campaigns that follow a creator’s streams keep the normal bar.</Muted>
         {f.video_more !== '0' && <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Lowest score (50+)"><Input type="number" min={50} max={100} value={f.video_score} onChange={e => setF({ ...f, video_score: e.target.value })} /></Field>
+          <Field label="Lowest score (75+)"><Input type="number" min={75} max={100} value={f.video_score} onChange={e => setF({ ...f, video_score: e.target.value })} /></Field>
           <Field label="How sure the AI must be (60+ %)"><Input type="number" min={60} max={100} value={f.video_confidence} onChange={e => setF({ ...f, video_confidence: e.target.value })} /></Field>
           <Field label="Most clips from the video"><Input type="number" min={1} max={40} value={f.video_max} onChange={e => setF({ ...f, video_max: e.target.value })} /></Field>
         </div>}
       </div>
-      <div><Button variant="primary" onClick={() => { if (+f.instant_score < 85) { toast('For live moments, use a rating of at least 85.', true); return; } if (+f.video_score < 50 || +f.video_confidence < 60) { toast('For one-video campaigns, use a score of at least 50 and at least 60% sure.', true); return; } if (+f.top_auto_score < 80 || +f.top_auto_confidence < 70) { toast('Use a score of at least 80 and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
+      <div><Button variant="primary" onClick={() => { if (+f.instant_score < 85) { toast('For live moments, use a rating of at least 85.', true); return; } if (+f.video_score < 75 || +f.video_confidence < 60) { toast('For one-video campaigns, use a score of at least 75 and at least 60% sure.', true); return; } if (+f.top_auto_score < 80 || +f.top_auto_confidence < 70) { toast('Use a score of at least 80 and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
       {s.checks.length > 0 && <div>
         <h3 className="mb-2 text-[13px] font-semibold text-white">Latest caption checks</h3>
         <div className="flex flex-col divide-y divide-ink-800 text-[13px]">{s.checks.map(k => (

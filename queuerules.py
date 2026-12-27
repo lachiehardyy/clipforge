@@ -7,7 +7,8 @@ Two rules, both about the score you see on the clip (the verdict made after the 
 
 Clips are checked as they are made (below-bar clips are never rendered), and the queue applies the same rules to what
 is already there, so older clips made before these rules hold back instead of flooding it. Clips held back are not
-deleted or rejected: they are still in the Library.
+rejected: they are still in the Library. Whatever the settings or the campaign, nothing rated under LOWEST is made, kept
+or posted by itself.
 
 A campaign about one chosen video (Campaigns > "One video") has its own, easier rules: there is only that video to clip,
 and it pays by views, so ClipForge makes as many clips from it as the campaign's own rules allow (Lachie, 2026-12-22).
@@ -22,6 +23,7 @@ import db
 WAITING = ("c.let_go IS NULL AND NOT EXISTS (SELECT 1 FROM publishes yp WHERE yp.clip_id=c.id AND "
            "yp.platform='youtube' AND yp.status='done')")
 
+LOWEST = 75          # no clip rated under this is ever posted, or kept waiting (Lachie, 2026-12-27); triage.py deletes them
 EXCEPTIONAL = 90     # a clip this good may go past a stream's limit...
 EXTRA = 2            # ...but only this many past it
 
@@ -40,7 +42,7 @@ def limits(st, project_id=None):
 def _easier(st, bar, cap):
     import autopost
     cfg = autopost.settings(st=st)
-    return min(bar, int(autopost.score_bar(cfg, True))), (max(cap, int(autopost.video_max(cfg))) if cap else 0)
+    return max(LOWEST, min(bar, int(autopost.score_bar(cfg, True)))), (max(cap, int(autopost.video_max(cfg))) if cap else 0)
 
 
 def video_projects(user_id, st=None):

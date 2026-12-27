@@ -11,14 +11,15 @@ autopost.py posts the clips that pass its check. This looks after the ones that 
     writing new ones.
   * Gambling (gambling.py) and anything else against the community guidelines (guidelines.py) is never posted, so those
     clips are deleted too.
+  * Rated under 75 (queuerules.LOWEST): always deleted, also from a one-video campaign (Lachie, 2026-12-27).
   * The clip itself isn't good enough (rated under your automatic-posting score, too short, breaks a campaign's rule) or it
     has sat a week without passing: it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
     its title, score, transcript and the reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't
     learn from it. The one other case: wrong text is burned into the video and the recording is gone, so it can't be
     changed. The recording is kept until a clip is posted or deleted, so that should be rare.
 
-Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything while automatic
-posting or the AI isn't set up, because then nothing could be posted and the queue is yours.
+Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything rated 75 or more while
+automatic posting or the AI isn't set up, because then nothing could be posted and the queue is yours.
 Switch: "queue_auto" (Publishing page), on by default when automatic posting is on.
 """
 import json
@@ -76,7 +77,10 @@ def score_bar(pid, cfg):
 
 def goes_anyway(pid, score, st, user_id):
     """Will a clip with this score be deleted however good its hook is? Then no Claude request is spent on it."""
+    import queuerules
     cfg = autopost.settings(st=st)
+    if score is not None and score < queuerules.LOWEST:
+        return True
     return score is not None and score < score_bar(pid, cfg) and on(cfg) and _ai_ready(st) \
         and bool(db.get_connection(user_id, "youtube"))
 
@@ -161,6 +165,7 @@ def _sweep(now=None):
         cfg = autopost.settings(st=st)
         if st.get("clear_before"):
             clear_old(u["id"], st["clear_before"], now)
+        clear_low(u["id"], now)
         if not on(cfg) or not db.get_connection(u["id"], "youtube") or not _ai_ready(st):
             continue
         if not st.get("text_deletes_back"):
@@ -401,6 +406,24 @@ def _remake(before):
     c = db.get_clip(before["id"])
     if c and not c.get("file"):          # its recording is gone after all: as it was
         db.update("clips", c["id"], status="ready", error=None, let_go=before["let_go"], let_go_why=GONE)
+
+
+# ---------------------------------------------------------------- clips under the lowest rating
+
+def clear_low(user_id, now=None):
+    """Delete the undecided clips rated under queuerules.LOWEST, also the ones the queue already held back, and whether or
+    not automatic posting is on. Stays: clips you approved, scheduled or worked on, and clips that are being posted or
+    already are. -> the clip ids"""
+    import queuerules
+    rows = db.q("SELECT c.* FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.status='ready' "
+                f"AND c.score<? AND c.decision IS NULL AND c.auto_posted IS NULL AND c.cleared IS NULL AND {queuerules.WAITING} "
+                "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
+                "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
+                "('queued','uploading','processing','retrying','done'))", (user_id, queuerules.LOWEST))
+    low = [c for c in rows if not _yours(c) and c["id"] not in _fixing]
+    for c in low:
+        let_go(c["id"], f"Rated {c['score']}. Every clip needs {queuerules.LOWEST} or more.", now)
+    return [c["id"] for c in low]
 
 
 # ---------------------------------------------------------------- old clips, once (Lachie, 2026-12-23)

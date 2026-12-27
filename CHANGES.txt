@@ -1,3 +1,7 @@
+2026-12-27 05 - No clip rated under 75 is posted or kept.
+- Every clip now needs a rating of 75 or more. That includes campaigns about one video or stream, which took clips from 65. Anything lower is deleted by itself and never shows in the Review Queue, and clips already waiting go too.
+- Clips you approved, scheduled, edited or made yourself are left alone. The higher bars stay: 80 for other automatic posts and 93 for live moments.
+
 2026-12-27 04 - Every post is also checked against Instagram's rules, and TikTok's newest ones.
 - The built-in AI now also stops clips that advertise alcohol, vapes, cigarettes or guns, that wish death or a disease on someone or humiliate them with sexual insults, that praise a terrorist or hate group, or that show nudity or a dangerous challenge. Clips already waiting are read again.
 - "Post by hand" has a caption for each app. TikTok and Instagram both allow 5 hashtags at most, so the campaign's own come first. The YouTube Shorts hashtags are left out for Instagram.

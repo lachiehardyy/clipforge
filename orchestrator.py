@@ -57,6 +57,7 @@ def config(st):
             return d
     dm, dev = engine.default_model()
     mode = st.get("ingest_mode") if st.get("ingest_mode") in MODES else "auto"
+    import queuerules
     import storage
     return storage.limit_workers({"ingest_mode": mode, "allow_fallback": st.get("allow_fallback", "0") == "1",
             "section_len": num("section_len", 600, 120, 1800), "section_overlap": num("section_overlap", 45, 10, 120),
@@ -64,7 +65,7 @@ def config(st):
             "frame_every": num("frame_every", 60, 0, 600),
             "stage1_model": st.get("stage1_model") or ("small" if dev == "cuda" else "tiny"),
             "stage2_model": st.get("stage2_model") or st.get("whisper_model") or dm,
-            "quality_threshold": num("quality_threshold", 72, 0, 95),
+            "quality_threshold": num("quality_threshold", queuerules.LOWEST, queuerules.LOWEST, 95),
             "max_per_stream": int(num("max_clips_per_stream", 3, 0, 40)), "ctx_before": num("ctx_before", 12, 0, 60),
             "ctx_after": num("ctx_after", 10, 0, 60), "visual": st.get("visual_check", "1") != "0",
             "vision_model": st.get("vision_model") or "", "max_height": int(num("max_height", 1080, 360, 2160)),

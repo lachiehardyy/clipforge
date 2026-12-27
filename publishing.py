@@ -175,6 +175,7 @@ def auto_candidates(user_id, st=None, now=None):
     import autopost
     import guidelines
     import permissions
+    import queuerules
     import rules
     st = st or db.get_settings(user_id)
     cfg = autopost.settings(st=st)
@@ -183,7 +184,7 @@ def auto_candidates(user_id, st=None, now=None):
         return []
     now = now or time.time()
     try:
-        floor = max(70, int(st.get("auto_min_score") or 80))
+        floor = max(queuerules.LOWEST, int(st.get("auto_min_score") or 80))
     except ValueError:
         floor = 80
     out = []

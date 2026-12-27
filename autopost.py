@@ -54,7 +54,7 @@ import rising
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85",
             "top_yt_privacy": "public", "queue_auto": "1",   # queue_auto: see triage.py
             # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
-            "video_more": "1", "video_score": "65", "video_confidence": "70", "video_max": "30",
+            "video_more": "1", "video_score": "75", "video_confidence": "70", "video_max": "30",
             # a standout moment from a stream that is live now (instant.py): posted straight away
             "instant": "1", "instant_score": "93"}
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
@@ -95,8 +95,9 @@ def _num(cfg, k, lo, hi):
 
 def score_bar(cfg, video=False):
     """The lowest score that posts by itself. video: the clip is from a one-video campaign (never stricter than usual)."""
+    import queuerules
     bar = _num(cfg, "top_auto_score", MIN_SCORE, 100)
-    return min(bar, _num(cfg, "video_score", 50, 100)) if video else bar
+    return min(bar, _num(cfg, "video_score", queuerules.LOWEST, 100)) if video else bar
 
 
 def confidence_bar(cfg, video=False):
