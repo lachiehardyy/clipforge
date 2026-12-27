@@ -2,7 +2,8 @@
 with their submit-within timer, and track earnings.
 
 ClipForge never joins a campaign, accepts terms or submits anything on a campaign site itself. There is no public
-API for these campaign platforms; "joined" and "submitted" are things you tell it you did. If you set it up
+API for these campaign platforms; "joined" and "submitted" are things you tell it you did, or that Claude did for you
+(campaigninbox.py). If you set it up
 (Publishing > "Claude submits to Content Rewards"), ClipForge asks your Claude scheduled task to submit a freshly
 posted clip in your own signed-in Chrome, inside Content Rewards' 30-minute window (crsubmit.py).
 Earnings are either what you recorded, or a clearly labelled estimate from recorded views and the campaign's CPM.
@@ -219,6 +220,21 @@ def on_posted(user_id, clip_id, platform, url=None, when=None):
     if s["status"] == "planned":
         mark_posted(s["id"], camp, when)
     return s["id"]
+
+
+HANDLE = re.compile(r"^@[\w.-]{2,40}$")
+
+
+def tagged(camp, platform, text, limit):
+    """The text with the account the campaign wants tagged at the end of its first line, unless it's already in it."""
+    tag = ((camp or {}).get("tag_" + platform) or "").strip()
+    first, _, rest = (text or "").partition("\n")
+    if not HANDLE.match(tag) or re.search(re.escape(tag) + r"(?![\w.-])", first, re.I):
+        return text
+    if len(first) + len(tag) + 1 > limit:
+        first = first[:limit - len(tag) - 1].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    first = (first + " " + tag).strip()
+    return first + ("\n" + rest if rest else "")
 
 
 def waiting_for_clip(user_id, clip_id):

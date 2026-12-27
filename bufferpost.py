@@ -328,8 +328,10 @@ def run(pub_id, user_id, path, opts, note):
         note("auth", "Sending the video to Buffer…")
         asset = upload(c["key"], c["org"], path)
         row = db.q("SELECT clip_id, mode FROM publishes WHERE id=?", (pub_id,), one=True)
+        import campaigns
         camp, required = _campaign_of(row["clip_id"])
         text = "\n".join(x for x in ((opts.get("title") or "").strip(), (opts.get("description") or "").strip()) if x)
+        text = campaigns.tagged(camp, "tiktok", text, 300)
         caption = auto_caption if row["mode"] == MODE else fit_caption       # typed by hand = your own hashtags
         note("upload", "Posting to TikTok…")
         post = create_post(c["key"], c["channel"], asset, caption(text, required), paid=bool(camp))
