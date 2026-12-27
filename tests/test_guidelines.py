@@ -148,6 +148,12 @@ def test_the_ai_has_to_say_it_twice(client):
     assert guidelines.look(db.get_clip(cid), ask=down)["ok"] is False and guidelines.reason(db.get_clip(cid)) is None
 
 
+def test_sexual_talk_about_a_minor_needs_an_age_not_a_second_opinion(client):
+    pid = project(me(client))
+    for said, rule in (("She's fifteen but bro look at that body", "minor"), ("She's twenty five, look at that body", None)):
+        assert guidelines.judge(db.get_clip(clip(pid, text=said)), _answers("minor", right=False)) == rule, said
+
+
 def test_automatic_posts_wait_for_the_ai(client, monkeypatch):
     uid, cid = _setup(client)
     _looked(cid, False)
