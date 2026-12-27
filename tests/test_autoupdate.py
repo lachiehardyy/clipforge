@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -244,7 +245,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve
 '''.replace("\\\\n", "\\n")
 
 
-def _install(tmp_path, extra):
+def _install(tmp_path, extra, wait=20, frozen=0):
     home = tmp_path / "ClipForge"
     (home / ".venv" / "bin").mkdir(parents=True)
     (home / "Update").mkdir()
@@ -267,13 +268,21 @@ def _install(tmp_path, extra):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {**os.environ, "PORT": str(port), "HOME": str(tmp_path), "CLIPFORGE_AUTO": "1", "START_WAIT": "20", "NO_PROXY": "*"}
+    env = {**os.environ, "PORT": str(port), "HOME": str(tmp_path), "CLIPFORGE_AUTO": "1", "START_WAIT": str(wait), "NO_PROXY": "*"}
     old = subprocess.Popen([sys.executable, "app.py"], cwd=home, env=env)
     end = time.time() + 10
     while time.time() < end and socket.socket().connect_ex(("127.0.0.1", port)):
         time.sleep(0.1)
-    subprocess.run(["bash", "run_update.sh", str(port)], cwd=home, env=env, timeout=90, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run = subprocess.Popen(["bash", "run_update.sh", str(port)], cwd=home, env=env, start_new_session=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if frozen:                          # the Mac goes to sleep while the new version is starting
+        end = time.time() + 30
+        while time.time() < end and not (home / "data" / "starting").exists():
+            time.sleep(0.05)
+        os.killpg(run.pid, signal.SIGSTOP)
+        time.sleep(frozen)
+        os.killpg(run.pid, signal.SIGCONT)
+    assert run.wait(90) == 0
     old.wait(10)
     end = time.time() + 10
     up = False
@@ -289,6 +298,13 @@ def test_real_update(tmp_path):
     assert up and (home / "VERSION").read_text().strip() == "2026010102"
     assert (home / "data" / "ran").read_text().split() == ["2026010101", "2026010102"]
     assert not (home / "data" / "bad_version").exists() and (home / "data" / "mine.txt").read_text() == "keep"
+
+
+def test_a_mac_that_sleeps_during_the_update_keeps_the_new_version(tmp_path):
+    home, up = _install(tmp_path, "open('data/starting', 'w').close(); import time; end = time.monotonic() + 11\nwhile time.monotonic() < end: time.sleep(.1)",
+                        wait=8, frozen=9)
+    assert up and (home / "VERSION").read_text().strip() == "2026010102"
+    assert not (home / "data" / "bad_version").exists()
 
 
 def test_a_version_that_crashes_is_undone(tmp_path):
