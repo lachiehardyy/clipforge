@@ -321,8 +321,10 @@ def run_publish(pub_id, user_id, platform, file_path, opts):
         if platform == "youtube":
             import bufferpost
             clip = db.q("SELECT clip_id FROM publishes WHERE id=?", (pub_id,), one=True)
-            _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private",
-                                    paid=bool(bufferpost._campaign_of(clip["clip_id"])[0]))
+            import campaigns
+            camp = bufferpost._campaign_of(clip["clip_id"])[0]
+            title, desc = campaigns.tagged(camp, "youtube", title, 100), campaigns.tagged(camp, "youtube", desc, 300)
+            _, url = youtube_upload(token, file_path, title, desc, opts.get("yt_privacy") or "private", paid=bool(camp))
             db.update("publishes", pub_id, status="done", url=url, stage="done", updated=time.time(),
                       message="Uploaded to YouTube (" + (opts.get("yt_privacy") or "private") + ")")
         else:

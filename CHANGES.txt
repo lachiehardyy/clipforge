@@ -1,6 +1,12 @@
-2026-12-26 01 - Clips are no longer lost when YouTube stops taking videos.
+2026-12-27 03 - Clips are no longer lost when YouTube stops taking videos.
 - YouTube only takes so many videos from a channel in a day. When it refuses a clip for that reason, ClipForge now keeps the clip and tries again every 2 hours, at your posting times. Until now that clip was never posted, and the next one was tried and lost the same way.
 - Scheduled clips keep their place too. Clips refused this way in the last few days are picked up again by themselves.
+
+2026-12-27 01 - Claude can set up new campaigns in ClipForge by itself.
+- When Claude joins a campaign for you on Content Rewards, it now leaves ClipForge a note on your Mac. Within a minute ClipForge adds the campaign with its rules and hashtags, follows its creators, starts on its videos, and sends you a phone alert that it's running. Claude doesn't open ClipForge in Chrome for this.
+- Some campaigns want the creator's account tagged. ClipForge now adds it to the YouTube title and to the first line on TikTok for those campaigns.
+- Campaigns you're no longer in can be removed the same way. Their details and submissions are kept in a file first.
+- A new campaign no longer gets the number of a deleted one, so it can't pick up the old campaign's clips.
 
 2026-12-25 01 - One number for how many videos are posted a day.
 - The top of the Publishing page now has "Videos to post a day": tap 5, 10, 15, 20 or 30, or type your own (up to 50). It shows how many went up today, and says so when your posting times can't fit that many.
