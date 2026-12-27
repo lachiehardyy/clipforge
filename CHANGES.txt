@@ -1,3 +1,9 @@
+2026-12-27 02 - Every post is also checked against Instagram's rules, and TikTok's newest ones.
+- The built-in AI now also stops clips that advertise alcohol, vapes, cigarettes or guns, that wish death or a disease on someone or humiliate them with sexual insults, that praise a terrorist or hate group, or that show nudity or a dangerous challenge. Clips already waiting are read again.
+- "Post by hand" has a caption for each app. TikTok and Instagram both allow 5 hashtags at most, so the campaign's own come first. The YouTube Shorts hashtags are left out for Instagram.
+- On a paid campaign clip it says which switch to turn on, because both apps want paid clips labelled. An app the campaign doesn't allow isn't offered.
+- A clip in which a slur can still be heard can't be downloaded there any more.
+
 2026-12-25 01 - One number for how many videos are posted a day.
 - The top of the Publishing page now has "Videos to post a day": tap 5, 10, 15, 20 or 30, or type your own (up to 50). It shows how many went up today, and says so when your posting times can't fit that many.
 - It counts everything ClipForge posts by itself: top clips, scheduled and approved clips, and Campaign automation. There used to be separate numbers for these further down the page, and they added up. Those are gone, and your number is kept.

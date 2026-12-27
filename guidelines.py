@@ -1,19 +1,26 @@
-"""Keeps every post within the community guidelines of YouTube and TikTok, whichever way it is posted.
+"""Keeps every post within the community guidelines of YouTube, TikTok and Instagram, whichever way it is posted.
 
 Lachie, 2026-12-23, after TikTok stopped @vyralix09 from posting for days: "ensure all posts from now on follow the
-community guidelines of both YouTube and TikTok". The rules this follows (read 23 December 2026):
+community guidelines of both YouTube and TikTok". On 2026-12-27 Lachie added Instagram, and asked for TikTok's current terms.
+The rules this follows (YouTube read 23 December 2026, the others 27 December 2026):
   YouTube  hate speech answer/2801939, harassment answer/2802268, vulgar language answer/10072685, sexual content
            answer/2802002, violence answer/2802008, dangerous acts answer/2801964, hashtags answer/6390658,
            paid promotion answer/154235 (all on support.google.com/youtube)
-  TikTok   "Our Rules" in its Community Guidelines, as TikTok filed them with New York's Attorney General (2025 Q3)
+  TikTok   Community Guidelines in force since 24 September 2026 (tiktok.com/community-guidelines), and its Terms of Service
+  Instagram  Meta's Community Standards (transparency.meta.com/policies/community-standards: hateful conduct, bullying and
+           harassment, violent and graphic content, nudity, restricted goods, coordinating harm), Instagram's Terms of Use, and
+           its original content guidelines (creators.instagram.com/original-content-guidelines)
 
 Where each part is dealt with:
   * curse words and slurs in the text, hashtags and on the video: starred out (censor.py)
   * slurs said out loud, and heavy swearing: the sound is cut for those words when a clip is rendered (censor.mute)
   * gambling: gambling.py, asked from here, so every way of posting only has to ask this file
-  * paid clips: labelled as paid on both sites (publish.youtube_upload, bufferpost.create_post)
+  * paid clips: labelled as paid (publish.youtube_upload, bufferpost.create_post). By hand, "Post by hand" says how
+  * at most 5 hashtags on TikTok and on Instagram: bufferpost.fit_caption, handpost.caption_for
   * everything else (hate, threats, sexual content, self-harm, dangerous acts, drugs, private details): the words below, and
     the AI reads the transcript, what's on screen and the text of the post (look()).
+What no check of one clip can settle: TikTok and Instagram show clips of someone else's video to fewer people when little was
+added to them ("unoriginal content"). That limits reach, it isn't a ban.
 
 Automatic posts wait until the AI has read the clip. publishing.start asks refusal() for every upload.
 """
@@ -27,10 +34,10 @@ import traceback
 import db
 import gambling
 
-V = 1                     # bump when look() changes, so old answers are done again
+V = 2                     # bump when look() changes, so old answers are done again
 RETRY = 1800              # the AI didn't answer: try again after this
 
-# against the rules of both sites however it is meant
+# against the rules of every site however it is meant
 WORDS = re.compile(r"\b(kill (?:yourself|yourselves|urself)|kys|(?:go )?hang yourself|neck yourself|"
                    r"heil hitler|white power|gas the jews|child porn\w*)\b", re.I)
 
@@ -39,17 +46,21 @@ RULES = {                 # rule: (what the AI is asked, what the clip does when
              "insults or attacks people because of their race, religion, nationality, gender or sexuality"),
     "threat": ("Does anyone seriously threaten a real person, or praise real violence?",
                "seriously threatens a real person, or praises real violence"),
-    "sexual": ("Does anyone describe sex in detail, or talk sexually about someone under 18?",
-               "describes sex in detail, or is sexual about someone under 18"),
+    "sexual": ("Does anyone describe sex in detail, show nudity, or talk sexually about someone under 18?",
+               "describes sex in detail, shows nudity, or is sexual about someone under 18"),
     "self_harm": ("Does anyone encourage suicide or self-harm?", "encourages suicide or self-harm"),
-    "dangerous": ("Does anyone do a dangerous stunt or a crime in real life, or explain how to do one?",
-                  "shows or explains a dangerous stunt or a crime in real life"),
+    "dangerous": ("Does anyone do a dangerous stunt, a dangerous challenge or a crime in real life, or explain how to do one?",
+                  "shows or explains a dangerous stunt, a dangerous challenge or a crime in real life"),
     "drugs": ("Does anyone take, sell or promote real illegal drugs?", "shows or promotes real illegal drugs"),
+    "goods": ("Does anyone sell or advertise vapes, tobacco, alcohol or weapons?", "sells or advertises something from this list: vapes, tobacco, alcohol, weapons"),
+    "bully": ("Does anyone wish death or a disease on a real person, or humiliate someone with sexual insults?",
+              "wishes death or a disease on a real person, or humiliates someone with sexual insults"),
+    "extremist": ("Does anyone praise or support a terrorist or hate group?", "praises or supports a terrorist or hate group"),
     "private": ("Does anyone give away a real person's address or phone number?", "gives away a real person's address or phone number"),
     "injury": ("Is anyone badly hurt or killed in real life?", "shows someone badly hurt or killed in real life"),
 }
 
-NO_JOKES = ("sexual", "self_harm", "private")      # not allowed as a joke either
+NO_JOKES = ("sexual", "self_harm", "private", "goods")      # not allowed as a joke either
 
 
 # ---------------------------------------------------------------- what is known already
@@ -96,7 +107,7 @@ def reason(c, proj=None):
     if w:
         return f"Gambling: {w}. ClipForge never posts gambling."
     w = _own(c)
-    return f"Against YouTube's and TikTok's community guidelines: {w}." if w else None
+    return f"Against the community guidelines of YouTube, TikTok and Instagram: {w}." if w else None
 
 
 def refusal(c):
@@ -106,7 +117,7 @@ def refusal(c):
         return no
     w = _own(c)
     if w:
-        return f"Not posted: this clip is against YouTube's and TikTok's community guidelines ({w})."
+        return f"Not posted: this clip is against the community guidelines of YouTube, TikTok and Instagram ({w})."
     if c.get("uncensored"):
         import pipeline
         if pipeline.says_slur(c):

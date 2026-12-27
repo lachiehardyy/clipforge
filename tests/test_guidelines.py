@@ -13,6 +13,7 @@ import db
 import engine
 import gambling
 import guidelines
+import handpost
 import localai
 import pipeline
 import postplan
@@ -195,3 +196,59 @@ def test_paid_clips_are_labelled_on_youtube(tmp_path, monkeypatch, paid):
     publish.youtube_upload("t", str(f), "x", "y", "public", paid=paid)
     assert ("paidProductPlacementDetails" in sent["params"]["part"]) is paid
     assert sent["json"].get("paidProductPlacementDetails") == ({"hasPaidProductPlacement": True} if paid else None)
+
+
+# ---------------------------------------------------------------- posting by hand (Instagram)
+
+def _on_youtube(uid, cid):
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created, mode, url) VALUES(?,?,'youtube','done',?,'auto','https://youtu.be/x')",
+         (cid, uid, time.time()))
+
+
+def _campaign(monkeypatch, **camp):
+    import rules
+    ctx = {"campaign": camp and {"name": "TJR", "attribution": "", **camp}}
+    monkeypatch.setattr(rules, "context_for_project", lambda p, *a, **k: ctx)
+
+
+TAGS = ["#gaming", "#trending", "#trend", "#fyp", "#foryoupage", "#viral", "#shorts", "#ytshorts", "#youtubeshorts"]
+
+
+def test_captions_by_hand_fit_tiktok_and_instagram(client, monkeypatch):
+    uid = me(client)
+    cid = clip(project(uid), cap={"main": "He did NOT see that", "title": "t", "tags": TAGS})
+    _on_youtube(uid, cid)
+    _campaign(monkeypatch, hashtags="#TJR #tjrclips")
+    p = handpost.items(uid)[0]["platforms"]
+    for k in ("tiktok", "instagram"):
+        tags = re.findall(r"#\w+", p[k]["caption"])
+        assert len(tags) == 5 and {"#tjr", "#tjrclips", "#gaming"} <= {t.lower() for t in tags}, p[k]
+        assert not any("shorts" in t for t in tags) and p[k]["caption"].startswith("He did NOT see that")
+    assert "paid partnership" in p["instagram"]["paid"] and "Branded content" in p["tiktok"]["paid"]
+
+
+def test_a_clip_without_a_campaign_isnt_called_paid_and_never_gets_shorts_tags_on_instagram(client, monkeypatch):
+    uid = me(client)
+    cid = clip(project(uid), cap={"main": "Wild", "title": "t", "tags": ["#shorts", "#gaming"]})
+    _on_youtube(uid, cid)
+    _campaign(monkeypatch)
+    p = handpost.items(uid)[0]["platforms"]["instagram"]
+    assert p["paid"] is None and p["caption"] == "Wild\n\n#gaming"
+
+
+def test_a_campaign_that_doesnt_want_instagram_isnt_offered_there(client, monkeypatch):
+    uid = me(client)
+    cid = clip(project(uid), cap={"main": "Wild", "title": "t", "tags": []})
+    _on_youtube(uid, cid)
+    _campaign(monkeypatch, hashtags="", platforms="youtube, tiktok")
+    assert list(handpost.items(uid)[0]["platforms"]) == ["tiktok"]
+
+
+def test_a_clip_with_a_slur_still_in_its_sound_cant_be_downloaded_to_post(client):
+    uid, cid = _setup(client)
+    c = db.get_clip(cid)
+    _on_youtube(uid, cid)
+    assert cid in [i["clip_id"] for i in handpost.items(uid)]
+    _says(c["project_id"], (c["t0"] + 3, "nigga"))
+    db.update("clips", cid, uncensored=3)
+    assert cid not in [i["clip_id"] for i in handpost.items(uid)]
