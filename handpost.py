@@ -8,14 +8,20 @@ A platform is finished for a clip once it has a posted job there (by hand, or by
 or you pressed "Skip".
 """
 import json
+import re
 import time
 
+import bufferpost
 import campaigns
 import censor
 import db
+import rules
 
 PLATFORMS = (("tiktok", "TikTok", "https://www.tiktok.com/upload"),
              ("instagram", "Instagram", "https://www.instagram.com/"))
+# both apps want paid clips labelled with their own switch: a hashtag such as #ad doesn't count
+PAID = {"tiktok": "Paid clip: before you post, open More options > Content disclosure and turn on Branded content.",
+        "instagram": "Paid clip: before you share, open More options and turn on Add paid partnership label."}
 KEYS = tuple(p[0] for p in PLATFORMS)
 
 
@@ -24,6 +30,20 @@ def caption_text(clip):
     main = censor.text((cap.get("main") or clip.get("title") or "").strip())
     tags = " ".join(filter(None, (censor.text("#" + t.lstrip("#")) for t in cap.get("tags") or [])))
     return main, tags, (main + ("\n\n" + tags if tags else "")).strip()
+
+
+def caption_for(clip, plat, camp, required):
+    """The caption for one app. TikTok and Instagram both take 5 hashtags at most: the campaign's own stay first."""
+    full = caption_text(clip)[2]
+    have = {t.lower() for t in re.findall(r"(?<!\w)#\w+", full)}
+    missing = " ".join(dict.fromkeys(t for t in required if t.lower() not in have))
+    if missing:
+        full = f"{full}\n\n{missing}".strip()
+    if plat == "instagram":             # the YouTube Shorts hashtags are misleading there
+        off = [t for t in bufferpost.SHORTS_TAGS if t not in [r.lower() for r in required]]
+        full = re.sub(r"[ \t]*(?<!\w)#\w+", lambda m: "" if m.group(0).strip().lower() in off else m.group(0), full)
+        full = re.sub(r"\n[ \t]+", "\n", full).strip()
+    return bufferpost.fit_caption(campaigns.tagged(camp, plat, full, 300), required)
 
 
 def _status(user_id, clip_id, plat):
@@ -49,12 +69,18 @@ def items(user_id, include_done=False, limit=200):
         if not c or guidelines.reason(c):
             continue
         plats = {}
+        camp, required = bufferpost._campaign_of(c["id"])
+        proj = db.get_project(c["project_id"]) if camp else None
         for key, label, url in PLATFORMS:
             s = _status(user_id, c["id"], key)
+            if not s and camp and not rules.platform_allowed(proj, key)[0]:
+                continue                   # the campaign doesn't want it there
             plats[key] = {"label": label, "upload_url": url, "state": (s["status"] if s else "todo"),
-                          "url": s["url"] if s else None, "at": s["created"] if s else None}
+                          "url": s["url"] if s else None, "at": s["created"] if s else None,
+                          "caption": caption_for(c, key, camp, required), "paid": PAID[key] if camp else None}
         to_submit = campaigns.waiting_for_clip(user_id, c["id"])
-        if not c.get("file"):              # its video left the Mac: nothing to post by hand, but it may still have to be submitted
+        gone = not c.get("file") or bool(guidelines.refusal(c))     # refused: a slur can still be heard in it
+        if gone:                           # its video left the Mac: nothing to post by hand, but it may still have to be submitted
             plats = {k: p for k, p in plats.items() if p["state"] != "todo"}
             if not to_submit:
                 continue
@@ -65,7 +91,7 @@ def items(user_id, include_done=False, limit=200):
         out.append({"clip_id": c["id"], "title": c["title"], "has_thumb": bool(c.get("thumb")),
                     "youtube_url": r["yt_url"], "youtube_at": r["yt_at"], "on_youtube": not r.get("off_yt"), "caption": main, "tags": tags,
                     "caption_full": full, "platforms": plats, "todo": todo, "to_submit": to_submit,
-                    "download": f"/media/clip/{c['id']}?dl=1" if c.get("file") else None})
+                    "download": f"/media/clip/{c['id']}?dl=1" if not gone else None})
     return out
 
 
