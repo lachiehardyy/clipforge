@@ -329,6 +329,12 @@ def _m38_campaign_tags():
     _add_cols("campaigns", (("tag_youtube", "TEXT"), ("tag_tiktok", "TEXT")))
 
 
+def _m39_lowest_rating():
+    """No clip rated under 75 is posted or kept (Lachie, 2026-12-27): saved bars below that move up."""
+    db.x("UPDATE settings SET value='75' WHERE key IN ('video_score', 'quality_threshold', 'auto_min_score') AND value<>'' "
+         "AND CAST(value AS REAL)<75")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -364,7 +370,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (35, "posted clips leave the Mac straight away", _m35_posted_now),
               (36, "every post follows the community guidelines", _m36_guidelines),
               (37, "one number for how many videos are posted a day", _m37_one_daily_number),
-              (38, "tag the creator where a campaign asks for it", _m38_campaign_tags)]
+              (38, "tag the creator where a campaign asks for it", _m38_campaign_tags),
+              (39, "no clip under 75 is posted or kept", _m39_lowest_rating)]
 
 
 def migrate():

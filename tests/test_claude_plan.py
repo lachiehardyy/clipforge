@@ -248,10 +248,11 @@ def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready, mon
     client.put("/api/settings", json={"top_auto_score": "80"})
     st, pid = db.get_settings(uid), db.get_clip(cid)["project_id"]
     assert triage.goes_anyway(pid, 79, st, uid) and not triage.goes_anyway(pid, 80, st, uid)
-    assert not triage.goes_anyway(pid, 40, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
+    assert not triage.goes_anyway(pid, 79, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
+    assert triage.goes_anyway(pid, 74, {**st, "queue_auto": "0"}, uid)           # under 75 always goes
     import autopost
-    monkeypatch.setattr(autopost, "_video", lambda c, cfg: c["project_id"] == pid)      # a one-video campaign: 65 is enough
-    assert not triage.goes_anyway(pid, 70, st, uid) and triage.goes_anyway(pid, 64, st, uid)
+    monkeypatch.setattr(autopost, "_video", lambda c, cfg: c["project_id"] == pid)      # a one-video campaign: 75 is enough
+    assert not triage.goes_anyway(pid, 75, st, uid) and triage.goes_anyway(pid, 74, st, uid)
     pipeline.clip_hook_and_caption(T, "", "h", "writer", ctx={"user_id": uid}, claude=False)
     assert not fake.calls()
 

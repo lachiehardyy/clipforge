@@ -18,7 +18,7 @@ def clip(pid, judge=None, text="no way bro that was insane", t0=10.0, t1=40.0, q
          file="projects/x/clip.mp4"):
     return db.x("INSERT INTO clips(project_id, idx, t0, t1, title, score, subs, reasons, transcript, layout, captions, status, "
                 "created, judge, qc, decision, cap, file) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (pid, 1, t0, t1, "A clip", (judge or {}).get("total", 60), "{}", "[]", text, "auto", 1, "ready", time.time(),
+                (pid, 1, t0, t1, "A clip", (judge or {}).get("total", 80), "{}", "[]", text, "auto", 1, "ready", time.time(),
                  json.dumps(judge) if judge else None, json.dumps(qc) if qc else None, decision,
                  json.dumps(cap) if cap else None, file))
 

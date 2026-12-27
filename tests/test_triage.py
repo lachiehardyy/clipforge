@@ -237,7 +237,7 @@ def test_failed_render_puts_the_old_hook_back_and_is_tried_again(client, monkeyp
 
 
 def test_clips_you_touched_and_queues_without_auto_posting_are_left_alone(client, monkeypatch):
-    uid, cid = _setup(client, score=70)
+    uid, cid = _setup(client, score=78)
     client.patch(f"/api/clips/{cid}", json={"cap": CAP})
     triage.sweep()
     assert db.get_clip(cid)["let_go"] is None
@@ -448,3 +448,37 @@ def test_newest_stream_goes_first(client):
     clips = [db.get_clip(i) for i in (old, new, best, video)]
     assert [c["id"] for c in autopost.in_order(clips, {db.get_clip(video)["project_id"]})] == [video, best, new, old]
     assert [c["id"] for c in autopost.candidates(uid) if c["id"] in (old, new, best)] == [best, new, old]
+
+
+def test_nothing_under_75_stays_whatever_the_settings(client):
+    import queuerules
+    import schema
+    from helpers import project
+    uid, cid = _setup(client, score=90)
+    pid = db.get_clip(cid)["project_id"]
+    camp = db.x("INSERT INTO campaigns(user_id, name, active, video_url, created) VALUES(?,?,?,?,?)",
+                (uid, "One stream", 1, "https://www.twitch.tv/videos/1", time.time()))
+    video = project(uid, campaign_id=camp)
+    db.update("campaigns", camp, video_project_id=video)
+    client.put("/api/settings", json={"video_score": "65", "quality_threshold": "60", "top_auto": "0"})
+    assert autopost.score_bar(autopost.settings(uid), True) == 75 and queuerules.limits(db.get_settings(uid), video)[0] == 75
+
+    def made(score, project_id=pid, **kw):
+        c = {**db.get_clip(cid), "project_id": project_id, "score": score, "judge": json.dumps({"total": score}), "file": _video(), **kw}
+        c.pop("id")
+        return db.x(f"INSERT INTO clips({','.join(c)}) VALUES({','.join('?' * len(c))})", tuple(c.values()))
+    low, low_video, edge = made(74), made(74, video), made(75, video)
+    approved, mine = made(60, decision="approved"), made(60, mine=1)
+    posted, planned = made(60), made(60)
+    db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created) VALUES(?,?,?,?,?)", (posted, uid, "youtube", "done", time.time()))
+    db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, status, created) VALUES(?,?,?,?,?,?)",
+         (uid, planned, "youtube", time.time() + 9e4, "waiting", time.time()))
+    triage.sweep()                                  # automatic posting is off: the rule still holds
+    for gone in (low, low_video):
+        c = db.get_clip(gone)
+        assert c["let_go"] and c["file"] is None and c["let_go_why"] == "Rated 74. Every clip needs 75 or more."
+    assert not any(db.get_clip(x)["let_go"] for x in (cid, edge, approved, mine, posted, planned))
+    assert not {low, low_video} & set(_pending(client))
+    schema._m39_lowest_rating()
+    st = db.get_settings(uid)
+    assert (st["video_score"], st["quality_threshold"]) == ("75", "75")
