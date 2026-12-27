@@ -86,6 +86,119 @@ def creator_json(c):
     return out
 
 
+def _campaign_fields(b, user, partial, cur=None):
+    f = {}
+    for k, lim in (("name", 120), ("url", 400), ("platforms", 120), ("attribution", 400), ("hashtags", 300),
+                   ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
+        if k in b or not partial:
+            f[k] = str(b.get(k) or "").strip()[:lim]
+    if "submit_url" in b or not partial:
+        su = str(b.get("submit_url") or "").strip()[:400]
+        if su and not su.startswith(("http://", "https://")):
+            raise HTTPException(400, "The submit page link should start with https://")
+        f["submit_url"] = su
+    if "brief" in b or not partial:
+        f["brief"] = str(b.get("brief") or "").strip()[:8000]
+    if "payout_type" in b or not partial:
+        pt = b.get("payout_type") or "none"
+        if pt not in ("none", "cpm", "flat", "flat_plus_cpm"):
+            raise HTTPException(400, "Pick how the campaign pays.")
+        f["payout_type"] = pt
+    for k, hi in (("cpm", 10000), ("flat_fee", 1000000), ("budget", 100000000)):
+        if k in b or not partial:
+            f[k] = _num(b.get(k), 0, hi, 0) if b.get(k) not in (None, "") else None
+    if "currency" in b or not partial:
+        f["currency"] = (re.sub(r"[^A-Za-z]", "", str(b.get("currency") or "USD"))[:3] or "USD").upper()
+    if "submit_minutes" in b or not partial:
+        f["submit_minutes"] = int(_num(b.get("submit_minutes"), 5, 1440, 30)) if b.get("submit_minutes") not in (None, "") else 30
+    for k in ("approval_required", "auto_publish_ok"):
+        if k in b:
+            f[k] = 1 if b[k] else 0
+    if "joined" in b:          # you say you joined it on the campaign's site; ClipForge never joins for you
+        f["joined"] = 1 if b["joined"] else 0
+        f["joined_at"] = time.time() if b["joined"] else None
+    for k in ("start_date", "end_date"):
+        if k in b or not partial:
+            v = str(b.get(k) or "").strip()
+            if v and not DATE_RE.match(v):
+                raise HTTPException(400, "Dates look like 2026-12-31.")
+            f[k] = v
+    for k in ("min_len", "max_len"):
+        if k in b or not partial:
+            f[k] = _num(b.get(k), 0, 600, 0) if b.get(k) not in (None, "") else 0
+    if "active" in b:
+        f["active"] = 1 if b["active"] else 0
+    if "watermark_id" in b or not partial:
+        f["watermark_id"] = _fk("watermarks", b.get("watermark_id"), user, "watermark")
+    if "profile_id" in b or not partial:
+        f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
+    if "clip_profile" in b or not partial:
+        f["clip_profile"] = _clip_profile(b.get("clip_profile"))
+    import campaigns as _cm
+    try:
+        f.update(_cm.video_fields(b, cur))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return f
+
+
+def _video_changed(before, after):
+    return (after.get("video_url") or "") and any(
+        (before or {}).get(k) != after.get(k) for k in ("video_url", "video_from", "video_to"))
+
+
+def _start_campaign_video(before, cid):
+    """Saving a campaign with a (new or changed) video, or video window, starts clipping that video."""
+    import campaigns as _cm
+    c = db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True)
+    if _video_changed(before, c) or (c.get("video_url") and not c.get("video_project_id")):
+        _cm.start_video(c)
+
+
+def save_campaign(user, b, cid=None):
+    """Add a campaign, or change one, and start clipping its video when it has a new one. -> the campaign's row.
+    Used by the Campaigns page and by campaigninbox.py. Raises HTTPException with a message for the person."""
+    cur = _own("campaigns", cid, user) if cid else None
+    f = _campaign_fields(b, user, bool(cur), cur)
+    if ("name" in f or not cur) and not f["name"]:
+        raise HTTPException(400, "Give the campaign a name.")
+    lo, hi = (f.get(k, (cur or {}).get(k)) for k in ("min_len", "max_len"))
+    if lo and hi and lo > hi:
+        raise HTTPException(400, "The minimum length is longer than the maximum.")
+    if not cur:
+        # a deleted campaign's number is never used again while its videos or submissions still point at it
+        cid = db.q("SELECT 1 + MAX(COALESCE((SELECT MAX(id) FROM campaigns), 0), COALESCE((SELECT MAX(campaign_id) FROM projects), 0), "
+                   "COALESCE((SELECT MAX(campaign_id) FROM submissions), 0)) AS n", one=True)["n"]
+        db.x("INSERT INTO campaigns(id, user_id, " + ", ".join(f) + ", created) VALUES(?,?," + ",".join("?" * len(f)) + ",?)",
+             (cid, user["id"], *f.values(), time.time()))
+    elif f:
+        db.update("campaigns", cid, **f)
+    _start_campaign_video(cur, cid)
+    return db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True)
+
+
+def remove_campaign(user, cid):
+    _own("campaigns", cid, user)
+    db.x("UPDATE creators SET campaign_id=NULL WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
+    db.x("DELETE FROM submissions WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
+    db.x("DELETE FROM campaigns WHERE id=?", (cid,))
+
+
+def insert_creator(user, plat, handle, url, info, body):
+    """Add a creator's row (the channel was looked up already; info is empty when that didn't work). -> its id"""
+    return db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, "
+                "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created, clip_profile) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (user["id"], info.get("name") or body.get("display") or handle.lstrip("@"), plat, handle, url,
+                 str(info["channel_id"]) if info.get("channel_id") else None, "active",
+                 0, "", 0 if body.get("auto") is False else 1,
+                 _fk("campaigns", body.get("campaign_id"), user, "campaign"),
+                 _fk("profiles", body.get("profile_id"), user, "instruction profile"),
+                 _fk("watermarks", body.get("watermark_id"), user, "watermark"),
+                 str(body.get("instructions") or "")[:2000], 1 if info else 0, time.time(),
+                 _clip_profile(body.get("clip_profile"))))
+
+
 def register(app, current_user, clip_json, project_json, DATA, media):
     # ------------------------------------------------------------------ monitor summary + inbox
     @app.get("/api/monitor")
@@ -192,16 +305,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                 "name": info.get("name") or handle.lstrip("@")}, verified)
             _scan_bg(cid)
             return creator_json(db.q("SELECT * FROM creators WHERE id=?", (cid,), one=True))
-        cid = db.x("INSERT INTO creators(user_id, name, platform, handle, url, channel_id, status, permission, "
-                   "permission_note, auto, campaign_id, profile_id, watermark_id, instructions, verified, created, clip_profile) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (user["id"], info.get("name") or body.get("display") or handle.lstrip("@"), plat, handle, url,
-                    str(info["channel_id"]) if info.get("channel_id") else None, "active",
-                    0, "", 0 if body.get("auto") is False else 1,
-                    _fk("campaigns", body.get("campaign_id"), user, "campaign"),
-                    _fk("profiles", body.get("profile_id"), user, "instruction profile"),
-                    _fk("watermarks", body.get("watermark_id"), user, "watermark"),
-                    str(body.get("instructions") or "")[:2000], verified, time.time(), _clip_profile(body.get("clip_profile"))))
+        cid = insert_creator(user, plat, handle, url, info, body)
         perm_warning = None
         if isinstance(body.get("permission_record"), dict):
             try:
@@ -379,108 +483,21 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         out["clips"] = n
         return out
 
-    def _campaign_fields(b, user, partial, cur=None):
-        f = {}
-        for k, lim in (("name", 120), ("url", 400), ("platforms", 120), ("attribution", 400), ("hashtags", 300),
-                       ("editing", 1500), ("restrictions", 1500), ("instructions", 3000)):
-            if k in b or not partial:
-                f[k] = str(b.get(k) or "").strip()[:lim]
-        if "submit_url" in b or not partial:
-            su = str(b.get("submit_url") or "").strip()[:400]
-            if su and not su.startswith(("http://", "https://")):
-                raise HTTPException(400, "The submit page link should start with https://")
-            f["submit_url"] = su
-        if "brief" in b or not partial:
-            f["brief"] = str(b.get("brief") or "").strip()[:8000]
-        if "payout_type" in b or not partial:
-            pt = b.get("payout_type") or "none"
-            if pt not in ("none", "cpm", "flat", "flat_plus_cpm"):
-                raise HTTPException(400, "Pick how the campaign pays.")
-            f["payout_type"] = pt
-        for k, hi in (("cpm", 10000), ("flat_fee", 1000000), ("budget", 100000000)):
-            if k in b or not partial:
-                f[k] = _num(b.get(k), 0, hi, 0) if b.get(k) not in (None, "") else None
-        if "currency" in b or not partial:
-            f["currency"] = (re.sub(r"[^A-Za-z]", "", str(b.get("currency") or "USD"))[:3] or "USD").upper()
-        if "submit_minutes" in b or not partial:
-            f["submit_minutes"] = int(_num(b.get("submit_minutes"), 5, 1440, 30)) if b.get("submit_minutes") not in (None, "") else 30
-        for k in ("approval_required", "auto_publish_ok"):
-            if k in b:
-                f[k] = 1 if b[k] else 0
-        if "joined" in b:          # you say you joined it on the campaign's site; ClipForge never joins for you
-            f["joined"] = 1 if b["joined"] else 0
-            f["joined_at"] = time.time() if b["joined"] else None
-        for k in ("start_date", "end_date"):
-            if k in b or not partial:
-                v = str(b.get(k) or "").strip()
-                if v and not DATE_RE.match(v):
-                    raise HTTPException(400, "Dates look like 2026-12-31.")
-                f[k] = v
-        for k in ("min_len", "max_len"):
-            if k in b or not partial:
-                f[k] = _num(b.get(k), 0, 600, 0) if b.get(k) not in (None, "") else 0
-        if "active" in b:
-            f["active"] = 1 if b["active"] else 0
-        if "watermark_id" in b or not partial:
-            f["watermark_id"] = _fk("watermarks", b.get("watermark_id"), user, "watermark")
-        if "profile_id" in b or not partial:
-            f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
-        if "clip_profile" in b or not partial:
-            f["clip_profile"] = _clip_profile(b.get("clip_profile"))
-        import campaigns as _cm
-        try:
-            f.update(_cm.video_fields(b, cur))
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return f
-
-    def _video_changed(before, after):
-        return (after.get("video_url") or "") and any(
-            (before or {}).get(k) != after.get(k) for k in ("video_url", "video_from", "video_to"))
-
-    def _start_campaign_video(before, cid):
-        """Saving a campaign with a (new or changed) video, or video window, starts clipping that video."""
-        import campaigns as _cm
-        c = db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True)
-        if _video_changed(before, c) or (c.get("video_url") and not c.get("video_project_id")):
-            _cm.start_video(c)
-
     @app.get("/api/campaigns")
     def list_campaigns(user=Depends(current_user)):
         return [campaign_json(c) for c in db.q("SELECT * FROM campaigns WHERE user_id=? ORDER BY id", (user["id"],))]
 
     @app.post("/api/campaigns")
     async def add_campaign(request: Request, user=Depends(current_user)):
-        f = _campaign_fields(await request.json(), user, False)
-        if not f["name"]:
-            raise HTTPException(400, "Give the campaign a name.")
-        if f["min_len"] and f["max_len"] and f["min_len"] > f["max_len"]:
-            raise HTTPException(400, "The minimum length is longer than the maximum.")
-        cid = db.x("INSERT INTO campaigns(user_id, " + ", ".join(f) + ", created) VALUES(?," + ",".join("?" * len(f)) + ",?)",
-                   (user["id"], *f.values(), time.time()))
-        _start_campaign_video(None, cid)
-        return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+        return campaign_json(save_campaign(user, await request.json()))
 
     @app.patch("/api/campaigns/{cid}")
     async def patch_campaign(cid: int, request: Request, user=Depends(current_user)):
-        c = _own("campaigns", cid, user)
-        f = _campaign_fields(await request.json(), user, True, c)
-        lo, hi = f.get("min_len", c["min_len"]), f.get("max_len", c["max_len"])
-        if lo and hi and lo > hi:
-            raise HTTPException(400, "The minimum length is longer than the maximum.")
-        if "name" in f and not f["name"]:
-            raise HTTPException(400, "Give the campaign a name.")
-        if f:
-            db.update("campaigns", cid, **f)
-        _start_campaign_video(c, cid)
-        return campaign_json(db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True))
+        return campaign_json(save_campaign(user, await request.json(), cid))
 
     @app.delete("/api/campaigns/{cid}")
     def delete_campaign(cid: int, user=Depends(current_user)):
-        _own("campaigns", cid, user)
-        db.x("UPDATE creators SET campaign_id=NULL WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
-        db.x("DELETE FROM submissions WHERE campaign_id=? AND user_id=?", (cid, user["id"]))
-        db.x("DELETE FROM campaigns WHERE id=?", (cid,))
+        remove_campaign(user, cid)
         return {"ok": True}
 
     @app.post("/api/campaigns/{cid}/creators")

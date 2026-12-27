@@ -2,7 +2,8 @@
 with their submit-within timer, and track earnings.
 
 ClipForge never joins a campaign, accepts terms or submits anything on a campaign site itself. There is no public
-API for these campaign platforms; "joined" and "submitted" are things you tell it you did. If you set it up
+API for these campaign platforms; "joined" and "submitted" are things you tell it you did, or that Claude did for you
+(campaigninbox.py). If you set it up
 (Publishing > "Claude submits to Content Rewards"), ClipForge asks your Claude scheduled task to submit a freshly
 posted clip in your own signed-in Chrome, inside Content Rewards' 30-minute window (crsubmit.py).
 Earnings are either what you recorded, or a clearly labelled estimate from recorded views and the campaign's CPM.
