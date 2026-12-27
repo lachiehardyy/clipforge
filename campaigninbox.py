@@ -126,7 +126,8 @@ def _video(user, camp, v):
 
 FIELDS = ("name", "url", "submit_url", "start_date", "end_date", "platforms", "min_len", "max_len", "attribution",
           "hashtags", "editing", "restrictions", "instructions", "payout_type", "cpm", "flat_fee", "budget", "currency",
-          "brief", "submit_minutes", "joined", "active", "clip_profile", "video_url", "video_from", "video_to")
+          "brief", "submit_minutes", "joined", "active", "clip_profile", "video_url", "video_from", "video_to",
+          "tag_youtube", "tag_tiktok")
 
 
 def _set(user, note):

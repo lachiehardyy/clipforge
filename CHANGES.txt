@@ -1,5 +1,6 @@
 2026-12-27 01 - Claude can set up new campaigns in ClipForge by itself.
 - When Claude joins a campaign for you on Content Rewards, it now leaves ClipForge a note on your Mac. Within a minute ClipForge adds the campaign with its rules and hashtags, follows its creators, starts on its videos, and sends you a phone alert that it's running. Claude doesn't open ClipForge in Chrome for this.
+- Some campaigns want the creator's account tagged. ClipForge now adds it to the YouTube title and to the first line on TikTok for those campaigns.
 - Campaigns you're no longer in can be removed the same way. Their details and submissions are kept in a file first.
 - A new campaign no longer gets the number of a deleted one, so it can't pick up the old campaign's clips.
 

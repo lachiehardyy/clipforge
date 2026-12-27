@@ -9,6 +9,7 @@ from datetime import datetime
 from fastapi import Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+import campaigns
 import clip_profiles
 import db
 import finder
@@ -97,6 +98,11 @@ def _campaign_fields(b, user, partial, cur=None):
         if su and not su.startswith(("http://", "https://")):
             raise HTTPException(400, "The submit page link should start with https://")
         f["submit_url"] = su
+    for k in ("tag_youtube", "tag_tiktok"):
+        if k in b:
+            f[k] = str(b[k] or "").strip()
+            if f[k] and not campaigns.HANDLE.match(f[k]):
+                raise HTTPException(400, "The account to tag should look like @name.")
     if "brief" in b or not partial:
         f["brief"] = str(b.get("brief") or "").strip()[:8000]
     if "payout_type" in b or not partial:
@@ -134,9 +140,8 @@ def _campaign_fields(b, user, partial, cur=None):
         f["profile_id"] = _fk("profiles", b.get("profile_id"), user, "instruction profile")
     if "clip_profile" in b or not partial:
         f["clip_profile"] = _clip_profile(b.get("clip_profile"))
-    import campaigns as _cm
     try:
-        f.update(_cm.video_fields(b, cur))
+        f.update(campaigns.video_fields(b, cur))
     except ValueError as e:
         raise HTTPException(400, str(e))
     return f
@@ -149,10 +154,9 @@ def _video_changed(before, after):
 
 def _start_campaign_video(before, cid):
     """Saving a campaign with a (new or changed) video, or video window, starts clipping that video."""
-    import campaigns as _cm
     c = db.q("SELECT * FROM campaigns WHERE id=?", (cid,), one=True)
     if _video_changed(before, c) or (c.get("video_url") and not c.get("video_project_id")):
-        _cm.start_video(c)
+        campaigns.start_video(c)
 
 
 def save_campaign(user, b, cid=None):
@@ -472,13 +476,13 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                                  "watermark_id", "profile_id", "attribution", "hashtags", "editing", "restrictions",
                                  "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
                                  "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes",
-                                 "clip_profile", "submit_url", "video_url", "video_from", "video_to")}
+                                 "clip_profile", "submit_url", "video_url", "video_from", "video_to",
+                                 "tag_youtube", "tag_tiktok")}
         vp = db.get_project(c["video_project_id"]) if c.get("video_project_id") else None
         out["video_project"] = {"id": vp["id"], "status": vp["status"], "message": vp["message"],
                                 "title": vp["title"]} if vp else None
         out["analysis"] = rules._j(c["analysis"], None)
-        import campaigns as _cm
-        out["money"] = _cm.money(c)
+        out["money"] = campaigns.money(c)
         out["creators"] = crs
         out["clips"] = n
         return out

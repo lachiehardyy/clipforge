@@ -82,3 +82,16 @@ def test_bad_notes_are_answered_not_followed(client, box):
     assert not box("z.json", {"action": "set", "name": "No link"})["ok"]
     assert not box("w.json", {"action": "set", "url": URL, "name": "W", "end_date": "soon"})["ok"]
     assert box.state() == {}
+
+
+def test_the_account_a_campaign_wants_tagged(client, box):
+    import campaigns
+    r = box("t.json", {"action": "set", "url": URL, "name": "T", "tag_youtube": "@FoltynGaming3", "tag_tiktok": "@klfoltyn"})
+    c = box.state()[r["id"]]
+    assert campaigns.tagged(c, "youtube", "He broke every rule 💀", 100) == "He broke every rule 💀 @FoltynGaming3"
+    assert campaigns.tagged(c, "youtube", "@foltyngaming3 did it", 100) == "@foltyngaming3 did it"
+    long = campaigns.tagged(c, "youtube", "word " * 25, 100)
+    assert len(long) <= 100 and long.endswith("word @FoltynGaming3")
+    assert campaigns.tagged(c, "tiktok", "Line one\nLine two", 300) == "Line one @klfoltyn\nLine two"
+    assert campaigns.tagged({}, "youtube", "Same", 100) == campaigns.tagged(None, "youtube", "Same", 100) == "Same"
+    assert not box("u.json", {"action": "set", "id": r["id"], "tag_youtube": "not a handle"})["ok"]

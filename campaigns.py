@@ -222,6 +222,21 @@ def on_posted(user_id, clip_id, platform, url=None, when=None):
     return s["id"]
 
 
+HANDLE = re.compile(r"^@[\w.-]{2,40}$")
+
+
+def tagged(camp, platform, text, limit):
+    """The text with the account the campaign wants tagged at the end of its first line, unless it's already in it."""
+    tag = ((camp or {}).get("tag_" + platform) or "").strip()
+    first, _, rest = (text or "").partition("\n")
+    if not HANDLE.match(tag) or re.search(re.escape(tag) + r"(?![\w.-])", first, re.I):
+        return text
+    if len(first) + len(tag) + 1 > limit:
+        first = first[:limit - len(tag) - 1].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    first = (first + " " + tag).strip()
+    return first + ("\n" + rest if rest else "")
+
+
 def waiting_for_clip(user_id, clip_id):
     """Submissions for this clip that are posted but not sent in yet, with where to send them."""
     out = []
