@@ -154,6 +154,7 @@ def in_order(clips, videos=()):
 def candidates(user_id, cfg=None, now=None):
     """Clips that may be posted (or checked) now: newest first (in_order). Doesn't look at the caption check."""
     import guidelines
+    import publish
     import publishing
     import queuerules
     import rules
@@ -178,9 +179,10 @@ def candidates(user_id, cfg=None, now=None):
         if publishing.duplicate(c["id"], "youtube"):
             continue
         if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') "
-                "AND NOT (status='error' AND COALESCE(stage,'')='auth') LIMIT 1",
-                (c["id"],), one=True):
-            continue          # it failed or was cancelled before: left for you (failing to sign in uploads nothing: tried again)
+                "AND NOT (status='error' AND (COALESCE(stage,'')='auth' OR INSTR(COALESCE(message,''), ?)>0)) LIMIT 1",
+                (c["id"], publish.FULL), one=True):
+            continue          # it failed or was cancelled before: left for you (tried again when nothing was uploaded: the
+                              # sign-in failed, or YouTube takes no more videos for now)
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "youtube")[0]:
             continue
@@ -591,7 +593,7 @@ def _sweep(now=None):
         # one number for the day (publishing.daily_target), and clips you scheduled for later today keep their place in it
         most = publishing.daily_target(st) - postplan.reserved_today(u["id"], st, now)
         posted = publishing.times_today(u["id"], now)
-        may = ready and len(posted) < most and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
+        may = ready and len(posted) < most and not publishing.yt_full(st, now) and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
         if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:
             post(u["id"], ready[0], cfg, straight_away=True)      # no posting time, no gap, no turn to wait for
             return

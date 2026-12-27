@@ -222,7 +222,7 @@ def posting_state(j):
     import time
     now = time.time()
     if j["platform"] == "youtube" and j["status"] == "done":
-        for k in ("posting_stopped", "posting_stopped_told"):
+        for k in ("posting_stopped", "posting_stopped_told", "yt_full", "yt_full_told"):
             db.set_setting(j["user_id"], k, "")
     if not signed_out(j):
         return
@@ -234,6 +234,27 @@ def posting_state(j):
     push(j["user_id"], "Posting has stopped: sign in to YouTube", "YouTube signed ClipForge out, so no clips can go up. On "
          "your Mac, open ClipForge > Publishing and connect YouTube again. Waiting clips then post by themselves.",
          tags=["warning"], priority=4, st=st, force=True)
+
+
+def channel_full(j):
+    """YouTube takes no more videos from the channel for now (publish.FULL). Nothing was uploaded: the clip keeps its place
+    and ClipForge tries again every publishing.FULL_WAIT. Said once inside ClipForge, because there's nothing you need to do."""
+    import time
+    import postplan
+    import publish
+    if j["platform"] != "youtube" or j["status"] != "error" or publish.FULL not in (j.get("message") or ""):
+        return False
+    db.set_setting(j["user_id"], "yt_full", str(time.time()))
+    if j["mode"] == "auto_top":
+        db.update("clips", j["clip_id"], auto_posted=None, instant=None)
+    elif j["mode"] == "scheduled":
+        postplan.job_finished(j)
+    if not db.get_settings(j["user_id"]).get("yt_full_told"):
+        db.set_setting(j["user_id"], "yt_full_told", "1")
+        db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
+             (j["user_id"], "YouTube isn't taking more videos from your channel for now, because a lot went up in a short time. "
+              "Your clips keep their place, and ClipForge tries again every 2 hours.", "#/publishing", time.time()))
+    return True
 
 
 def submitted(sub_id):
@@ -255,6 +276,8 @@ def auto_post_result(job_id):
     if not j or j.get("mode") not in ("auto", "auto_top", "auto_tt", "scheduled") or j["status"] not in ("done", "error"):
         return
     posting_state(j)
+    if channel_full(j):
+        return
     if j["mode"] == "auto_top":
         return top_post_result(j)
     if j["mode"] == "scheduled":
