@@ -324,6 +324,11 @@ def _m37_one_daily_number():
     db.x("DELETE FROM settings WHERE key IN ('top_daily_max', 'max_daily_posts')")
 
 
+def _m38_campaign_tags():
+    """Some campaigns want the creator's account tagged in the YouTube title and in TikTok's first line."""
+    _add_cols("campaigns", (("tag_youtube", "TEXT"), ("tag_tiktok", "TEXT")))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -358,7 +363,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (34, "curse words are starred out", _m34_censor),
               (35, "posted clips leave the Mac straight away", _m35_posted_now),
               (36, "every post follows the community guidelines", _m36_guidelines),
-              (37, "one number for how many videos are posted a day", _m37_one_daily_number)]
+              (37, "one number for how many videos are posted a day", _m37_one_daily_number),
+              (38, "tag the creator where a campaign asks for it", _m38_campaign_tags)]
 
 
 def migrate():

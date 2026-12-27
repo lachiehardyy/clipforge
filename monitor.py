@@ -874,12 +874,14 @@ def tick():
     except Exception:
         traceback.print_exc()
     try:
+        import campaigninbox
         import campaigns
         import crsubmit
         import publishing
         campaigns.reminder_sweep(notify)
         crsubmit.auto_submit_sweep()
         crsubmit.inbox_sweep()
+        campaigninbox.sweep()     # campaigns Claude joined for you (it can't open ClipForge itself)
         publishing.retry_sweep()
         publishing.auto_sweep(notify)
     except Exception:

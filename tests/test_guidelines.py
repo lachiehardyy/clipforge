@@ -224,12 +224,13 @@ def test_captions_by_hand_fit_tiktok_and_instagram(client, monkeypatch):
     uid = me(client)
     cid = clip(project(uid), cap={"main": "He did NOT see that", "title": "t", "tags": TAGS})
     _on_youtube(uid, cid)
-    _campaign(monkeypatch, hashtags="#TJR #tjrclips")
+    _campaign(monkeypatch, hashtags="#TJR #tjrclips", tag_tiktok="@tjr")
     p = handpost.items(uid)[0]["platforms"]
     for k in ("tiktok", "instagram"):
         tags = re.findall(r"#\w+", p[k]["caption"])
         assert len(tags) == 5 and {"#tjr", "#tjrclips", "#gaming"} <= {t.lower() for t in tags}, p[k]
         assert not any("shorts" in t for t in tags) and p[k]["caption"].startswith("He did NOT see that")
+    assert "that @tjr\n" in p["tiktok"]["caption"] and "@tjr" not in p["instagram"]["caption"]
     assert "paid partnership" in p["instagram"]["paid"] and "Branded content" in p["tiktok"]["paid"]
 
 

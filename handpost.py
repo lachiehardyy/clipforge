@@ -43,7 +43,7 @@ def caption_for(clip, plat, camp, required):
         off = [t for t in bufferpost.SHORTS_TAGS if t not in [r.lower() for r in required]]
         full = re.sub(r"[ \t]*(?<!\w)#\w+", lambda m: "" if m.group(0).strip().lower() in off else m.group(0), full)
         full = re.sub(r"\n[ \t]+", "\n", full).strip()
-    return bufferpost.fit_caption(full, required)
+    return bufferpost.fit_caption(campaigns.tagged(camp, plat, full, 300), required)
 
 
 def _status(user_id, clip_id, plat):
