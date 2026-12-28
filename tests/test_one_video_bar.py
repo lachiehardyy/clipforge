@@ -74,20 +74,22 @@ def test_which_projects_count(client):
     off, _ = _video_project(uid, active=0)
     assert queuerules.video_projects(uid) == {one, files}
     st = db.get_settings(uid)
-    assert queuerules.limits(st, one) == (75, 30)
-    for pid in (stream, pasted, ended, off, project(uid)):
-        assert queuerules.limits(st, pid) == queuerules.limits(st) == (75, 3)
+    assert queuerules.limits(st, one) == (78, 30)
+    for pid in (stream, pasted):                                  # a campaign, but not one video: the normal number of clips
+        assert queuerules.limits(st, pid) == (78, 3)
+    for pid in (ended, off, project(uid)):
+        assert queuerules.limits(st, pid) == queuerules.limits(st) == (85, 3)
     client.put("/api/settings", json={"video_more": "0"})
     assert queuerules.video_projects(uid) == set()
 
 
 def test_queue_keeps_more_of_that_video_only(client):
     uid = me(client)
-    client.put("/api/settings", json={"quality_threshold": "80", "judge_min_score": "70"})
+    client.put("/api/settings", json={"quality_threshold": "86", "judge_min_score": "70"})
     pid, _ = _video_project(uid)
-    good = [_clip(pid, s) for s in (82, 79, 78, 77, 76, 75)]
-    low = _clip(pid, 74)
-    normal = [_clip(project(uid), s) for s in (79, 75)]
+    good = [_clip(pid, s) for s in (82, 81, 80, 79, 79, 78)]
+    low = _clip(pid, 77)
+    normal = [_clip(project(uid), s) for s in (85, 79)]
     shown = {x["id"] for x in client.get("/api/library?status=pending&limit=200").json()["clips"]}
     assert set(good) <= shown and low not in shown and not shown & set(normal)
     assert queuerules.held_back(uid) == {low, *normal}
@@ -95,11 +97,11 @@ def test_queue_keeps_more_of_that_video_only(client):
 
 def test_posts_at_the_easier_bar_and_first(client):
     uid, other = _setup(client, score=95)
-    client.put("/api/settings", json={"quality_threshold": "75", "top_auto_score": "80", "top_auto_confidence": "80"})
+    client.put("/api/settings", json={"top_auto_score": "85", "top_auto_confidence": "80"})
     cfg = autopost.settings(uid)
     pid, _ = _video_project(uid)
-    a, b, low = _clip(pid, 75), _clip(pid, 78), _clip(pid, 74)
-    plain = _clip(project(uid), 78)
+    a, b, low = _clip(pid, 78), _clip(pid, 80), _clip(pid, 77)
+    plain = _clip(project(uid), 84)
     assert [c["id"] for c in autopost.candidates(uid)] == [b, a, other]
     for cid in (a, plain, other):
         _checked(cid, 70)
@@ -126,9 +128,9 @@ def test_campaign_rules_and_gambling_still_count(client):
 
 def test_easier_is_never_stricter(client):
     uid = me(client)
-    client.put("/api/settings", json={"quality_threshold": "75", "video_score": "90", "max_clips_per_stream": "0"})
+    client.put("/api/settings", json={"quality_threshold": "85", "campaign_score": "90", "max_clips_per_stream": "0"})
     pid, _ = _video_project(uid)
-    assert queuerules.limits(db.get_settings(uid), pid) == (75, 0)
+    assert queuerules.limits(db.get_settings(uid), pid) == (85, 0)
     assert autopost.score_bar(autopost.settings(uid), True) == autopost.score_bar(autopost.settings(uid))
 
 
@@ -146,11 +148,11 @@ def test_words_from_rejected_clips_dont_rule_moments_out(client, monkeypatch):
 
 def test_already_clipped_videos_are_gone_through_again(client, monkeypatch):
     uid = me(client)
-    client.put("/api/settings", json={"quality_threshold": "75"})
+    client.put("/api/settings", json={"quality_threshold": "78"})
     old, _ = _video_project(uid)
     new, _ = _video_project(uid)
     busy, _ = _video_project(uid)
-    for pid, had in ((old, 80), (new, 75), (busy, 80)):
+    for pid, had in ((old, 80), (new, 78), (busy, 80)):
         db.update("projects", pid, ingest=json.dumps({"stage2": {"threshold": had}}))
     db.update("projects", busy, status="analyzing")
     monkeypatch.setattr(footage, "is_stream_first", lambda p: True)
@@ -167,16 +169,16 @@ def test_already_clipped_videos_are_gone_through_again(client, monkeypatch):
 
 def test_a_second_look_cut_off_by_an_update_starts_again_until_it_has_its_clips(client, monkeypatch):
     uid = me(client)
-    client.put("/api/settings", json={"quality_threshold": "75"})
+    client.put("/api/settings", json={"quality_threshold": "78"})
     monkeypatch.setattr(footage, "is_stream_first", lambda p: True)
     monkeypatch.setattr(pipeline, "submit", lambda fn, *a, prio=1: True)
-    look = {"bar": 75, "tries": 3}
+    look = {"bar": 78, "tries": 3}
     # moments were reviewed at the new bar, then the app closed before any became a clip (Sydeon's stream)
     cut, _ = _video_project(uid)
     # finished on the version before this one, which kept no note of it (Masayoshi's stream)
     fine, _ = _video_project(uid)
     for pid, msg in ((cut, "4 clips ready"), (fine, "24 new clips added")):
-        db.update("projects", pid, message=msg, ingest=json.dumps({"stage2": {"threshold": 75}}),
+        db.update("projects", pid, message=msg, ingest=json.dumps({"stage2": {"threshold": 78}}),
                   options=json.dumps({"campaign_video": True, "looked_again": look}))
     assert set(pipeline.look_again()) & {cut, fine} == {cut}
     db.update("projects", cut, status="done", message="4 clips ready")
@@ -189,7 +191,7 @@ def test_a_second_look_cut_off_by_an_update_starts_again_until_it_has_its_clips(
 def test_looking_again_adds_to_the_clips_there_are(client, monkeypatch):
     """The real second look: moments between the bars become clips, the ones already made stay, the limit counts both."""
     uid = me(client)
-    client.put("/api/settings", json={"quality_threshold": "75", "video_max": "4"})
+    client.put("/api/settings", json={"quality_threshold": "78", "video_max": "4"})
     pid, _ = _video_project(uid)
     db.update("projects", pid, a0=0, a1=7200, duration=7200)
     kept = _clip(pid, 80, t0=100.0, t1=130.0)

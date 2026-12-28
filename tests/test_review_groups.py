@@ -53,8 +53,8 @@ def test_queue_is_grouped_by_stream_newest_first(client):
     p_link = _project(uid, "Some podcast", source_url="https://example.com/v/1", kind="url",
                       ingest={"released": now - 5 * DAY, "uploader": "PodGuy"})
     a = clip(p_old, judge=judge_of(90, 90, 90, 90))
-    b = clip(p_old, judge=judge_of(80, 80, 80, 80))
-    c = clip(p_new, judge=judge_of(75, 75, 75, 75))
+    b = clip(p_old, judge=judge_of(88, 88, 88, 88))
+    c = clip(p_new, judge=judge_of(86, 86, 86, 86))
     d = clip(p_live, judge=judge_of(95, 95, 95, 95))
     e = clip(p_link, judge=judge_of(99, 99, 99, 99))
     r = client.get("/api/library?status=pending&sort=stream&limit=200").json()

@@ -48,12 +48,12 @@ def _writer(*hooks):
 
 
 def test_clips_under_the_posting_score_are_deleted(client):
-    uid, cid = _setup(client, score=79)
-    client.put("/api/settings", json={"top_auto_score": "80"})
+    uid, cid = _setup(client, score=87)
+    client.put("/api/settings", json={"top_auto_score": "88"})
     assert cid in _pending(client)
     triage.sweep()
     c = db.get_clip(cid)
-    assert c["let_go"] and "Rated 79" in c["let_go_why"] and c["decision"] is None
+    assert c["let_go"] and "Rated 87" in c["let_go_why"] and c["decision"] is None
     assert not db.q("SELECT 1 FROM feedback WHERE clip_id=?", (cid,))           # not a rejection: nothing learned
     assert cid not in _pending(client)
     assert c["file"] is None and c["cleared_why"] == "let_go"                    # its video is gone straight away
@@ -237,7 +237,8 @@ def test_failed_render_puts_the_old_hook_back_and_is_tried_again(client, monkeyp
 
 
 def test_clips_you_touched_and_queues_without_auto_posting_are_left_alone(client, monkeypatch):
-    uid, cid = _setup(client, score=78)
+    uid, cid = _setup(client, score=87)
+    client.put("/api/settings", json={"top_auto_score": "88"})
     client.patch(f"/api/clips/{cid}", json={"cap": CAP})
     triage.sweep()
     assert db.get_clip(cid)["let_go"] is None
@@ -438,19 +439,23 @@ def test_old_waiting_clips_are_deleted_once_and_the_rest_stays(client):
     client.put("/api/settings", json={"clip_since": "2026-12-16"})
 
 
-def test_newest_stream_goes_first(client):
+def test_one_video_campaigns_then_campaigns_then_the_newest_stream(client):
     uid, old = _setup(client, score=95)
     uid, new = _setup(client, score=86)
     uid, best = _setup(client, score=90)
-    uid, video = _setup(client, score=81)
-    for cid, day in ((old, "2026-12-22"), (new, "2026-12-23"), (best, "2026-12-23"), (video, "2026-12-23")):
+    more = [_setup(client, score=81)[1] for _ in range(4)]
+    video, older_video, camp, older_camp = more
+    for cid, day in ((old, "2026-12-22"), (new, "2026-12-23"), (best, "2026-12-23"), (video, "2026-12-20"), (older_video, "2026-12-19"),
+                     (camp, "2026-12-21"), (older_camp, "2026-12-20")):
         _streamed(cid, day)
-    clips = [db.get_clip(i) for i in (old, new, best, video)]
-    assert [c["id"] for c in autopost.in_order(clips, {db.get_clip(video)["project_id"]})] == [video, best, new, old]
+    clips = [db.get_clip(i) for i in (old, new, best, *more)]
+    pid = {i: db.get_clip(i)["project_id"] for i in more}
+    assert [c["id"] for c in autopost.in_order(clips, {pid[video], pid[older_video]}, set(pid.values()))] == [
+        older_video, video, camp, older_camp, best, new, old]
     assert [c["id"] for c in autopost.candidates(uid) if c["id"] in (old, new, best)] == [best, new, old]
 
 
-def test_nothing_under_75_stays_whatever_the_settings(client):
+def test_nothing_under_the_two_bars_stays_whatever_the_settings(client):
     import queuerules
     import schema
     from helpers import project
@@ -460,25 +465,26 @@ def test_nothing_under_75_stays_whatever_the_settings(client):
                 (uid, "One stream", 1, "https://www.twitch.tv/videos/1", time.time()))
     video = project(uid, campaign_id=camp)
     db.update("campaigns", camp, video_project_id=video)
-    client.put("/api/settings", json={"video_score": "65", "quality_threshold": "60", "top_auto": "0"})
-    assert autopost.score_bar(autopost.settings(uid), True) == 75 and queuerules.limits(db.get_settings(uid), video)[0] == 75
+    client.put("/api/settings", json={"campaign_score": "65", "top_auto_score": "70", "quality_threshold": "60", "top_auto": "0"})
+    assert autopost.score_bar(autopost.settings(uid), True) == 78 and queuerules.limits(db.get_settings(uid), video)[0] == 78
+    assert autopost.score_bar(autopost.settings(uid)) == 85 and queuerules.limits(db.get_settings(uid), pid)[0] == 85
 
     def made(score, project_id=pid, **kw):
         c = {**db.get_clip(cid), "project_id": project_id, "score": score, "judge": json.dumps({"total": score}), "file": _video(), **kw}
         c.pop("id")
         return db.x(f"INSERT INTO clips({','.join(c)}) VALUES({','.join('?' * len(c))})", tuple(c.values()))
-    low, low_video, edge = made(74), made(74, video), made(75, video)
+    low, low_video, edge = made(84), made(77, video), made(78, video)
     approved, mine = made(60, decision="approved"), made(60, mine=1)
     posted, planned = made(60), made(60)
     db.x("INSERT INTO publishes(clip_id, user_id, platform, status, created) VALUES(?,?,?,?,?)", (posted, uid, "youtube", "done", time.time()))
     db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, status, created) VALUES(?,?,?,?,?,?)",
          (uid, planned, "youtube", time.time() + 9e4, "waiting", time.time()))
     triage.sweep()                                  # automatic posting is off: the rule still holds
-    for gone in (low, low_video):
+    for gone, why in ((low, "Rated 84. Clips without a campaign need 85 or more."), (low_video, "Rated 77. Campaign clips need 78 or more.")):
         c = db.get_clip(gone)
-        assert c["let_go"] and c["file"] is None and c["let_go_why"] == "Rated 74. Every clip needs 75 or more."
+        assert c["let_go"] and c["file"] is None and c["let_go_why"] == why
     assert not any(db.get_clip(x)["let_go"] for x in (cid, edge, approved, mine, posted, planned))
     assert not {low, low_video} & set(_pending(client))
-    schema._m39_lowest_rating()
+    schema._m41_campaigns_first()
     st = db.get_settings(uid)
-    assert (st["video_score"], st["quality_threshold"]) == ("75", "75")
+    assert (st["top_auto_score"], st["quality_threshold"]) == ("85", "78")

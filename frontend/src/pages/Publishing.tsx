@@ -151,11 +151,11 @@ function ModeCard({ st, reload }: { st: PubState; reload: () => void }) {
         <Muted>Each clip must also: belong to a campaign you joined and marked “OK to post automatically”, pass the quality check, get a Viral Judge “publish” verdict at or above the minimum, and not be posted there already.</Muted>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Decisions needed first (30+)"><Input type="number" min={30} value={f.auto_min_outcomes} onChange={e => setF({ ...f, auto_min_outcomes: e.target.value })} /></Field>
-          <Field label="Lowest Viral Judge score (75+)"><Input type="number" min={75} max={100} value={f.auto_min_score} onChange={e => setF({ ...f, auto_min_score: e.target.value })} /></Field>
+          <Field label="Lowest Viral Judge score (78+)"><Input type="number" min={78} max={100} value={f.auto_min_score} onChange={e => setF({ ...f, auto_min_score: e.target.value })} /></Field>
           <Field label="YouTube visibility"><Select value={f.auto_yt_privacy} onChange={e => setF({ ...f, auto_yt_privacy: e.target.value })} options={[['private', 'Private'], ['unlisted', 'Unlisted'], ['public', 'Public']]} /></Field>
           <Field label="TikTok audience"><Select value={f.auto_tt_privacy} onChange={e => setF({ ...f, auto_tt_privacy: e.target.value })} options={[['SELF_ONLY', 'Only me'], ['MUTUAL_FOLLOW_FRIENDS', 'Friends'], ['PUBLIC_TO_EVERYONE', 'Everyone']]} /></Field>
         </div>
-        <div><Button variant="primary" onClick={() => { if (+f.auto_min_outcomes < 30 || +f.auto_min_score < 75) { toast('Use at least 30 decisions and a minimum score of 75.', true); return; } save(f); }}>Save automation settings</Button></div>
+        <div><Button variant="primary" onClick={() => { if (+f.auto_min_outcomes < 30 || +f.auto_min_score < 78) { toast('Use at least 30 decisions and a minimum score of 78.', true); return; } save(f); }}>Save automation settings</Button></div>
         <ScheduleBox s={st.schedule} />
         {st.would_post.length > 0 && <div><h3 className="mb-1 text-[13px] font-semibold text-white">Ready to post at the next time slot (best clips first)</h3>{st.would_post.map(w => <div key={w.clip_id + w.platform} className="text-[13px] text-zinc-300">• {w.title} → {PLAT[w.platform]}</div>)}</div>}
       </>}

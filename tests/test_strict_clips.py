@@ -17,7 +17,7 @@ def _items(scores):
 
 def test_defaults_are_strict():
     cfg = orchestrator.config({})
-    assert cfg["quality_threshold"] == 75 and cfg["max_per_stream"] == 3
+    assert cfg["quality_threshold"] == 78 and cfg["max_per_stream"] == 3
 
 
 def test_a_real_stream_gives_three_not_thirteen():

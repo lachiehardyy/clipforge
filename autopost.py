@@ -1,9 +1,11 @@
 """Top clips posted to YouTube Shorts by themselves.
 
 A clip goes up on its own only when ALL of these hold (otherwise it simply waits in the Review Queue as before):
-  * its score is 85 or higher (Settings: top_auto_score, never below 80),
+  * its score is 85 or higher (Settings: top_auto_score, never below 85), or 78 for a clip from a running campaign
+    (campaign_score, never below 78),
+  * it isn't a clip without a campaign while campaign clips still have to go up (campaign_first),
   * it is ready, at least 20 seconds long, passed the quality check, not rejected, not held back in the Library, not
-    already on YouTube, and made in the last 7 days AND after automatic posting was switched on (top_auto_since), so
+    already on YouTube, and made in the last 7 days (21 for a one-video campaign) AND after automatic posting was switched on (top_auto_since), so
     nothing already sitting in ClipForge suddenly goes up,
   * there's no gambling in it: not said, not on screen, not in the stream around it (gambling.py), and nothing else against
     the community guidelines of YouTube and TikTok (guidelines.py),
@@ -24,9 +26,9 @@ The caption check ("is the AI sure the hook and caption are engaging and true to
      the AI isn't paying attention, so nothing is posted.
   Without a built-in AI (or Ollama) for both text and vision, nothing is posted automatically.
 
-Clips from a campaign about one chosen video (queuerules.py) need less: video_score and video_confidence instead of the
-two bars above. Everything else still applies, and they go up before other clips from the same day.
-The newest streams come first (in_order), so clips don't go up out of date (Lachie, 2026-12-23).
+The order (in_order; Lachie, 2026-12-28): clips from campaigns about one chosen video (queuerules.py) first, then other
+campaign clips, then the rest. Within the last two the newest streams come first, so clips don't go up out of date
+(Lachie, 2026-12-23). One-video clips also need the AI to be less sure (video_confidence). Everything else still applies.
 
 With posting times on (posttimes.py), a clip that passed waits for the next one, and the day's posts are shared over them.
 A standout moment that was live just now doesn't wait: it goes up as soon as it has passed (instant.py).
@@ -53,16 +55,19 @@ import rising
 
 DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top_auto_confidence": "85",
             "top_yt_privacy": "public", "queue_auto": "1",   # queue_auto: see triage.py
-            # campaigns about one chosen video (queuerules.py): easier bars, and up to video_max clips from the video
-            "video_more": "1", "video_score": "75", "video_confidence": "70", "video_max": "30",
+            "campaign_score": "78",      # the lowest score for clips from a running campaign
+            # campaigns about one chosen video (queuerules.py): an easier check, and up to video_max clips from the video
+            "video_more": "1", "video_confidence": "70", "video_max": "30",
             # a standout moment from a stream that is live now (instant.py): posted straight away
             "instant": "1", "instant_score": "93"}
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
 MODE = "auto_top"            # publishes.mode for these posts
-MIN_SCORE, MIN_CONF = 80, 70
+MIN_CONF = 70
 MIN_LEN = 20                 # seconds: Lachie's hard rule
 MIN_GAP = 15 * 60            # never two automatic YouTube posts closer than this
 FRESH = 7 * 86400            # only clips made in the last 7 days (triage.py takes older undecided ones out of the queue)
+VIDEO_FRESH = 21 * 86400     # that one video doesn't get old while its campaign runs, and every clip of it has to go up
+MANY = 10                    # posts a day on one app. Only past this do other clips go up while campaign clips still wait
 CHECK_V = 6                  # 6: exaggeration is fine, and what is seen counts as much as what is said
                              # 5: a Title Case "A" was read as a name and failed good clips
                              # 4: words read for mishearings and guessed he/she first (pipeline.read_words)
@@ -93,11 +98,11 @@ def _num(cfg, k, lo, hi):
     return max(lo, min(hi, v))
 
 
-def score_bar(cfg, video=False):
-    """The lowest score that posts by itself. video: the clip is from a one-video campaign (never stricter than usual)."""
+def score_bar(cfg, campaign=False):
+    """The lowest score that posts by itself. campaign: the clip is from a running campaign (never stricter than usual)."""
     import queuerules
-    bar = _num(cfg, "top_auto_score", MIN_SCORE, 100)
-    return min(bar, _num(cfg, "video_score", queuerules.LOWEST, 100)) if video else bar
+    bar = _num(cfg, "top_auto_score", queuerules.GENERIC, 100)
+    return min(bar, _num(cfg, "campaign_score", queuerules.CAMPAIGN, 100)) if campaign else bar
 
 
 def confidence_bar(cfg, video=False):
@@ -113,6 +118,11 @@ def _video(c, cfg):
     """Is this clip from a one-video campaign, with the easier bars switched on?"""
     import queuerules
     return queuerules.one_video(c["project_id"], cfg)
+
+
+def fresh_for(c, cfg):
+    """How long after it was made this clip may still go up."""
+    return VIDEO_FRESH if _video(c, cfg) else FRESH
 
 
 def on(cfg):
@@ -137,10 +147,11 @@ def stream_starts(project_ids):
     return out
 
 
-def in_order(clips, videos=()):
-    """The order clips are checked and posted in: the newest stream day (Perth) first, then clips from a one-video
-    campaign (`videos`: those project ids), then the best score. Where nobody knows when it streamed, the day it was added
-    to ClipForge counts."""
+def in_order(clips, videos=(), campaigns=()):
+    """The order clips are checked and posted in. Clips from a one-video campaign (`videos`: those project ids) first, the
+    oldest video first, so all of them get their turn. Then clips from other campaigns (`campaigns`), then the rest, both
+    with the newest stream day (Perth) first. Within a day, the best score. Where nobody knows when it streamed, the day it
+    was added to ClipForge counts."""
     from datetime import datetime
     import monitor
     when = stream_starts(c["project_id"] for c in clips)
@@ -148,12 +159,14 @@ def in_order(clips, videos=()):
 
     def key(c):
         day = datetime.fromtimestamp(when.get(c["project_id"], added.get(c["project_id"])), monitor.PERTH).toordinal()
-        return -day, c["project_id"] not in videos, -(c["score"] or 0), c["id"]
+        if c["project_id"] in videos:
+            return 0, day, -(c["score"] or 0), c["id"]
+        return 1 if c["project_id"] in campaigns else 2, -day, -(c["score"] or 0), c["id"]
     return sorted(clips, key=key)
 
 
 def candidates(user_id, cfg=None, now=None):
-    """Clips that may be posted (or checked) now: newest first (in_order). Doesn't look at the caption check."""
+    """Clips that may be posted (or checked) now, in the order they go up (in_order). Doesn't look at the caption check."""
     import guidelines
     import publish
     import publishing
@@ -165,13 +178,15 @@ def candidates(user_id, cfg=None, now=None):
                 "AND c.file IS NOT NULL AND c.cleared IS NULL AND c.auto_posted IS NULL AND c.let_go IS NULL AND c.uncensored IS NULL AND c.score>=? AND c.created>=? "
                 "AND (c.decision IS NULL OR c.decision='approved') "
                 "AND (c.qc IS NULL OR json_extract(c.qc,'$.ok') IS NOT 0) "
-                "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg, True), max(now - FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
+                "ORDER BY c.score DESC, c.id", (user_id, score_bar(cfg, True), max(now - VIDEO_FRESH, _num(cfg, "top_auto_since", 0, 1e11))))
     if not rows:
         return []
-    hidden, videos = queuerules.held_back(user_id), queuerules.video_projects(user_id, cfg)
+    hidden, videos, campaigns = queuerules.held_back(user_id), queuerules.video_projects(user_id, cfg), queuerules.campaign_projects(user_id)
     out = []
-    for c in in_order(rows, videos):
-        if c["score"] < score_bar(cfg, c["project_id"] in videos):
+    for c in in_order(rows, videos, campaigns):
+        if c["score"] < score_bar(cfg, c["project_id"] in campaigns):
+            continue
+        if c["project_id"] not in videos and c["created"] < now - FRESH:
             continue
         if guidelines.reason(c):
             continue          # never posted; triage.py takes it out of the queue
@@ -575,12 +590,53 @@ def sweep(now=None):
         _sweep(now)
 
 
-def _ready(user_id, st, cfg, now):
-    """-> (every clip that may go up, best first; the ones that have also passed every check)"""
+def _still_coming(c, st, cfg, now):
+    """Will this campaign clip go up without waiting hours for something? Then other clips wait for it."""
+    import triage
+    if rising.held(c):
+        return False
+    k = check_of(c)
+    if k is None or passed(c, cfg):
+        return True                 # about to be checked, or only waiting for its turn
+    return not k.get("retry") and triage.on(cfg) and triage.verdict(c, cfg, now)[0] == "fix"       # a new hook is next
+
+
+def campaign_first(user_id, st, cfg, now, cands, platform="youtube"):
+    """Clips without a campaign only go up when no campaign clip is left to post (Lachie, 2026-12-28), or once this app has
+    taken more than ten posts in a day: then they may fill a turn that no campaign clip is ready for. -> the clips that
+    may have a turn, in the same order"""
+    import queuerules
+    import triage
+    campaigns = queuerules.campaign_projects(user_id)
+    if not campaigns or all(c["project_id"] in campaigns for c in cands):
+        return cands
+    n = db.q("SELECT COUNT(DISTINCT clip_id) AS n FROM publishes WHERE user_id=? AND platform=? AND status IN ('done','removed') AND created>=?",
+             (user_id, platform, now - 86400), one=True)["n"]
+    if n >= MANY:
+        return cands
+    # being made, or made again with a new hook, right now
+    making = db.q("SELECT c.id, c.project_id, c.score, c.created FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? "
+                  "AND c.status IN ('queued','rendering') AND c.let_go IS NULL AND c.decision IS NULL AND c.auto_posted IS NULL", (user_id,))
+    if any(c["project_id"] in campaigns and (c["score"] or 0) >= score_bar(cfg, True)
+           and (c["id"] in triage._fixing or now - (c["created"] or 0) < 86400) for c in making) \
+            or any(c["project_id"] in campaigns and _still_coming(c, st, cfg, now) for c in cands):
+        return [c for c in cands if c["project_id"] in campaigns]
+    return cands
+
+
+def _ready(user_id, st, cfg, now, platform="youtube", fits=None):
+    """-> (every clip that may go up, best first; the ones that have also passed every check and may have the next turn).
+    fits: only the clips it says yes to (what this platform can still take)."""
     import guidelines
     import instant
-    cands = instant.first(candidates(user_id, cfg, now), cfg, now)
-    good = [c for c in cands if passed(c, cfg) and not rising.held(c)]
+    import queuerules
+    cands = [c for c in candidates(user_id, cfg, now) if not fits or fits(c)]
+    turn, campaigns = campaign_first(user_id, st, cfg, now, cands, platform), queuerules.campaign_projects(user_id)
+    # a standout live moment goes first, but one without a campaign never before a campaign clip
+    turn = [c for mine in (True, False) for c in instant.first([c for c in turn if (c["project_id"] in campaigns) == mine], cfg, now)]
+    ids = {c["id"] for c in turn}
+    cands = turn + [c for c in cands if c["id"] not in ids]
+    good = [c for c in turn if passed(c, cfg) and not rising.held(c)]
     # the picture is checked for gambling, and the clip against the guidelines, in the background, best clip first; until then the clip waits
     return cands, [c for c in good if guidelines.may_post(c, st, now)]
 
