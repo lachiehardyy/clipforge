@@ -57,7 +57,8 @@ def test_top_clip_is_kept_and_tried_again_after_the_wait(client, monkeypatch):
 
 
 def test_scheduled_clip_keeps_its_place(client, monkeypatch):
-    db.x("UPDATE clips SET decision='rejected' WHERE decision='approved'")       # earlier tests' clips
+    db.x("DELETE FROM scheduled_posts")       # earlier tests' clips
+    db.x("UPDATE clips SET decision='rejected' WHERE decision='approved'")
     uid, cid = _setup(client)
     client.put("/api/settings", json={"post_times": "0", "post_from": "0", "post_until": "24"})
     now = time.time()

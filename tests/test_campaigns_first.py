@@ -91,6 +91,9 @@ def test_a_standout_live_moment_without_a_campaign_waits_too(three, monkeypatch)
     uid, plain, many, one = three
     monkeypatch.setattr(instant, "hot", lambda c, *a, **k: c["id"] in (plain, many))
     assert _turn(uid) == [many, one]
+    _posted(uid, 10)
+    assert _turn(uid) == [many, one, plain]
+    db.x("DELETE FROM publishes")
     db.x("UPDATE clips SET auto_posted=1 WHERE id IN (?,?)", (many, one))
     assert _turn(uid) == [plain]
 

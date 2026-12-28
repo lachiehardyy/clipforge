@@ -629,8 +629,11 @@ def _ready(user_id, st, cfg, now, platform="youtube", fits=None):
     fits: only the clips it says yes to (what this platform can still take)."""
     import guidelines
     import instant
+    import queuerules
     cands = [c for c in candidates(user_id, cfg, now) if not fits or fits(c)]
-    turn = instant.first(campaign_first(user_id, st, cfg, now, cands, platform), cfg, now)
+    turn, campaigns = campaign_first(user_id, st, cfg, now, cands, platform), queuerules.campaign_projects(user_id)
+    # a standout live moment goes first, but one without a campaign never before a campaign clip
+    turn = [c for mine in (True, False) for c in instant.first([c for c in turn if (c["project_id"] in campaigns) == mine], cfg, now)]
     ids = {c["id"] for c in turn}
     cands = turn + [c for c in cands if c["id"] not in ids]
     good = [c for c in turn if passed(c, cfg) and not rising.held(c)]
