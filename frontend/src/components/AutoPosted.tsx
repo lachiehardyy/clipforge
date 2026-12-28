@@ -80,12 +80,14 @@ export function AutoPostCard() {
     <Card className="mb-8 flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2"><Rocket className="size-5 text-brand-300" /><h2 className="flex-1 text-lg font-semibold text-white">Post top clips to YouTube Shorts by themselves</h2>
         {s.on ? <Chip tone="ok">On</Chip> : <Chip>Off</Chip>}</div>
-      <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.top_auto_score}+ and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
+      <Check checked={s.on} onChange={v => { setF({ ...f, top_auto: v ? '1' : '0' }); save({ top_auto: v ? '1' : '0' }); }}>Post a clip by itself when it scores {f.campaign_score}+ from a campaign, or {f.top_auto_score}+ without one, and the AI is sure its hook and caption are engaging and match what’s said and what’s on screen</Check>
       {s.on && <Check checked={f.queue_auto !== '0'} onChange={v => { setF({ ...f, queue_auto: v ? '1' : '0' }); save({ queue_auto: v ? '1' : '0' }); }}>Keep the Review Queue clear: write a new hook when one fails the check, and delete clips that still can’t post</Check>}
       {s.on && s.needs.length > 0 && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">Nothing can be posted until: {s.needs.join(' ')}</div>}
+      <Muted>Campaign clips always go first: those from a campaign about one video, then the other campaigns. Clips without a campaign only go up when no campaign clip is left, or once an app has taken more than 10 posts in a day.</Muted>
       <Muted>Only clips made after you switched this on. You get a phone alert with the link for every post. Once a clip is up everywhere it goes, its video is deleted from your Mac (Settings &gt; Storage &amp; speed). With TikTok connected above, each post goes to TikTok too. Instagram stays in Post by hand.</Muted>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Lowest score (80+)"><Input type="number" min={80} max={100} value={f.top_auto_score} onChange={e => setF({ ...f, top_auto_score: e.target.value })} /></Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Lowest score, campaign clips (78+)"><Input type="number" min={78} max={100} value={f.campaign_score} onChange={e => setF({ ...f, campaign_score: e.target.value })} /></Field>
+        <Field label="Lowest score, other clips (85+)"><Input type="number" min={85} max={100} value={f.top_auto_score} onChange={e => setF({ ...f, top_auto_score: e.target.value })} /></Field>
         <Field label="How sure the AI must be (70+ %)"><Input type="number" min={70} max={100} value={f.top_auto_confidence} onChange={e => setF({ ...f, top_auto_confidence: e.target.value })} /></Field>
         <Field label="YouTube visibility"><Select value={f.top_yt_privacy} onChange={e => setF({ ...f, top_yt_privacy: e.target.value })} options={[['public', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']]} /></Field>
       </div>
@@ -98,14 +100,13 @@ export function AutoPostCard() {
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <Check checked={f.video_more !== '0'} onChange={v => { setF({ ...f, video_more: v ? '1' : '0' }); save({ video_more: v ? '1' : '0' }); }}>Make more clips from campaigns about one video or stream</Check>
-        <Muted>That one video is all there is to clip, so ClipForge takes every good moment from it, with a lower score than usual (never under 75), and posts those clips first. The campaign’s own rules still apply. Campaigns that follow a creator’s streams keep the normal bar.</Muted>
-        {f.video_more !== '0' && <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Lowest score (75+)"><Input type="number" min={75} max={100} value={f.video_score} onChange={e => setF({ ...f, video_score: e.target.value })} /></Field>
+        <Muted>That one video is all there is to clip, so ClipForge takes every good moment from it and posts those clips before all others. They can wait three weeks for their turn instead of one. The campaign’s own rules still apply.</Muted>
+        {f.video_more !== '0' && <div className="grid gap-3 sm:grid-cols-2">
           <Field label="How sure the AI must be (60+ %)"><Input type="number" min={60} max={100} value={f.video_confidence} onChange={e => setF({ ...f, video_confidence: e.target.value })} /></Field>
           <Field label="Most clips from the video"><Input type="number" min={1} max={40} value={f.video_max} onChange={e => setF({ ...f, video_max: e.target.value })} /></Field>
         </div>}
       </div>
-      <div><Button variant="primary" onClick={() => { if (+f.instant_score < 85) { toast('For live moments, use a rating of at least 85.', true); return; } if (+f.video_score < 75 || +f.video_confidence < 60) { toast('For one-video campaigns, use a score of at least 75 and at least 60% sure.', true); return; } if (+f.top_auto_score < 80 || +f.top_auto_confidence < 70) { toast('Use a score of at least 80 and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
+      <div><Button variant="primary" onClick={() => { if (+f.instant_score < 85) { toast('For live moments, use a rating of at least 85.', true); return; } if (+f.video_confidence < 60) { toast('For one-video campaigns, use at least 60% sure.', true); return; } if (+f.campaign_score < 78 || +f.top_auto_score < 85 || +f.top_auto_confidence < 70) { toast('Use a score of at least 78 for campaign clips and 85 for other clips, and at least 70% sure.', true); return; } const { top_auto: _t, top_auto_since: _s, ...rest } = f; save(rest); }}>Save</Button></div>
       {s.checks.length > 0 && <div>
         <h3 className="mb-2 text-[13px] font-semibold text-white">Latest caption checks</h3>
         <div className="flex flex-col divide-y divide-ink-800 text-[13px]">{s.checks.map(k => (

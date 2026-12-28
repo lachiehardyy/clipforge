@@ -263,7 +263,7 @@ function EditStyles({ value, onChange }: { value: string; onChange: (e: any) => 
 function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
   const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto', 'max_clips_per_stream', 'edit_style'],
-    { edit_style: 'auto', ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '75', max_clips_per_stream: '3', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
+    { edit_style: 'auto', ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '78', max_clips_per_stream: '3', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
   const [probe, setProbe] = useState(''), [out, setOut] = useState('');
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -294,7 +294,7 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
         }}>Save</Button></div>
       </Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Clip production</h2>
-        <div className="grid grid-cols-2 gap-3"><Field label="Quality bar (75–95)" hint="Moments below this aren’t fetched or made. 75 is the lowest."><Input type="number" min={75} max={95} value={f.quality_threshold} onChange={set('quality_threshold')} /></Field>
+        <div className="grid grid-cols-2 gap-3"><Field label="Quality bar (78–95)" hint="Moments below this aren’t fetched or made. Clips without a campaign always need 85 or more."><Input type="number" min={78} max={95} value={f.quality_threshold} onChange={set('quality_threshold')} /></Field>
           <Field label="Most clips from one stream"><Select value={f.max_clips_per_stream} onChange={set('max_clips_per_stream')} options={[['1', '1'], ['2', '2'], ['3', '3 (recommended)'], ['5', '5'], ['8', '8'], ['0', 'No limit (about 1 per 10 min)']]} /></Field></div>
         <Muted>Only the very best moments of each stream are fetched and made into clips. Everything else is skipped without downloading.</Muted>
         <div className="grid grid-cols-2 gap-3"><Field label="Context before a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_before} onChange={set('ctx_before')} /></Field><Field label="Context after a clip (s)"><Input type="number" min={0} max={60} value={f.ctx_after} onChange={set('ctx_after')} /></Field></div>

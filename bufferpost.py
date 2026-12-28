@@ -399,9 +399,10 @@ def check(job, now=None):
 # ---------------------------------------------------------------- YouTube posts go to TikTok too
 
 def candidates(user_id, conn, now=None, lost=False):
-    """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, oldest first. lost: the ones
+    """Clips ClipForge posted publicly to YouTube by itself that still have to go to TikTok, campaign clips first, then oldest first. lost: the ones
     whose video was cleared away before TikTok had it, instead of the ones that can go."""
     import guidelines
+    import queuerules
     import rules
     now = now or time.time()
     out = []
@@ -426,7 +427,8 @@ def candidates(user_id, conn, now=None, lost=False):
         if proj and not rules.platform_allowed(proj, "tiktok")[0]:
             continue
         out.append(c)
-    return out
+    campaigns = queuerules.campaign_projects(user_id)
+    return sorted(out, key=lambda c: c["project_id"] not in campaigns)
 
 
 def without_youtube(user_id, st, now):
@@ -446,17 +448,16 @@ def without_youtube(user_id, st, now):
     most = publishing.daily_target(st)
     if len(today) >= most or not posttimes.room(st, now, most, list(today.values())):
         return []
-    for c in autopost._ready(user_id, st, cfg, now)[1]:
+
+    def fits(c):
         if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='tiktok' AND status<>'removed' AND NOT (status='error' "
                 "AND COALESCE(stage,'')='signin') LIMIT 1", (c["id"],), one=True):
-            continue
+            return False
         if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
-            continue                       # you gave it a time: it goes up on YouTube first
+            return False                   # you gave it a time: it goes up on YouTube first
         proj = db.get_project(c["project_id"])
-        if proj and not rules.platform_allowed(proj, "tiktok")[0]:
-            continue
-        return [c]
-    return []
+        return not proj or rules.platform_allowed(proj, "tiktok")[0]
+    return autopost._ready(user_id, st, cfg, now, "tiktok", fits)[1][:1]
 
 
 def waiting(user_id, clip_id, now=None):

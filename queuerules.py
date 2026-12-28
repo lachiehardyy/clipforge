@@ -1,19 +1,19 @@
 """Who gets into the Review Queue.
 
 Two rules, both about the score you see on the clip (the verdict made after the final cut, not an earlier estimate):
-  * nothing under your quality bar (Settings > Clip production > Quality threshold),
+  * nothing under your quality bar (Settings > Clip production > Quality threshold). A clip from a running campaign needs
+    CAMPAIGN or more, any other clip GENERIC or more, whatever the settings (Lachie, 2026-12-28),
   * at most `max_clips_per_stream` clips per stream or video (3 unless you changed it). A stream only gets more than that
     for clips rated EXCEPTIONAL or higher, and then at most EXTRA more.
 
 Clips are checked as they are made (below-bar clips are never rendered), and the queue applies the same rules to what
 is already there, so older clips made before these rules hold back instead of flooding it. Clips held back are not
-rejected: they are still in the Library. Whatever the settings or the campaign, nothing rated under LOWEST is made, kept
-or posted by itself.
+rejected: they are still in the Library.
 
-A campaign about one chosen video (Campaigns > "One video") has its own, easier rules: there is only that video to clip,
-and it pays by views, so ClipForge makes as many clips from it as the campaign's own rules allow (Lachie, 2026-12-22).
-Settings: video_more, video_score, video_confidence, video_max (defaults in autopost.py). Campaigns that take clips from
-many streams, and clips without a campaign, keep the normal rules.
+Campaign clips are posted before other clips (autopost.in_order, autopost.campaign_first), and those of a campaign about
+one chosen video (Campaigns > "One video") before all others. There is only that video to clip, and it pays by views, so
+ClipForge also makes as many clips from it as the campaign's own rules allow (Lachie, 2026-12-22).
+Settings: campaign_score, video_more, video_confidence, video_max (defaults in autopost.py).
 """
 import time
 
@@ -23,26 +23,44 @@ import db
 WAITING = ("c.let_go IS NULL AND NOT EXISTS (SELECT 1 FROM publishes yp WHERE yp.clip_id=c.id AND "
            "yp.platform='youtube' AND yp.status='done')")
 
-LOWEST = 75          # no clip rated under this is ever posted, or kept waiting (Lachie, 2026-12-27); triage.py deletes them
+CAMPAIGN = 78        # no campaign clip rated under this is ever posted, or kept waiting...
+GENERIC = 85         # ...and no other clip under this (Lachie, 2026-12-28); triage.py deletes them
+LOWEST = min(CAMPAIGN, GENERIC)
 EXCEPTIONAL = 90     # a clip this good may go past a stream's limit...
 EXTRA = 2            # ...but only this many past it
 
 
 def limits(st, project_id=None):
-    """-> (quality bar, clips per stream; 0 = no limit), from Settings. A project made from a one-video campaign's video
-    gets the easier ones."""
+    """-> (quality bar, clips per stream; 0 = no limit), from Settings. A campaign's project has a lower bar, and one made
+    from a one-video campaign's video gets more clips as well."""
     import orchestrator
     cfg = orchestrator.config(st)
     bar, cap = int(round(cfg["quality_threshold"])), int(cfg["max_per_stream"])
-    if project_id and one_video(project_id, st):
-        return _easier(st, bar, cap)
-    return bar, cap
-
-
-def _easier(st, bar, cap):
+    if not project_id or not in_campaign(project_id):
+        return max(GENERIC, bar), cap
     import autopost
-    cfg = autopost.settings(st=st)
-    return max(LOWEST, min(bar, int(autopost.score_bar(cfg, True)))), (max(cap, int(autopost.video_max(cfg))) if cap else 0)
+    acfg = autopost.settings(st=st)
+    if cap and one_video(project_id, st):
+        cap = max(cap, int(autopost.video_max(acfg)))
+    return max(CAMPAIGN, min(bar, int(autopost.score_bar(acfg, True)))), cap
+
+
+def campaign_projects(user_id):
+    """Ids of the projects that belong to a campaign that is still running."""
+    return {r["id"] for r in db.q("SELECT p.id FROM projects p JOIN campaigns k ON k.id=p.campaign_id WHERE p.user_id=? AND k.active=1 "
+                                  "AND (COALESCE(k.end_date,'')='' OR k.end_date>=?)", (user_id, time.strftime("%Y-%m-%d")))}
+
+
+def in_campaign(project_id):
+    p = db.q("SELECT user_id FROM projects WHERE id=? AND campaign_id IS NOT NULL", (project_id,), one=True)
+    return bool(p) and project_id in campaign_projects(p["user_id"])
+
+
+def floor(project_id):
+    """The rating no setting goes below for a clip of this project. (A campaign that is paused or over still counts here:
+    this one deletes clips even when nothing is posted by itself.)"""
+    p = db.q("SELECT campaign_id FROM projects WHERE id=?", (project_id,), one=True)
+    return CAMPAIGN if p and p["campaign_id"] else GENERIC
 
 
 def video_projects(user_id, st=None):
@@ -82,12 +100,11 @@ def held_back(user_id, st=None):
     stream's limit. Clips you approved count towards the limit; clips you made yourself from a rejected moment always show."""
     import groups
     st = st if st is not None else db.get_settings(user_id)
-    normal = limits(st)
-    easier, videos = _easier(st, *normal), video_projects(user_id, st)
     rows = db.q("SELECT c.id, c.project_id, c.score, c.decision, c.reasons FROM clips c JOIN projects p ON p.id=c.project_id "
                 "WHERE p.user_id=? AND (c.decision IS NULL OR c.decision='approved')", (user_id,))
     if not rows:
         return set()
+    rules = {pid: limits(st, pid) for pid in {r["project_id"] for r in rows}}
     src = groups.for_projects(user_id, [r["project_id"] for r in rows])
     by_group = {}
     for r in rows:
@@ -101,7 +118,7 @@ def held_back(user_id, st=None):
         for r in waiting:
             if r["score"] is None:          # not judged yet: decided once it is
                 continue
-            bar, cap = easier if r["project_id"] in videos else normal
+            bar, cap = rules[r["project_id"]]
             if r["score"] < bar or over_cap(kept, r["score"], cap):
                 hidden.add(r["id"])
             else:

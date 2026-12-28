@@ -1,3 +1,8 @@
+2026-12-28 04 - Campaign clips go first.
+- Clips from a campaign now need a rating of 78 or more, and clips without a campaign 85 or more. Anything lower is deleted by itself, including clips already waiting. Clips you approved, scheduled, edited or made yourself are left alone.
+- Clips from campaigns about one video (Sydeon, QuarterJade, Masayoshi and so on) are posted before everything else, on YouTube and TikTok. They can wait three weeks for their turn instead of one, so they all get posted. After them come the other campaigns, newest streams first.
+- Clips without a campaign only go up when no campaign clip is left to post, or once YouTube or TikTok has taken more than 10 posts in a day. That goes for standout live moments too.
+
 2026-12-28 01 - TikTok keeps posting when YouTube stops.
 - YouTube only takes so many videos a day, and TikTok used to wait for it. Now, while YouTube refuses clips (or has signed ClipForge out), ClipForge sends the next best clip straight to TikTok, at your posting times and after the same checks.
 - Those clips still go to YouTube once it takes videos again. TikTok doesn't get them twice, and TikTok's limit of 15 in 24 hours still counts.

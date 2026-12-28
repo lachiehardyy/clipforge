@@ -112,6 +112,7 @@ def test_campaign_posting_skips_a_clip_whose_hook_failed_the_check(client, monke
     monkeypatch.setattr("rules.platform_allowed", lambda *a: (True, ""))
     monkeypatch.setattr("permissions.check", lambda *a, **k: (True, ""))
     ids = lambda: [c["id"] for c, _ in publishing.auto_candidates(uid)]
+    client.put("/api/settings", json={"top_auto": "0"})          # (on, YouTube gets it from autopost.py)
     assert cid in ids()
     db.update("clips", cid, autocheck=json.dumps({"ok": False, "problems": ["the AI also liked a made-up hook"], "for": autopost._cap_key(db.get_clip(cid)),
                                                  "v": autopost.CHECK_V}))

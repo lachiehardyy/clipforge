@@ -11,14 +11,14 @@ autopost.py posts the clips that pass its check. This looks after the ones that 
     writing new ones.
   * Gambling (gambling.py) and anything else against the community guidelines (guidelines.py) is never posted, so those
     clips are deleted too.
-  * Rated under 75 (queuerules.LOWEST): always deleted, also from a one-video campaign (Lachie, 2026-12-27).
+  * Rated under 78 from a campaign, or under 85 without one (queuerules.floor): always deleted (Lachie, 2026-12-28).
   * The clip itself isn't good enough (rated under your automatic-posting score, too short, breaks a campaign's rule) or it
-    has sat a week without passing: it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
+    has sat a week without passing (three weeks for a one-video campaign): it is deleted straight away (Lachie, 2026-12-22: "delete if not good enough"). Only
     its title, score, transcript and the reason stay, in the Library. That isn't a rejection by you, so ClipForge doesn't
     learn from it. The one other case: wrong text is burned into the video and the recording is gone, so it can't be
     changed. The recording is kept until a clip is posted or deleted, so that should be rare.
 
-Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything rated 75 or more while
+Left alone: clips you edited, trimmed, scheduled or made yourself (clips.mine), and everything over those ratings while
 automatic posting or the AI isn't set up, because then nothing could be posted and the queue is yours.
 Switch: "queue_auto" (Publishing page), on by default when automatic posting is on.
 """
@@ -71,15 +71,16 @@ def waiting(user_id):
 
 
 def score_bar(pid, cfg):
-    """The lowest score that stays in the queue, for a clip of this project (lower for a one-video campaign)."""
-    return int(autopost.score_bar(cfg, autopost._video({"project_id": pid}, cfg)))
+    """The lowest score that stays in the queue, for a clip of this project (lower for a running campaign)."""
+    import queuerules
+    return int(autopost.score_bar(cfg, queuerules.in_campaign(pid)))
 
 
 def goes_anyway(pid, score, st, user_id):
     """Will a clip with this score be deleted however good its hook is? Then no Claude request is spent on it."""
     import queuerules
     cfg = autopost.settings(st=st)
-    if score is not None and score < queuerules.LOWEST:
+    if score is not None and score < queuerules.floor(pid):
         return True
     return score is not None and score < score_bar(pid, cfg) and on(cfg) and _ai_ready(st) \
         and bool(db.get_connection(user_id, "youtube"))
@@ -101,11 +102,12 @@ def verdict(c, cfg, now=None):
     bar = score_bar(c["project_id"], cfg)
     if c["score"] < bar:
         return "remove", f"Rated {c['score']}. Clips need {bar} or more to post by themselves."
-    if now - (c.get("created") or now) > autopost.FRESH and not autopost.passed(c, cfg):
-        return "remove", "It waited a week without being posted."
+    old = now - (c.get("created") or now) > autopost.fresh_for(c, cfg)
+    if old and not autopost.passed(c, cfg):
+        return "remove", "It waited too long without being posted."
     if c.get("uncensored"):           # the recording is gone, so the words on the video can't be starred out any more
         return ("remove", "It has a curse word or slur in it that can't be taken out any more.") \
-            if now - (c.get("created") or now) > autopost.FRESH else ("wait", "")
+            if old else ("wait", "")
     # (one that passed but never went up, say because YouTube was signed out, is good enough: it stays for you)
     if autopost._len(c) < autopost.MIN_LEN - 0.5:
         return "remove", f"Shorter than {autopost.MIN_LEN} seconds."
@@ -181,7 +183,7 @@ def _sweep(now=None):
             elif c["id"] in can_post and autopost.check_of(c) is None:
                 unchecked = True
         videos = queuerules.video_projects(u["id"], cfg)
-        todo = instant.first(autopost.in_order(todo, videos), cfg, now)
+        todo = instant.first(autopost.in_order(todo, videos, queuerules.campaign_projects(u["id"])), cfg, now)
         # first checks come first: they may pass as they are (but not before a standout moment that was live just now)
         if todo and (not unchecked or instant.hot(todo[0], cfg, now)) and not _fixing and not autopost._running.is_set():
             autopost._running.set()
@@ -411,7 +413,7 @@ def _remake(before):
 # ---------------------------------------------------------------- clips under the lowest rating
 
 def clear_low(user_id, now=None):
-    """Delete the undecided clips rated under queuerules.LOWEST, also the ones the queue already held back, and whether or
+    """Delete the undecided clips rated under queuerules.floor, also the ones the queue already held back, and whether or
     not automatic posting is on. Stays: clips you approved, scheduled or worked on, and clips that are being posted or
     already are. -> the clip ids"""
     import queuerules
@@ -419,10 +421,12 @@ def clear_low(user_id, now=None):
                 f"AND c.score<? AND c.decision IS NULL AND c.auto_posted IS NULL AND c.cleared IS NULL AND {queuerules.WAITING} "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status='waiting') "
                 "AND NOT EXISTS (SELECT 1 FROM publishes b WHERE b.clip_id=c.id AND b.status IN "
-                "('queued','uploading','processing','retrying','done'))", (user_id, queuerules.LOWEST))
-    low = [c for c in rows if not _yours(c) and c["id"] not in _fixing]
+                "('queued','uploading','processing','retrying','done'))", (user_id, queuerules.GENERIC))
+    low = [c for c in rows if c["score"] < queuerules.floor(c["project_id"]) and not _yours(c) and c["id"] not in _fixing]
     for c in low:
-        let_go(c["id"], f"Rated {c['score']}. Every clip needs {queuerules.LOWEST} or more.", now)
+        bar = queuerules.floor(c["project_id"])
+        let_go(c["id"], f"Rated {c['score']}. " + (f"Campaign clips need {bar} or more." if bar == queuerules.CAMPAIGN else
+                                                    f"Clips without a campaign need {bar} or more."), now)
     return [c["id"] for c in low]
 
 

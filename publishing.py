@@ -184,7 +184,7 @@ def auto_candidates(user_id, st=None, now=None):
         return []
     now = now or time.time()
     try:
-        floor = max(queuerules.LOWEST, int(st.get("auto_min_score") or 80))
+        floor = max(queuerules.CAMPAIGN, int(st.get("auto_min_score") or 80))
     except ValueError:
         floor = 80
     out = []
@@ -207,8 +207,8 @@ def auto_candidates(user_id, st=None, now=None):
                 continue
             if not db.get_connection(user_id, plat) or duplicate(c["id"], plat):
                 continue
-            if plat == "youtube" and yt_full(st, now):
-                continue
+            if plat == "youtube" and (yt_full(st, now) or autopost.on(cfg)):
+                continue          # top clips go to YouTube in one line, with campaign clips first (autopost.in_order)
             if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' "
                     "AND INSTR(COALESCE(message,''), ?)=0 LIMIT 1", (c["id"], plat, publish.FULL), one=True):
                 continue          # an automatic try already failed: you get an alert, and it's left for you to retry

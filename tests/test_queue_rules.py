@@ -15,7 +15,7 @@ def _j(total):
     return {"version": "judge-1", "scores": {}, "total": total, "recommendation": "review"}
 
 
-def _bar(uid, bar=76, cap=3):
+def _bar(uid, bar=86, cap=3):
     db.set_setting(uid, "quality_threshold", str(bar))
     db.set_setting(uid, "max_clips_per_stream", str(cap))
 
@@ -29,11 +29,11 @@ def test_the_score_you_see_is_the_one_held_to_the_bar(client):
     uid = me(client)
     _bar(uid)
     pid = project(uid)
-    for s in (74, 75, 76, 81):
+    for s in (84, 85, 86, 91):
         clip(pid, judge=_j(s))
-    assert _queue(client) == [76, 81]
+    assert _queue(client) == [86, 91]
     held = client.get("/api/library?status=held_back&limit=200").json()
-    assert sorted(x["score"] for x in held["clips"]) == [74, 75]       # still in the Library, not deleted
+    assert sorted(x["score"] for x in held["clips"]) == [84, 85]       # still in the Library, not deleted
     assert client.get("/api/overview").json()["awaiting_review"] == 2
 
 
@@ -61,18 +61,18 @@ def test_approved_clips_count_towards_the_limit(client):
     pid = project(uid)
     clip(pid, judge=_j(84), decision="approved")
     clip(pid, judge=_j(83), decision="approved")
-    for s in (82, 81, 80):
+    for s in (88, 87, 86):
         clip(pid, judge=_j(s))
-    assert _queue(client) == [82]
+    assert _queue(client) == [88]
 
 
 def test_each_stream_has_its_own_limit(client):
     uid = me(client)
     _bar(uid)
     a, b = project(uid), project(uid)
-    for s in (80, 81, 82, 83):
+    for s in (86, 87, 88, 89):
         clip(a, judge=_j(s)), clip(b, judge=_j(s))
-    assert _queue(client) == [81, 81, 82, 82, 83, 83]
+    assert _queue(client) == [87, 87, 88, 88, 89, 89]
 
 
 def test_stage2_lets_only_exceptional_moments_past_the_cap():
@@ -96,7 +96,7 @@ def test_a_moment_judged_under_the_bar_after_the_cut_is_never_made(client, monke
     d = pipeline.project_dir(pid)
     d.mkdir(parents=True, exist_ok=True)
     (d / "transcript.json").write_text(json.dumps(words))
-    verdicts = iter([65, 82])
+    verdicts = iter([65, 88])
     monkeypatch.setattr(judge, "evaluate_all", lambda *a, **k: _j(next(verdicts)))
     now = time.time()
     cands = [db.x("INSERT INTO candidates(project_id, idx, t0, t1, status, score, created) VALUES(?,?,?,?,?,?,?)",
@@ -104,7 +104,7 @@ def test_a_moment_judged_under_the_bar_after_the_cut_is_never_made(client, monke
     picks = [{"start": t, "end": t + 30, "auto_title": "t", "total": 85, "subs": {}, "reasons": [], "flags": [], "text": "x",
               "peak_t": t + 15, "candidate_id": cid} for t, cid in zip((100.0, 300.0), cands)]
     ids = pipeline._create_clips(pid, picks, {}, 0)
-    assert len(ids) == 1 and db.get_clip(ids[0])["score"] == 82
+    assert len(ids) == 1 and db.get_clip(ids[0])["score"] == 88
     assert db.get_clip(ids[0])["candidate_id"] == cands[1]
     lost = db.q("SELECT * FROM candidates WHERE id=?", (cands[0],), one=True)
     assert lost["status"] == "rejected" and "65" in lost["reason"] and lost["clip_id"] is None

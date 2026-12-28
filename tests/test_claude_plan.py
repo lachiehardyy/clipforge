@@ -245,14 +245,13 @@ def test_no_request_for_a_clip_that_gets_deleted_anyway(client, fake, ready, mon
     import pipeline
     import triage
     uid, cid, local, check = ready
-    client.put("/api/settings", json={"top_auto_score": "80"})
+    client.put("/api/settings", json={"top_auto_score": "88"})
     st, pid = db.get_settings(uid), db.get_clip(cid)["project_id"]
-    assert triage.goes_anyway(pid, 79, st, uid) and not triage.goes_anyway(pid, 80, st, uid)
-    assert not triage.goes_anyway(pid, 79, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
-    assert triage.goes_anyway(pid, 74, {**st, "queue_auto": "0"}, uid)           # under 75 always goes
-    import autopost
-    monkeypatch.setattr(autopost, "_video", lambda c, cfg: c["project_id"] == pid)      # a one-video campaign: 75 is enough
-    assert not triage.goes_anyway(pid, 75, st, uid) and triage.goes_anyway(pid, 74, st, uid)
+    assert triage.goes_anyway(pid, 87, st, uid) and not triage.goes_anyway(pid, 88, st, uid)
+    assert not triage.goes_anyway(pid, 87, {**st, "queue_auto": "0"}, uid)       # then you decide, so it gets the best hook
+    assert triage.goes_anyway(pid, 84, {**st, "queue_auto": "0"}, uid)           # under 85 always goes
+    db.update("projects", pid, campaign_id=db.x("INSERT INTO campaigns(user_id, name, active, created) VALUES(?,?,1,?)", (uid, "c", 1.0)))
+    assert not triage.goes_anyway(pid, 78, st, uid) and triage.goes_anyway(pid, 77, st, uid)      # a campaign: 78 is enough
     pipeline.clip_hook_and_caption(T, "", "h", "writer", ctx={"user_id": uid}, claude=False)
     assert not fake.calls()
 
