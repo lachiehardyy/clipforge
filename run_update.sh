@@ -8,6 +8,8 @@ WAIT="${START_WAIT:-600}"        # seconds a start may take (a big update of the
 BACKUP=Update/previous.tar
 mkdir -p data Update
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> data/update.log; }
+# ClipForge keeps a Mac on its charger awake, but it is closed during an update: this does it until the update is done
+command -v caffeinate >/dev/null 2>&1 && { caffeinate -i -s -w $$ >/dev/null 2>&1 & }
 answers() { curl -s -m 3 -o /dev/null "$URL/api/me"; }
 
 start() {
@@ -16,8 +18,11 @@ start() {
 }
 # 0 = ClipForge is running, 1 = it stopped or never answered
 started() {
-  local end=$((SECONDS + WAIT))
-  while [ $SECONDS -lt $end ]; do
+  local spent=0 last=$SECONDS step
+  while [ $spent -lt $WAIT ]; do
+    step=$((SECONDS - last)); last=$SECONDS
+    [ $step -gt 5 ] && step=5           # the Mac slept in between: that time doesn't count
+    spent=$((spent + step))
     answers && return 0
     if ! kill -0 "$PID" 2>/dev/null; then answers; return $?; fi
     sleep 1

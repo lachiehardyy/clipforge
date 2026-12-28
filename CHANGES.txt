@@ -1,3 +1,6 @@
+2026-12-27 06 - An update isn't undone because the Mac went to sleep.
+- ClipForge keeps your Mac awake on its charger, but not while it was closed for an update. If the Mac fell asleep then, the new version was taken for one that doesn't start and the old one was put back. The Mac now stays awake during an update, and time asleep isn't counted.
+
 2026-12-27 05 - No clip rated under 75 is posted or kept.
 - Every clip now needs a rating of 75 or more. That includes campaigns about one video or stream, which took clips from 65. Anything lower is deleted by itself and never shows in the Review Queue, and clips already waiting go too.
 - Clips you approved, scheduled, edited or made yourself are left alone. The higher bars stay: 80 for other automatic posts and 93 for live moments.
