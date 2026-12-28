@@ -213,7 +213,7 @@ function TikTokCard({ c, s, reload }: { c: Connection; s: Settings; reload: () =
       <div className="flex items-center gap-2"><h2 className="flex-1 text-lg font-semibold text-white">TikTok</h2>{t.problem ? <Chip tone="bad">Needs you</Chip> : c.connected ? <Chip tone="ok">Connected as {c.account}</Chip> : <Chip>Not connected</Chip>}</div>
       {t.problem && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] text-amber-200">{t.problem} <a className={link} href={t.channels_page} target="_blank" rel="noopener">Open Buffer</a></div>}
       {t.connected && <>
-        <Check checked={t.auto} onChange={async v => { try { await api('/api/settings', { method: 'PUT', body: { tt_auto: v ? '1' : '0' } }); d.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>Post to TikTok by itself: every clip ClipForge puts on YouTube goes to TikTok too</Check>
+        <Check checked={t.auto} onChange={async v => { try { await api('/api/settings', { method: 'PUT', body: { tt_auto: v ? '1' : '0' } }); d.reload(); } catch (ex) { toast((ex as Error).message, true); } }}>Post to TikTok by itself: every clip ClipForge puts on YouTube goes to TikTok too, and TikTok keeps going when YouTube stops taking clips</Check>
         <Muted>{t.last_day} posted in the last 24 hours (TikTok allows {t.max_day}). Posts are public. Clips from a campaign get TikTok’s “Paid partnership” label, which TikTok requires for paid clips.</Muted>
       </>}
       {!t.connected && !own && <>

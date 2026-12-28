@@ -575,8 +575,23 @@ def sweep(now=None):
         _sweep(now)
 
 
-def _sweep(now=None):
+def _ready(user_id, st, cfg, now):
+    """-> (every clip that may go up, best first; the ones that have also passed every check)"""
     import guidelines
+    import instant
+    cands = instant.first(candidates(user_id, cfg, now), cfg, now)
+    good = [c for c in cands if passed(c, cfg) and not rising.held(c)]
+    # the picture is checked for gambling, and the clip against the guidelines, in the background, best clip first; until then the clip waits
+    return cands, [c for c in good if guidelines.may_post(c, st, now)]
+
+
+def youtube_stopped(st, now):
+    """YouTube refused the last clip: the channel is full for now, or it signed ClipForge out."""
+    import publishing
+    return publishing.yt_full(st, now) or now - float(st.get("posting_stopped") or 0) < SIGNED_OUT_WAIT
+
+
+def _sweep(now=None):
     import instant
     import publishing
     now = now or time.time()
@@ -585,16 +600,13 @@ def _sweep(now=None):
         cfg = settings(st=st)
         if not on(cfg) or not db.get_connection(u["id"], "youtube"):
             continue
-        cands = instant.first(candidates(u["id"], cfg, now), cfg, now)
+        cands, ready = _ready(u["id"], st, cfg, now)
         if not cands:
             continue
-        ready = [c for c in cands if passed(c, cfg) and not rising.held(c)]
-        # the picture is checked for gambling, and the clip against the guidelines, in the background, best clip first; until then the clip waits
-        ready = [c for c in ready if guidelines.may_post(c, st, now)]
         # one number for the day (publishing.daily_target), and clips you scheduled for later today keep their place in it
         most = publishing.daily_target(st) - postplan.reserved_today(u["id"], st, now)
         posted = publishing.times_today(u["id"], now)
-        may = ready and len(posted) < most and not publishing.yt_full(st, now) and now - float(st.get("posting_stopped") or 0) >= SIGNED_OUT_WAIT
+        may = ready and len(posted) < most and not youtube_stopped(st, now)
         if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:
             post(u["id"], ready[0], cfg, straight_away=True)      # no posting time, no gap, no turn to wait for
             return

@@ -329,7 +329,7 @@ def tiktok_post_result(j):
     name = (j.get("ctitle") or f"Clip {j['clip_id']}")[:90]
     ok = j["status"] == "done"
     title = "Posted to TikTok" if ok else "TikTok post failed"
-    text = f"Posted '{name}' to TikTok too." if ok else f"'{name}' didn't go up on TikTok: {(j.get('message') or '')[:200]}"
+    text = f"Posted '{name}' to TikTok." if ok else f"'{name}' didn't go up on TikTok: {(j.get('message') or '')[:200]}"
     db.x("INSERT INTO notifications(user_id, text, link, created) VALUES(?,?,?,?)",
          (j["user_id"], text, f"#/clip/{j['clip_id']}", time.time()))
     st = db.get_settings(j["user_id"])

@@ -19,6 +19,7 @@ sweep() (every minute, from the monitor) also sends each clip that ClipForge pos
   * clips whose campaign allows TikTok,
   * at most 15 in 24 hours (TikTok's limit for posts from other apps), 10 minutes apart,
   * during your posting times, when those are on (posttimes.py). A standout live moment goes straight away (instant.py).
+While YouTube takes no clips, TikTok gets the next top clips first (without_youtube).
 """
 import base64
 import json
@@ -39,7 +40,7 @@ API = "https://api.buffer.com"
 UPLOADS = "https://uploads.buffer.com/uploads"
 KEY_PAGE = "https://publish.buffer.com/settings/api"
 CHANNELS_PAGE = "https://publish.buffer.com/settings/channels"
-MODE = "auto_tt"                  # publishes.mode of posts sent on from YouTube
+MODE = "auto_tt"                  # publishes.mode of the posts ClipForge sends to TikTok by itself
 STAGE = "buffer"                  # publishes.stage while Buffer is posting it
 SOURCES = ("auto_top", "scheduled", "auto")      # YouTube posts ClipForge made by itself
 PART = 64 * 1024 * 1024           # Buffer takes at most 100 MB per request
@@ -428,6 +429,36 @@ def candidates(user_id, conn, now=None, lost=False):
     return out
 
 
+def without_youtube(user_id, st, now):
+    """While YouTube takes no clips, TikTok gets the next top clip first (Lachie, 28 December 2026): it has passed the same
+    checks, and keeps to the posting times and the day's number. YouTube gets it later, and TikTok not a second time.
+    -> at most one clip"""
+    import autopost
+    import publishing
+    import rules
+    cfg = autopost.settings(st=st)
+    if not autopost.on(cfg) or not autopost.youtube_stopped(st, now) or not posttimes.may_start(st, now, posttimes.LAST_TIKTOK):
+        return []
+    tt = {r["clip_id"]: r["t"] for r in db.q(
+        "SELECT clip_id, MIN(created) AS t FROM publishes WHERE user_id=? AND mode=? AND status<>'error' AND created>=? GROUP BY clip_id",
+        (user_id, MODE, publishing._midnight(now)))}
+    today = {**tt, **{j["clip_id"]: j["t0"] for j in publishing._auto_jobs_today(user_id, now)}}      # on both counts once
+    most = publishing.daily_target(st)
+    if len(today) >= most or not posttimes.room(st, now, most, list(today.values())):
+        return []
+    for c in autopost._ready(user_id, st, cfg, now)[1]:
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='tiktok' AND status<>'removed' AND NOT (status='error' "
+                "AND COALESCE(stage,'')='signin') LIMIT 1", (c["id"],), one=True):
+            continue
+        if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
+            continue                       # you gave it a time: it goes up on YouTube first
+        proj = db.get_project(c["project_id"])
+        if proj and not rules.platform_allowed(proj, "tiktok")[0]:
+            continue
+        return [c]
+    return []
+
+
 def waiting(user_id, clip_id, now=None):
     """Is this clip still to go to TikTok (at the next posting time, say)? Then its video has to stay."""
     import publishing
@@ -479,6 +510,8 @@ def sweep(now=None):
             now_too = [x for x in todo if x.get("instant")]        # went up on YouTube straight away, so TikTok gets it now too
             if not now_too and (not posttimes.may_start(st, now, posttimes.LAST_TIKTOK) or (times and now - max(times) < MIN_GAP)):
                 continue
+            if not todo and not (times and now - max(times) < autopost.MIN_GAP):
+                todo = without_youtube(uid, st, now)
             for clip in (now_too or todo)[:1]:
                 body = {"title": "", "description": autopost.body_for(clip, {})["description"]}
                 try:

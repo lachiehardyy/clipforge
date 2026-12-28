@@ -246,12 +246,16 @@ def _clear_clip(c, why):
 
 def _posted_clips():
     """Clips posted somewhere with nothing still waiting to post, oldest post first: [(clip, last_posted)]."""
+    import autopost
     rows = db.q("SELECT c.*, MAX(COALESCE(p.updated, p.created)) AS last_posted FROM clips c "
                 "JOIN publishes p ON p.clip_id=c.id AND p.status='done' "
                 "WHERE c.file IS NOT NULL AND c.cleared IS NULL AND NOT EXISTS (SELECT 1 FROM publishes q WHERE "
                 "q.clip_id=c.id AND q.status NOT IN ('done','skipped','failed','error','cancelled')) "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status IN ('waiting','posting')) "
-                "GROUP BY c.id ORDER BY last_posted")
+                # only on TikTok so far, because YouTube took no clips then (bufferpost.without_youtube): it still goes there
+                "AND NOT (c.created>=? AND c.let_go IS NULL AND COALESCE(c.decision,'')<>'rejected' AND NOT EXISTS (SELECT 1 FROM "
+                "publishes y WHERE y.clip_id=c.id AND y.status='done' AND COALESCE(y.mode,'')<>'auto_tt')) "
+                "GROUP BY c.id ORDER BY last_posted", (time.time() - autopost.FRESH,))
     return rows
 
 

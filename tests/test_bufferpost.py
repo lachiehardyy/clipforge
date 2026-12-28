@@ -279,7 +279,7 @@ def test_phone_stays_quiet_about_tiktok(client, buf, monkeypatch):
     bufferpost.sweep()
     buf.state = {"status": "sent", "externalLink": "https://www.tiktok.com/@v/video/3"}
     bufferpost.sweep(time.time() + 60)
-    assert sent == [] and db.q("SELECT 1 FROM notifications WHERE user_id=? AND text LIKE '%to TikTok too%'", (uid,))
+    assert sent == [] and db.q("SELECT 1 FROM notifications WHERE user_id=? AND text LIKE '%to TikTok.%'", (uid,))
 
 
 def test_big_file_goes_in_parts(buf, tmp_path, monkeypatch):
