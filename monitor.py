@@ -506,8 +506,21 @@ def too_old(stream, st):
     return bool(stream.get("started") and stream["started"] < clip_since(st)) or rising.before_pick(stream)
 
 
-def eligible(stream, st):
-    return (stream["state"] == "replay" and (stream["duration"] or 0) >= _min_seconds(st)
+MIN_TITLED = 3 * 60          # a campaign that picks videos by their title takes shorter ones too (not Shorts or teasers)
+
+
+def title_rule(creator):
+    """Words one of which must be in the title, when this creator's campaign only wants videos about one subject."""
+    import campaigns
+    return campaigns.title_words(creator.get("campaign_id"), creator.get("user_id"))
+
+
+def long_enough(stream, st, words=()):
+    return (stream["duration"] or 0) >= (min(MIN_TITLED, _min_seconds(st)) if words else _min_seconds(st))
+
+
+def eligible(stream, st, words=()):
+    return (stream["state"] == "replay" and long_enough(stream, st, words)
             and stream["status"] in ("found", "waiting_permission", "import_off"))
 
 
@@ -515,13 +528,15 @@ def to_clip(creator, rows, st):
     """Which of the replays just listed should be clipped: the newest one (as always), plus every other replay that
     started after you began tracking this creator. So if the Mac slept through two streams, both are clipped when it
     wakes, but adding a creator never back-fills their whole archive. Oldest first, so clips arrive in order."""
-    replays = [r for r in rows if r["state"] == "replay"]
+    import campaigns
+    words = title_rule(creator)
+    replays = [r for r in rows if r["state"] == "replay" and (not words or (r["started"] and campaigns.title_fits(words, r["title"])))]
     if not replays:
         return []
     since = (creator.get("created") or 0) - CATCHUP_GRACE_SEC
     newest = replays[0]
     pick = [r for r in replays if r["id"] == newest["id"] or (r["started"] and r["started"] >= since)]
-    pick = [r for r in pick if eligible(r, st) and not too_old(r, st)]
+    pick = [r for r in pick if eligible(r, st, words) and not too_old(r, st)]
     pick.sort(key=lambda r: r["started"] or 0)
     return pick
 
@@ -590,7 +605,7 @@ def scan_creator(cid, manual=False):
         for cand in to_clip(c, rows, st):
             allowed = permissions.check(cid, campaign_id=c["campaign_id"])[0]
             linkable = permissions.link_import_ok(c)[0]
-            if allowed and linkable and c["auto"] and daily_room(c["user_id"], st):
+            if allowed and linkable and c["auto"] and (title_rule(c) or daily_room(c["user_id"], st)):
                 pid = queue_stream(cand["id"])
                 if pid:
                     queued.append(pid)
@@ -699,15 +714,18 @@ def queue_found(user_id=None):
     import campaigns
     started, full = [], set()
     for s in rows:
-        if s["user_id"] in full:
+        cr = db.q("SELECT campaign_id, user_id FROM creators WHERE id=?", (s["creator_id"],), one=True) or {"user_id": s["user_id"]}
+        words = title_rule(cr)
+        if s["user_id"] in full and not words:
             continue
         st = _settings(s["user_id"])
-        if (s["duration"] or 0) < _min_seconds(st) or too_old(s, st):
+        if not long_enough(s, st, words) or too_old(s, st):
             continue
-        cr = db.q("SELECT campaign_id FROM creators WHERE id=?", (s["creator_id"],), one=True) or {}
+        if words and not (s["started"] and campaigns.title_fits(words, s["title"])):
+            continue                     # not what the campaign is about, or nobody knows whether it's new
         if campaigns.one_video(cr.get("campaign_id"), s["user_id"]):
             continue
-        if not daily_room(s["user_id"], st):
+        if not words and not daily_room(s["user_id"], st):     # few videos count, so these don't wait for tomorrow
             full.add(s["user_id"])
             continue
         pid = queue_stream(s["id"])

@@ -335,6 +335,11 @@ def _m39_lowest_rating():
          "AND CAST(value AS REAL)<75")
 
 
+def _m40_only_titles():
+    """A campaign about one subject (GTA 6, say): only its creators' videos with these words in the title are clipped."""
+    _add_cols("campaigns", (("only_titles", "TEXT"),))
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -371,7 +376,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (36, "every post follows the community guidelines", _m36_guidelines),
               (37, "one number for how many videos are posted a day", _m37_one_daily_number),
               (38, "tag the creator where a campaign asks for it", _m38_campaign_tags),
-              (39, "no clip under 75 is posted or kept", _m39_lowest_rating)]
+              (39, "no clip under 75 is posted or kept", _m39_lowest_rating),
+              (40, "campaigns that only want videos about one subject", _m40_only_titles)]
 
 
 def migrate():
