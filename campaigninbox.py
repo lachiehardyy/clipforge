@@ -7,7 +7,8 @@ leaves notes (one JSON file each) in data/campaign_inbox on the Mac, and ClipFor
    "creators": ["https://kick.com/name"], "videos": ["https://youtu.be/...", {"url": "...", "from": "1:00", "to": "9:30"}],
    "alert": "Joined and set up"}
       adds the campaign, or changes the one with that link (or "id"). Only the fields in the note are changed. Creators
-      are added if they're new and linked to the campaign; each video is clipped once.
+      are added if they're new and linked to the campaign; each video is clipped once. When only some of a creator's
+      videos count, "only_titles": "GTA 6, GTA VI" clips just those with one of these in the title.
   {"action": "remove", "id": 7, "pause_creators": true}
       deletes a campaign you're no longer in. Its details and submissions are kept in the "removed" folder first.
 
@@ -127,7 +128,7 @@ def _video(user, camp, v):
 FIELDS = ("name", "url", "submit_url", "start_date", "end_date", "platforms", "min_len", "max_len", "attribution",
           "hashtags", "editing", "restrictions", "instructions", "payout_type", "cpm", "flat_fee", "budget", "currency",
           "brief", "submit_minutes", "joined", "active", "clip_profile", "video_url", "video_from", "video_to",
-          "tag_youtube", "tag_tiktok")
+          "tag_youtube", "tag_tiktok", "only_titles")
 
 
 def _set(user, note):

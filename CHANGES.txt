@@ -3,6 +3,10 @@
 - Clips from campaigns about one video (Sydeon, QuarterJade, Masayoshi and so on) are posted before everything else, on YouTube and TikTok. They can wait three weeks for their turn instead of one, so they all get posted. After them come the other campaigns, newest streams first.
 - Clips without a campaign only go up when no campaign clip is left to post, or once YouTube or TikTok has taken more than 10 posts in a day. That goes for standout live moments too.
 
+2026-12-28 02 - ClipForge can follow a creator for a campaign that only wants some of their videos.
+- A campaign can now say which words a video's title must have, such as "GTA 6". The creator's channel is checked all day like any other, and only the new videos that fit are clipped. Their other videos are left alone.
+- Those videos can be shorter than your usual minimum (3 minutes or more), and they don't wait for tomorrow when the day's clip limit is reached.
+
 2026-12-28 01 - TikTok keeps posting when YouTube stops.
 - YouTube only takes so many videos a day, and TikTok used to wait for it. Now, while YouTube refuses clips (or has signed ClipForge out), ClipForge sends the next best clip straight to TikTok, at your posting times and after the same checks.
 - Those clips still go to YouTube once it takes videos again. TikTok doesn't get them twice, and TikTok's limit of 15 in 24 hours still counts.

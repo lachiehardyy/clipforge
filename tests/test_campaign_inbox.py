@@ -95,3 +95,37 @@ def test_the_account_a_campaign_wants_tagged(client, box):
     assert campaigns.tagged(c, "tiktok", "Line one\nLine two", 300) == "Line one @klfoltyn\nLine two"
     assert campaigns.tagged({}, "youtube", "Same", 100) == campaigns.tagged(None, "youtube", "Same", 100) == "Same"
     assert not box("u.json", {"action": "set", "id": r["id"], "tag_youtube": "not a handle"})["ok"]
+
+
+def test_a_channel_is_followed_for_one_subject_only(client, box, monkeypatch):
+    import livewatch
+    import monitor
+    import queuerules
+    r = box("f.json", {"action": "set", "url": URL, "name": "GTA 6 x Foltyn", "only_titles": "GTA 6, GTA VI",
+                       "creators": ["https://www.youtube.com/@FoltynTest"], "videos": ["https://youtu.be/oldvideo001"]})
+    assert r["ok"] and not r["problems"] and box.state()[r["id"]]["only_titles"] == "GTA 6, GTA VI"
+    c = db.q("SELECT * FROM creators WHERE id=?", (r["creators"][0]["id"],), one=True)
+    monkeypatch.setattr(monitor, "daily_room", lambda *a: False)        # today's clip limit is reached
+    now = time.time()
+
+    def add(ext, title, dur=870, started=now):
+        return db.x("INSERT INTO streams(user_id, creator_id, platform, ext_id, url, title, started, duration, state, status, kind, found) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (box.uid, c["id"], "youtube", ext, "https://www.youtube.com/watch?v=" + ext,
+                                                     title, started, dur, "replay", "found", "video", now))
+    good = add("gta6video01", "Collecting Supercars In GTA  6!")
+    add("gta5video01", "24 Hours In GTA 5..")
+    add("gta60video1", "GTA 60 fps test")
+    add("gta6teaser1", "GTA 6 teaser", dur=45)
+    add("gta6undated", "I ESCAPED GTA 6!!", started=None)
+    add("oldvideo001", "Robbing NPCs in GTA 6")                         # given by hand before: not clipped twice
+    rows = db.q("SELECT * FROM streams WHERE creator_id=? ORDER BY id", (c["id"],))
+    assert good in [x["id"] for x in monitor.to_clip(c, rows, db.get_settings(box.uid))]
+    assert not {x["title"] for x in monitor.to_clip(c, rows, db.get_settings(box.uid))} & {"24 Hours In GTA 5..", "GTA 60 fps test", "GTA 6 teaser", "I ESCAPED GTA 6!!"}
+    undated = [x for x in rows if not x["started"]]
+    assert monitor.to_clip(c, undated, db.get_settings(box.uid)) == []       # not even as the newest one listed
+    pids = monitor.queue_found(box.uid)
+    assert [db.get_project(p)["title"] for p in pids] == ["Collecting Supercars In GTA  6!"]
+    assert db.get_project(pids[0])["campaign_id"] == r["id"]
+    assert {pids[0], r["videos"][0]["project_id"]} <= queuerules.video_projects(box.uid)     # both get the campaign's bars
+    monkeypatch.setattr(livewatch, "resolve_live", lambda *a: pytest.fail("watched live"))
+    assert livewatch.ensure(c, force=True) is None

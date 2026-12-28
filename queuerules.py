@@ -66,7 +66,8 @@ def floor(project_id):
 def video_projects(user_id, st=None):
     """Ids of the projects made from the chosen video of a campaign that is still running (empty when switched off).
     A video given to a campaign by hand counts too when the campaign follows no creators (a podcast campaign whose
-    approved videos are files, say): it's those videos or nothing."""
+    approved videos are files, say): it's those videos or nothing. So does every video of a campaign that only wants
+    videos about one subject (only_titles)."""
     st = st if st is not None else db.get_settings(user_id)
     if st.get("video_more") == "0":
         return set()
@@ -75,6 +76,7 @@ def video_projects(user_id, st=None):
         "SELECT p.id FROM projects p JOIN campaigns k ON k.id=p.campaign_id WHERE p.user_id=? AND k.active=1 "
         "AND (COALESCE(k.end_date,'')='' OR k.end_date>=?) AND ((COALESCE(k.video_url,'')<>'' "
         "AND (p.id=k.video_project_id OR json_extract(p.options,'$.campaign_video')=1)) "
+        "OR COALESCE(k.only_titles,'')<>'' "
         "OR (COALESCE(k.video_url,'')='' AND p.creator_id IS NULL AND p.stream_id IS NULL AND p.live_session IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM creators c WHERE c.campaign_id=k.id)))", (user_id, today))}
 

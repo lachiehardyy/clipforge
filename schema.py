@@ -335,6 +335,11 @@ def _m39_lowest_rating():
          "AND CAST(value AS REAL)<75")
 
 
+def _m40_only_titles():
+    """A campaign about one subject (GTA 6, say): only its creators' videos with these words in the title are clipped."""
+    _add_cols("campaigns", (("only_titles", "TEXT"),))
+
+
 def _m41_campaigns_first():
     """Campaign clips need 78 or more and other clips 85 or more (Lachie, 2026-12-28): saved bars below that move up."""
     db.x("UPDATE settings SET value='78' WHERE key IN ('quality_threshold', 'auto_min_score') AND value<>'' AND CAST(value AS REAL)<78")
@@ -378,6 +383,7 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (37, "one number for how many videos are posted a day", _m37_one_daily_number),
               (38, "tag the creator where a campaign asks for it", _m38_campaign_tags),
               (39, "no clip under 75 is posted or kept", _m39_lowest_rating),
+              (40, "campaigns that only want videos about one subject", _m40_only_titles),
               (41, "campaign clips first, at 78 or more; other clips at 85 or more", _m41_campaigns_first)]
 
 
