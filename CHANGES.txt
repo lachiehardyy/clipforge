@@ -1,3 +1,7 @@
+2026-12-28 01 - TikTok keeps posting when YouTube stops.
+- YouTube only takes so many videos a day, and TikTok used to wait for it. Now, while YouTube refuses clips (or has signed ClipForge out), ClipForge sends the next best clip straight to TikTok, at your posting times and after the same checks.
+- Those clips still go to YouTube once it takes videos again. TikTok doesn't get them twice, and TikTok's limit of 15 in 24 hours still counts.
+
 2026-12-27 06 - An update isn't undone because the Mac went to sleep.
 - ClipForge keeps your Mac awake on its charger, but not while it was closed for an update. If the Mac fell asleep then, the new version was taken for one that doesn't start and the old one was put back. The Mac now stays awake during an update, and time asleep isn't counted.
 
