@@ -52,10 +52,14 @@ srv, port = rs.start(RIG, 0, 0)
 BASE = f"http://127.0.0.1:{port}"
 
 
+# the rig's best moments rate 78 and 79: enough for a campaign's clip, not for one without a campaign (queuerules.GENERIC)
+CAMPAIGN = db.x("INSERT INTO campaigns(user_id, name, active, created) VALUES(?,?,1,?)", (uid, "Rig", time.time()))
+
+
 def new_project(url, **opts):
     o = {"count": 0, "target": 30, "layout": "auto", "captions": True, **opts}
-    return db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created) VALUES(?,?,?,?,?,?,?,?,?)",
-                (uid, "rig stream", url, "url", "queued", 0, "", json.dumps(o), time.time()))
+    return db.x("INSERT INTO projects(user_id, title, source, kind, status, progress, message, options, created, campaign_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (uid, "rig stream", url, "url", "queued", 0, "", json.dumps(o), time.time(), CAMPAIGN))
 
 
 pid = new_project(BASE + "/hls/master.m3u8")
