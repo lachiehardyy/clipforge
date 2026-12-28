@@ -416,3 +416,15 @@ def one_video(campaign_id, user_id):
         return False
     c = db.q("SELECT video_url FROM campaigns WHERE id=? AND user_id=?", (campaign_id, user_id), one=True)
     return bool(c and (c.get("video_url") or "").strip())
+
+
+def title_words(campaign_id, user_id):
+    """What a creator's video must have in its title to be clipped for this campaign (any one of these); [] = no such rule."""
+    c = db.q("SELECT only_titles FROM campaigns WHERE id=? AND user_id=?", (campaign_id, user_id), one=True) if campaign_id else None
+    return [w.strip() for w in ((c or {}).get("only_titles") or "").split(",") if w.strip()]
+
+
+def title_fits(words, title):
+    """"GTA 6" is in "I broke GTA  6!" but not in "GTA 60 fps" or "GTA 5"."""
+    t = " ".join((title or "").lower().split())
+    return any(re.search(r"(?<!\w)" + re.escape(" ".join(w.lower().split())) + r"(?!\w)", t) for w in words)

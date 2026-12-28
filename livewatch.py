@@ -328,7 +328,10 @@ def ensure(creator, st=None, force=False):
     st = st or db.get_settings(creator["user_id"])
     if not on(st) or creator.get("status") != "active" or not creator.get("auto", 1):
         return None
+    import campaigns
     import monitor
+    if campaigns.title_words(creator.get("campaign_id"), creator["user_id"]):
+        return None                              # only some videos count: the replay is clipped if its title fits
     mine = monitor.person_ids(creator["id"])     # live on Kick and Twitch at once: one of them is watched
     w = next(filter(None, map(watching, mine)), None)
     if w:

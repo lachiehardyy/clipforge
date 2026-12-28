@@ -103,6 +103,8 @@ def _campaign_fields(b, user, partial, cur=None):
             f[k] = str(b[k] or "").strip()
             if f[k] and not campaigns.HANDLE.match(f[k]):
                 raise HTTPException(400, "The account to tag should look like @name.")
+    if "only_titles" in b:
+        f["only_titles"] = str(b["only_titles"] or "").strip()[:200]
     if "brief" in b or not partial:
         f["brief"] = str(b.get("brief") or "").strip()[:8000]
     if "payout_type" in b or not partial:
@@ -477,7 +479,7 @@ def register(app, current_user, clip_json, project_json, DATA, media):
                                  "instructions", "active", "payout_type", "cpm", "flat_fee", "budget", "currency",
                                  "approval_required", "brief", "joined", "joined_at", "auto_publish_ok", "submit_minutes",
                                  "clip_profile", "submit_url", "video_url", "video_from", "video_to",
-                                 "tag_youtube", "tag_tiktok")}
+                                 "tag_youtube", "tag_tiktok", "only_titles")}
         vp = db.get_project(c["video_project_id"]) if c.get("video_project_id") else None
         out["video_project"] = {"id": vp["id"], "status": vp["status"], "message": vp["message"],
                                 "title": vp["title"]} if vp else None
