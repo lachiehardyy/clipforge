@@ -840,6 +840,11 @@ def caption_font(style, fallback="Arial"):
     return f if f and (FONTS_DIR / FONT_FILES.get(f, "")).exists() else fallback
 
 
+def caption_size(sty, W, H, size_pct=None):
+    scale = sty["scale"] * (min(max(float(size_pct), 50), 160) / 100 if size_pct else 1.0)
+    return int((W * 0.075 if H > W else H * 0.06) * scale)
+
+
 def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin_v=None, cards=None, card_y=None,
               style="bold", size_pct=None, emph=None, speakers=None, tags=False):
     """Burned-in captions. style: one of CAPTION_STYLES. size_pct scales the font (100 = normal).
@@ -850,8 +855,7 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin
     font = caption_font(style, font)
     per_chunk = per_chunk or sty["chunk"]
     vertical = H > W
-    scale = sty["scale"] * (min(max(float(size_pct), 50), 160) / 100 if size_pct else 1.0)
-    fs = int((W * 0.075 if vertical else H * 0.06) * scale)
+    fs = caption_size(sty, W, H, size_pct)
     if margin_v is None:
         margin_v = int(H * sty.get("low", 0.22)) if vertical else int(H * 0.08)
     outline = max(2, fs // sty["outline"])
@@ -1450,14 +1454,19 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
                 card_pics.append((td / f"card{k}.png", s0, s1))
             elif card_text(cd.get("text", "")):
                 ass_cards.append(cd)
-        use_caps = bool(has_filter("ass") and ((captions and words) or ass_cards))
+        # with a face camera below, the captions sit on the line between the game and the face
+        split_y = DUO_TOP if (cam or {}).get("kind") == "duo" else SPLIT_TOP
+        mv = int((OUT_H - split_y) * 0.4) if layout == "split" else None
+        if cap_pct is not None:
+            mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
+        moving = None
+        if captions and words:
+            moving = _moving_captions(words, cap_start, out_len, td / "fx", cap_style, cap_size, mv, edit, cancel)
+        if report is not None:
+            report["captions"] = {k: moving[k] for k in ("drawn", "frames", "seconds")} if moving else None
+        use_caps = bool(has_filter("ass") and ((captions and words and not moving) or ass_cards))
         if use_caps:
-            # with a face camera below, the captions sit on the line between the game and the face
-            split_y = DUO_TOP if (cam or {}).get("kind") == "duo" else SPLIT_TOP
-            mv = int((OUT_H - split_y) * 0.4) if layout == "split" else None
-            if cap_pct is not None:
-                mv = int(OUT_H * min(max(float(cap_pct), 5), 70) / 100)
-            build_ass(words if captions else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
+            build_ass(words if captions and not moving else [], cap_start, OUT_W, OUT_H, td / "subs.ass", font,
                       margin_v=mv, cards=ass_cards, card_y=split_y if layout == "split" else None,
                       style=cap_style or "bold", size_pct=cap_size,
                       tags=bool(((edit or {}).get("recipe") or {}).get("tags")))
@@ -1465,9 +1474,14 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
             graph = base + f";[base]ass=subs.ass{fontsdir}[vc0]"
         else:
             graph = base + ";[base]null[vc0]"
-        wm_in = []
+        wm_in, fx_in = [], []
         if watermark and Path(watermark["path"]).exists():
             wm_in = ["-loop", "1", "-i", str(Path(watermark["path"]).resolve())]
+        if moving:        # under the hook card, like the plain captions. Its input comes after all the others
+            idx = 1 + (1 if wm_in else 0) + len(card_pics) + (len(fxp["sfx"]) if info["audio"] else 0)
+            graph = graph[:-len("[vc0]")] + (f"[vcp];[{idx}:v]format=rgba[cap];[vcp][cap]overlay=x=0:y={moving['y']}"
+                                             ":eof_action=pass:format=auto[vc0]")
+            fx_in = ["-framerate", str(moving["fps"]), "-i", moving["pattern"]]
         card_in = []
         cy = (DUO_TOP if (cam or {}).get("kind") == "duo" else SPLIT_TOP) if layout == "split" else OUT_H // 2
         for k, (png, s0, s1) in enumerate(card_pics):
@@ -1509,7 +1523,7 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
         encoders = [e for e in (hardware_args(), _software_args()) if e]
         for i, enc in enumerate(encoders):
             cmd = [ffmpeg(), "-y", "-loglevel", "error", "-ss", f"{cut_start:.2f}", "-i", str(Path(video).resolve()), *wm_in, *card_in,
-                   *sfx_in, "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
+                   *sfx_in, *fx_in, "-t", f"{dur:.2f}", "-filter_complex", graph, "-map", "[v]", *amap, *enc, *af,
                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(Path(out_path).resolve())]
             try:
                 run(cmd, cwd=td, cancel=cancel)
@@ -1522,6 +1536,28 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
     if (w, h) != (OUT_W, OUT_H):
         raise RuntimeError(f"The clip came out {w}x{h}, not {OUT_W}x{OUT_H} (9:16). It was not saved.")
     return layout
+
+
+def _moving_captions(words, start, length, dest, style, size_pct, margin_v, edit, cancel=None):
+    """The animated captions for a clip (captionfx.py), or None: then the plain ones are burned in."""
+    try:
+        import captionfx
+        import captionkit
+        if not captionkit.ready("motion"):
+            return None
+        sty = CAPTION_STYLES.get(style) or CAPTION_STYLES["bold"]
+        fs = caption_size(sty, OUT_W, OUT_H, size_pct)
+        mv = margin_v if margin_v is not None else int(OUT_H * sty.get("low", 0.22))
+        got = captionfx.render(words, start, length, dest, style, OUT_W, OUT_H, mv, fs,
+                               tags=bool(((edit or {}).get("recipe") or {}).get("tags")), cancel=cancel)
+        if got:
+            print(f"[clipforge] Animated captions: {got['drawn']} pictures for {got['frames']} frames in {got['seconds']} s")
+        return got
+    except Cancelled:
+        raise
+    except Exception as e:
+        print(f"[clipforge] Animated captions skipped, plain ones used: {type(e).__name__}: {str(e)[:300]}")
+        return None
 
 
 def watermark_filter(wm, dur):

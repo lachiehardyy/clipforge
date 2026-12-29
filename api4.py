@@ -33,12 +33,13 @@ def register(app, current_user, data_dir):
     # ------------------------------------------------------------------ editing styles (editstyle.py, stylelearn.py)
     @app.get("/api/edit-styles")
     def edit_styles(user=Depends(current_user)):
+        import captionkit
         import editstyle
         import stylelearn
         st = db.get_settings(user["id"])
         return {"mode": st.get("edit_style") or "auto", "modes": [["auto", "Match the creator (recommended)"]]
                 + [[k, editstyle.LABELS[k] + " style for everything"] for k in editstyle.CATEGORIES] + [["off", "Off"]],
-                "categories": stylelearn.insights(user["id"])}
+                "categories": stylelearn.insights(user["id"]), "captions": captionkit.status()}
 
     # ------------------------------------------------------------------ trends
     @app.get("/api/trends")

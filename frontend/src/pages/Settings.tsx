@@ -239,13 +239,15 @@ function General({ s, reload }: { s: Settings; reload: () => void }) {
 }
 
 /** Editing styles: how clips are edited for each kind of creator, and what ClipForge has learned from your results. */
-function EditStyles({ value, onChange }: { value: string; onChange: (e: any) => void }) {
+function EditStyles({ value, onChange, motion, onMotion }: { value: string; onChange: (e: any) => void; motion: string; onMotion: (v: any) => void }) {
   const { data } = useData<any>(() => api('/api/edit-styles'), [], false);
   const modes: [string, string][] = data?.modes || [['auto', 'Match the creator (recommended)'], ['off', 'Off']];
   return (
     <div className="flex flex-col gap-2">
       <Field label="Editing style" hint="Streamers get big punchy captions, zooms on reactions and the odd sound effect; podcasts get clean captions, a colour per speaker and no effects.">
         <Select value={value || 'auto'} onChange={onChange} options={modes} /></Field>
+      <Check checked={motion !== 'off'} onChange={v => onMotion(v ? 'on' : 'off')}>Animated captions (words pop in as they’re said)</Check>
+      {motion !== 'off' && data?.captions && !data.captions.motion.ready && <Muted>{!data.captions.motion.possible ? `Not on this computer: ${data.captions.motion.reason}` : data.captions.motion.state === 'running' ? 'Being set up now. Clips get plain captions until it’s ready.' : data.captions.motion.error ? 'Setting this up didn’t work yet. ClipForge tries again by itself; clips get plain captions until then.' : 'Sets itself up when your Mac is on its charger. Clips get plain captions until then.'}</Muted>}
       {data?.categories && <Collapse title="What ClipForge has learned about your edits">
         <div className="flex flex-col gap-2 text-[12.5px]">
           {data.categories.map((c: any) => (
@@ -262,8 +264,8 @@ function EditStyles({ value, onChange }: { value: string; onChange: (e: any) => 
 
 function Footage({ s, reload }: { s: Settings; reload: () => void }) {
   const toast = useToast();
-  const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto', 'max_clips_per_stream', 'edit_style'],
-    { edit_style: 'auto', ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '78', max_clips_per_stream: '3', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
+  const { f, set } = useForm(s, ['ingest_mode', 'allow_fallback', 'quality_threshold', 'section_len', 'ctx_before', 'ctx_after', 'frame_every', 'visual_check', 'max_height', 'project_workers', 'clip_min_sec', 'clip_max_sec', 'cap_style_default', 'cap_size_default', 'judge_min_score', 'max_daily_clips', 'ranker_min_outcomes', 'ranker_auto', 'max_clips_per_stream', 'edit_style', 'caption_motion'],
+    { edit_style: 'auto', caption_motion: 'on', ranker_min_outcomes: '30', ranker_auto: '1', clip_min_sec: '20', clip_max_sec: '60', cap_style_default: 'auto', cap_size_default: '100', judge_min_score: '0', max_daily_clips: '0', ingest_mode: 'auto', allow_fallback: '0', quality_threshold: '78', max_clips_per_stream: '3', section_len: '600', ctx_before: '12', ctx_after: '10', frame_every: '60', visual_check: '1', max_height: '1080', project_workers: '2' });
   const [probe, setProbe] = useState(''), [out, setOut] = useState('');
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -281,7 +283,7 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
         <Muted>Used for every new video. A campaign’s own length limits always win.</Muted>
         <div className="grid grid-cols-2 gap-3"><Field label="Shortest clip (s)"><Input type="number" min={5} max={120} value={f.clip_min_sec} onChange={set('clip_min_sec')} /></Field>
           <Field label="Longest clip (s)"><Input type="number" min={10} max={180} value={f.clip_max_sec} onChange={set('clip_max_sec')} /></Field></div>
-        <EditStyles value={f.edit_style} onChange={set('edit_style')} />
+        <EditStyles value={f.edit_style} onChange={set('edit_style')} motion={f.caption_motion} onMotion={set('caption_motion')} />
         <div className="grid grid-cols-2 gap-3"><Field label="Caption style"><Select value={f.cap_style_default} onChange={set('cap_style_default')} options={[['auto', 'Match the creator (recommended)'], ...CAPTION_STYLES.map(([k, l]) => [k, l] as [string, string])]} /></Field>
           <Field label={`Caption size ${f.cap_size_default}%`}><input type="range" min={60} max={150} step={5} value={f.cap_size_default} onChange={e => set('cap_size_default')(e.target.value)} className="accent-brand-500 mt-3" /></Field></div>
         <div className="grid grid-cols-2 gap-3"><Field label="Lowest Viral Judge score to review" hint="0 = show all"><Input type="number" min={0} max={95} value={f.judge_min_score} onChange={set('judge_min_score')} /></Field>
@@ -290,7 +292,7 @@ function Footage({ s, reload }: { s: Settings; reload: () => void }) {
           <Check checked={f.ranker_auto !== '0'} onChange={v => set('ranker_auto')(v ? '1' : '0')}>Retrain by itself as decisions come in</Check></div>
         <div><Button variant="primary" onClick={async () => {
           if (+f.clip_max_sec < +f.clip_min_sec + 5) { toast('The longest clip must be at least 5 s more than the shortest.', true); return; }
-          await api('/api/settings', { method: 'PUT', body: { clip_min_sec: f.clip_min_sec, clip_max_sec: f.clip_max_sec, cap_style_default: f.cap_style_default === 'auto' ? '' : f.cap_style_default, cap_size_default: f.cap_size_default === '100' ? '' : f.cap_size_default, judge_min_score: f.judge_min_score, max_daily_clips: f.max_daily_clips, edit_style: f.edit_style === 'auto' ? '' : f.edit_style, ranker_min_outcomes: String(Math.max(10, +f.ranker_min_outcomes || 30)), ranker_auto: f.ranker_auto } }); toast('Saved'); reload();
+          await api('/api/settings', { method: 'PUT', body: { clip_min_sec: f.clip_min_sec, clip_max_sec: f.clip_max_sec, cap_style_default: f.cap_style_default === 'auto' ? '' : f.cap_style_default, cap_size_default: f.cap_size_default === '100' ? '' : f.cap_size_default, judge_min_score: f.judge_min_score, max_daily_clips: f.max_daily_clips, edit_style: f.edit_style === 'auto' ? '' : f.edit_style, caption_motion: f.caption_motion, ranker_min_outcomes: String(Math.max(10, +f.ranker_min_outcomes || 30)), ranker_auto: f.ranker_auto } }); toast('Saved'); reload();
         }}>Save</Button></div>
       </Card>
       <Card className="flex flex-col gap-3"><h2 className="font-semibold text-white">Clip production</h2>

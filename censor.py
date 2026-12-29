@@ -76,8 +76,10 @@ def mute(ws):
     hit = lambda rxs: [w for w in ws or [] if any(rx.search(w.get("w") or "") for rx in rxs)]
     heavy = hit(_HEAVY)
     out = []
-    for w in sorted(hit(_SLUR) + (heavy if len(heavy) > HEAVY_MAX else []), key=lambda w: w["s"]):
-        a, b = max(0.0, w["s"] - _PAD), w["e"] + _PAD
+    # a word whose time was made exact (wordtimes.py) is muted at its first time too, in case the new one is wrong
+    spans = [(max(0.0, min(w["s"], w.get("s0", w["s"])) - _PAD), max(w["e"], w.get("e0", w["e"])) + _PAD)
+             for w in hit(_SLUR) + (heavy if len(heavy) > HEAVY_MAX else [])]
+    for a, b in sorted(spans):
         if out and a <= out[-1][1]:
             out[-1] = (out[-1][0], max(b, out[-1][1]))
         else:
