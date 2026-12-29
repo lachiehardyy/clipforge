@@ -17,6 +17,18 @@ const ease = (t, d) => {
   return 1 - (1 - x) * (1 - x);
 };
 
+// A black outline with round corners: the word's shadow, moved all the way round it. (A text stroke has sharp corners.)
+const outline = (r, drop) => {
+  const ring = [];
+  for (const d of [r, r / 2]) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i * Math.PI) / 12;
+      ring.push(`${(Math.cos(a) * d).toFixed(2)}px ${(Math.sin(a) * d).toFixed(2)}px 0 #000`);
+    }
+  }
+  return [...ring, `0 ${drop + r / 2}px ${drop * 2}px rgba(0,0,0,.6)`].join(', ');
+};
+
 const useFont = (family) => {
   const [handle] = useState(() => delayRender('Loading the caption font'));
   useEffect(() => {
@@ -119,10 +131,7 @@ export const Captions = ({width, height, times, lines, look}) => {
             fontWeight: look.weight,
             letterSpacing: `${look.spacing}em`,
             lineHeight: 1.2,
-            WebkitTextStroke: `${look.stroke}px #000`,
-            paintOrder: 'stroke fill',
-            strokeLinejoin: 'round',
-            textShadow: `0 ${look.shadow}px ${look.shadow * 2}px rgba(0,0,0,.55)`,
+            textShadow: outline(look.stroke / 2, look.shadow),
           }}
         >
           {line.words.map((w, i) => (

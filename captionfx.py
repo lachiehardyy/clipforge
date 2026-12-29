@@ -18,7 +18,7 @@ import captionkit
 HERE = Path(__file__).resolve().parent
 BROWSER = os.environ.get("CLIPFORGE_CAPTION_BROWSER") or None      # tests; otherwise the one Remotion fetched
 FPS = 30
-MOVE = 0.42            # seconds a word keeps moving after it appears
+MOVE = 0.36            # seconds a word keeps moving after it appears
 LEAD = 0.03            # a word shows this much before it is heard: eyes are quicker to notice "late" than "early"
 HOLD = 0.35            # a line stays up this long after its last word...
 BRIDGE = 0.6           # ...or until the next line, when that comes this soon (no blinking between lines)

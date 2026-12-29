@@ -1,7 +1,7 @@
 """Sets up the two caption helpers by itself, once, in the background:
 
-  timing   WhisperMLX's aligner (wordtimes.py): when exactly each word is said.   about 1 GB in data/captions/timing
-  motion   Remotion (captionfx.py): captions that pop, bounce and light up.       about 0.5 GB in data/captions/motion
+  timing   WhisperMLX's aligner (wordtimes.py): when exactly each word is said.   about 1.2 GB in data/captions/timing
+  motion   Remotion (captionfx.py): captions that pop, bounce and light up.       about 0.7 GB in data/captions/motion
 
 Each has its own private copies of what it needs, so nothing else on the Mac is touched and ClipForge's own Python stays
 as it is. Until one is ready, or if it can't be set up here, clips are made with the times and captions as before.

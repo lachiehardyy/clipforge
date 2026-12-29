@@ -2,7 +2,7 @@
 - Words now pop in one by one, at the moment they're said, with a little bounce. The word that matters is yellow, bigger and slightly tilted. Podcast captions stay calm: the line slides in and the word being said moves only a little.
 - ClipForge listens to each clip a second time to find exactly when every word is said. Before, a word could be up to half a second early or late.
 - Lines break where a person would break them, and full stops and commas are left out. Question marks and exclamation marks stay.
-- It sets itself up on your Mac when it's on its charger (about 1.5 GB, once). Until then, and whenever something goes wrong, clips get the captions they had before. New clips use it; clips you already have aren't made again.
+- It sets itself up on your Mac when it's on its charger (about 2 GB, once). Until then, and whenever something goes wrong, clips get the captions they had before. New clips use it; clips you already have aren't made again.
 - You can switch the moving captions off in Settings, under Clip defaults.
 
 2026-12-28 04 - Campaign clips go first.

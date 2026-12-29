@@ -26,6 +26,16 @@ const ease = (t, d) => {
   const x = Math.min(Math.max(t / d, 0), 1);
   return 1 - (1 - x) * (1 - x);
 };
+const outline = (r, drop) => {
+  const ring = [];
+  for (const d of [r, r / 2]) {
+    for (let i = 0; i < 24; i++) {
+      const a = i * Math.PI / 12;
+      ring.push(`${(Math.cos(a) * d).toFixed(2)}px ${(Math.sin(a) * d).toFixed(2)}px 0 #000`);
+    }
+  }
+  return [...ring, `0 ${drop + r / 2}px ${drop * 2}px rgba(0,0,0,.6)`].join(", ");
+};
 const useFont = (family) => {
   const [handle] = (0,react.useState)(() => (0,esm.delayRender)("Loading the caption font"));
   (0,react.useEffect)(() => {
@@ -122,10 +132,7 @@ const Captions = ({ width, height, times, lines, look }) => {
         fontWeight: look.weight,
         letterSpacing: `${look.spacing}em`,
         lineHeight: 1.2,
-        WebkitTextStroke: `${look.stroke}px #000`,
-        paintOrder: "stroke fill",
-        strokeLinejoin: "round",
-        textShadow: `0 ${look.shadow}px ${look.shadow * 2}px rgba(0,0,0,.55)`
+        textShadow: outline(look.stroke / 2, look.shadow)
       }
     },
     line.words.map((w, i) => /* @__PURE__ */ React.createElement(Word, { key: i, word: w, t, look, active: i === current }))
@@ -43500,7 +43507,7 @@ addSequenceStackTraces(Folder);
 /******/ 	
 /******/ 	/* webpack/runtime/getFullHash */
 /******/ 	(() => {
-/******/ 		__webpack_require__.h = () => ("3580c6f47f5589c8")
+/******/ 		__webpack_require__.h = () => ("619859082599bef8")
 /******/ 	})();
 /******/ 	
 /******/ 	/* webpack/runtime/global */
