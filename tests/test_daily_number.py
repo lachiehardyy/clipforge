@@ -36,7 +36,7 @@ def top(client, monkeypatch, launched):  # noqa: F811
     uid = _on(client, top_auto="1", sched_approved="0", daily_posts="6")
     db.x("UPDATE scheduled_posts SET status='cancelled' WHERE status='waiting'")
     c = db.get_clip(clip(project(uid)))
-    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None: [c] if u == uid else [])
+    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None, platform=None: [c] if u == uid else [])
     monkeypatch.setattr(autopost, "passed", lambda c, cfg: True)
     return uid, c["id"], launched
 

@@ -352,6 +352,13 @@ def _m42_tiktok_day_full():
          "AND message LIKE '%daily posting limit%'")
 
 
+def _m43_youtube_channel():
+    """YouTube is only about one group of friends (Lachie's choice, 2026-12-29); other clips go to TikTok alone (channel.py)."""
+    for r in db.q("SELECT DISTINCT user_id FROM connections WHERE platform='youtube'"):
+        if not db.q("SELECT 1 FROM settings WHERE user_id=? AND key='yt_only'", (r["user_id"],), one=True):
+            db.set_setting(r["user_id"], "yt_only", "Sydeon, QuarterJade, Masayoshi, xChocoBars, JoshSeki")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -391,7 +398,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (39, "no clip under 75 is posted or kept", _m39_lowest_rating),
               (40, "campaigns that only want videos about one subject", _m40_only_titles),
               (41, "campaign clips first, at 78 or more; other clips at 85 or more", _m41_campaigns_first),
-              (42, "clips over TikTok's daily limit are sent again", _m42_tiktok_day_full)]
+              (42, "clips over TikTok's daily limit are sent again", _m42_tiktok_day_full),
+              (43, "YouTube is about one group of streamers", _m43_youtube_channel)]
 
 
 def migrate():

@@ -173,6 +173,7 @@ def auto_candidates(user_id, st=None, now=None):
     """Clips that would be posted automatically right now, with the platform. Only if all account gates pass."""
     import bufferpost
     import autopost
+    import channel
     import guidelines
     import permissions
     import queuerules
@@ -209,6 +210,8 @@ def auto_candidates(user_id, st=None, now=None):
                 continue
             if plat == "youtube" and (yt_full(st, now) or autopost.on(cfg)):
                 continue          # top clips go to YouTube in one line, with campaign clips first (autopost.in_order)
+            if plat == "youtube" and not channel.takes(c["project_id"], st):
+                continue
             if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' "
                     "AND INSTR(COALESCE(message,''), ?)=0 LIMIT 1", (c["id"], plat, publish.FULL), one=True):
                 continue          # an automatic try already failed: you get an alert, and it's left for you to retry

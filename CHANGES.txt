@@ -1,3 +1,8 @@
+2026-12-29 05 - YouTube is about one group of streamers.
+- YouTube now only gets clips of Sydeon, QuarterJade, Masayoshi, xChocoBars, JoshSeki and the campaigns they're in. Channels about one group got far more views than mixed ones. Clips of your other streamers go to TikTok only.
+- You can change the names on the Publishing page, under "Post top clips to YouTube Shorts by themselves". Leave the box empty to post every clip to YouTube again.
+- When you sign in to YouTube again, ClipForge starts posting at the next posting time. It used to wait up to an hour first.
+
 2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
 - In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.
 - The hook is on screen from the very first frame, so the clip opens with it. It used to appear a moment later.
