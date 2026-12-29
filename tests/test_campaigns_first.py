@@ -105,6 +105,16 @@ def test_ended_campaigns_hold_nothing_up(three):
     assert queuerules.limits(db.get_settings(uid), db.get_clip(many)["project_id"])[0] == 85
 
 
+def test_a_clip_whose_campaign_is_gone_needs_85_or_goes(three):
+    uid, plain, many, one = three
+    triage.clear_low(uid)
+    assert not db.get_clip(one)["let_go"]                          # 78, and its campaign runs
+    db.x("DELETE FROM campaigns WHERE user_id=?", (uid,))
+    triage.clear_low(uid)
+    assert db.get_clip(one)["let_go"] and "without a campaign need 85" in db.get_clip(one)["let_go_why"]
+    assert not db.get_clip(many)["let_go"]                         # 90
+
+
 def test_tiktok_keeps_the_same_order_and_never_waits_for_what_it_has(three, monkeypatch):
     uid, plain, many, one = three
     db.set_setting(uid, "yt_full", str(time.time()))
