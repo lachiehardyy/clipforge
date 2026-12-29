@@ -57,10 +57,9 @@ def in_campaign(project_id):
 
 
 def floor(project_id):
-    """The rating no setting goes below for a clip of this project. (A campaign that is paused or over still counts here:
-    this one deletes clips even when nothing is posted by itself.)"""
-    p = db.q("SELECT campaign_id FROM projects WHERE id=?", (project_id,), one=True)
-    return CAMPAIGN if p and p["campaign_id"] else GENERIC
+    """The rating no setting goes below for a clip of this project. Once its campaign is over, paused or deleted, a clip is
+    like any other: it would only sit in the Library, too low to post."""
+    return CAMPAIGN if in_campaign(project_id) else GENERIC
 
 
 def video_projects(user_id, st=None):
