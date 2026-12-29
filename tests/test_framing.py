@@ -137,9 +137,10 @@ def test_review_queue_clips_on_auto_are_reframed_once(client):
     assert pipeline.reframe_review_clips() == []
 
 
-def test_a_split_only_framing_change_redoes_only_split_clips(client):
+def test_a_split_only_framing_change_redoes_only_split_clips(client, monkeypatch):
     import db
     import pipeline
+    monkeypatch.setattr(pipeline, "FRAMING_ONLY", {pipeline.FRAMING_VERSION: "split"})
     from helpers import clip, me, project
     uid = me(client)
     pid = project(uid)
@@ -151,3 +152,40 @@ def test_a_split_only_framing_change_redoes_only_split_clips(client):
         db.set_setting(u["id"], pipeline.FRAMING_KEY, str(int(pipeline.FRAMING_VERSION) - 1))
     ids = pipeline.reframe_review_clips()
     assert split in ids and crop not in ids
+
+
+def test_a_game_with_a_small_face_in_the_corner_is_split_without_any_straight_lines():
+    # Fortnite: no straight lines, and the camera is covered by a sniper scope for part of the clip
+    cam = (0.088, 0.834, 0.044, 0.113)
+    looks = [_look([(cam[0] + 0.004 * (i % 2), *cam[1:])] if i < 4 else [], lines=0, t=i) for i in range(10)]
+    layout, detail, _ = framing.decide(looks, "screen")
+    assert layout == "split" and detail["face"][0] == pytest.approx(0.09, abs=0.01)
+    assert framing.decide(looks)[0] == "blur"                       # not known to be a game: as before
+    middle = [_look([(0.5 + 0.004 * (i % 2), 0.5, 0.044, 0.1)], lines=0, t=i) for i in range(10)]
+    assert framing.decide(middle, "screen")[0] == "blur"            # a character in the game, not a camera
+
+
+def test_a_game_fills_its_half_and_a_screen_keeps_most_of_its_width():
+    x, _, w, h = engine._split_content({"lines": 0}, (1920, 1080))
+    assert h == 1.0 and w * 1920 / 1080 == pytest.approx(engine.OUT_W / engine.SPLIT_TOP) and x == pytest.approx((1 - w) / 2)
+    assert engine._split_content({"lines": 5}, (1920, 1080))[2] == engine.SCREEN_KEEP
+    assert engine._split_content({}, (1920, 1080))[2] == engine.SCREEN_KEEP
+    assert engine._split_content({"lines": 0}, (1080, 1080))[2] == 1.0      # a square picture is never cut to a sliver
+
+
+def _frame(video, t, tmp_path):
+    import cv2
+    png = tmp_path / f"f{t}.png"
+    subprocess.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-ss", str(t), "-i", str(video), "-frames:v", "1", str(png)], check=True)
+    return cv2.imread(str(png))
+
+
+def test_the_hook_is_on_the_very_first_frame(tmp_path):
+    src, out = tmp_path / "s.mp4", tmp_path / "o.mp4"
+    subprocess.run([engine.ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=1280x720:d=4:r=30",
+                    "-c:v", "libx264", "-preset", "ultrafast", str(src)], check=True)
+    engine._render_clip(src, 0.0, 3.0, [], out, layout="blur", captions=False,
+                        cards=[{"text": "One Move Changed It All", "start": 0.3, "end": 1.5}])
+    band = slice(engine.OUT_H // 2 - 60, engine.OUT_H // 2 + 60)
+    assert _frame(out, 0, tmp_path)[band].max() > 230
+    assert _frame(out, 2.5, tmp_path)[band].max() < 40

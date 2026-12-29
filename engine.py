@@ -888,7 +888,7 @@ def build_ass(words, cut_start, W, H, path, font="Arial", per_chunk=None, margin
         if txt and s1 > s0:
             y = int(card_y if card_y else H // 2)
             out.append(f"Dialogue: 1,{_ass_time(s0)},{_ass_time(s1)},Card,,0,0,0,,"
-                       f"{{\\an5\\pos({W // 2},{y})\\fad(120,120)}}{txt}")
+                       f"{{\\an5\\pos({W // 2},{y})\\fad({120 if s0 > 0 else 0},120)}}{txt}")
     # what each word shows as: annotations become tags (or are dropped), the rest as said
     items = []
     for k, w in enumerate(words):
@@ -1000,8 +1000,9 @@ def hardware_args():
     return None
 
 
-SPLIT_TOP = 1152      # 60% of 1920: the game, chart or screen
-SPLIT_BOT = OUT_H - SPLIT_TOP   # 40%: the face camera (768)
+SPLIT_TOP = 960       # half of 1920: the game, chart or screen
+SPLIT_BOT = OUT_H - SPLIT_TOP   # the other half: the face camera
+SCREEN_KEEP = 0.8     # a desktop, chart or chess board is shown this much of its width, since anything on it can matter
 DUO_TOP = OUT_H // 2  # two people: one in each half
 
 
@@ -1041,6 +1042,17 @@ def _crop_frac(label_in, rect, ow, oh, label_out):
             f"scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{label_out}")
 
 
+def _split_content(cam, src_wh):
+    """The middle part of the picture (x, y, w, h as fractions) shown above the face camera. A game is zoomed in until it
+    fills its half, since the action is in the middle. A screen with straight lines on it (cam["lines"]: a desktop, chart
+    or board), or one nobody measured, keeps SCREEN_KEEP of its width, with thin blurred bands."""
+    sw, sh = src_wh
+    fill = min(1.0, sh * OUT_W / SPLIT_TOP / sw)
+    lines = cam.get("lines")
+    w = fill if lines is not None and lines < 3 else max(fill, SCREEN_KEEP)
+    return (1 - w) / 2, 0.0, w, 1.0
+
+
 def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]", zoom=None):
     """The 9:16 picture, with the editing style's zooms (zoom: a filter chain for the whole picture, or ("bot", chain)
     for the face camera half of a split screen)."""
@@ -1073,15 +1085,16 @@ def _vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:
             rect = _fill_box(face, cam["box"], src_wh, (OUT_W, SPLIT_BOT))
         else:
             sw, sh = src_wh
-            # no clear border: a box around the face, in the shape of the bottom 40% (1080 x 768)
+            # no clear border: a box around the face, in the shape of the bottom half
             cw = min(max(face[2] * 3.4, 0.14), 1.0)
             ch = cw * sw * SPLIT_BOT / OUT_W / sh
             if ch > 1.0:
                 ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
             rect = (min(max(face[0] - cw / 2, 0.0), 1.0 - cw), min(max(face[1] + 0.04 - ch / 2, 0.0), 1.0 - ch), cw, ch)
+        kx, ky, kw, kh = _split_content(cam, src_wh)
         return (f"{src}{fps}split[a][b];[b]split[b1][c];"
-                f"[a]scale=216:230:force_original_aspect_ratio=increase,crop=216:230,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
-                f"[b1]scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
+                f"[a]scale=216:192:force_original_aspect_ratio=increase,crop=216:192,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
+                f"[b1]crop=w='trunc({kw:.4f}*iw/2)*2':h='trunc({kh:.4f}*ih/2)*2':x='{kx:.4f}*iw':y='{ky:.4f}*ih',scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
                 f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2[top];"
                 + _crop_frac("[c]", rect, OUT_W, SPLIT_BOT, "[botz]" if bot_zoom else "[bot]") + ";"
                 + (f"[botz]{bot_zoom}[bot];" if bot_zoom else "") +
@@ -1283,6 +1296,7 @@ def jumpcut_graph(pieces, cut_start, fps, audio, loudnorm):
     return v, ";".join(a_parts)
 
 
+FIRST_CARD = 0.5      # seconds: a card that starts this early is on screen from the first frame
 LAYOUTS = ("auto", "crop", "blur", "split")
 
 
@@ -1393,7 +1407,8 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
                 cam = detail
             else:
                 spot = framing._steady_small_face(looks) or framing._steady_any_face(looks)
-                cam = {"kind": "cam", "face": spot[0], "box": None} if spot else None
+                cam = {"kind": "cam", "face": spot[0], "box": None,
+                       "lines": statistics.median(l.get("lines", 0) for l in looks)} if spot else None
         print(f"[clipforge] Framing: {layout} ({why or 'picked by hand'})")
     if layout == "split" and not cam:
         layout = "blur"
@@ -1445,6 +1460,9 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
             s0, s1 = float(cd.get("start", 0)), float(cd.get("end", 0))
             if s1 <= s0:
                 continue
+            if s0 <= FIRST_CARD:        # the hook is there from the very first frame, which is also the clip's cover
+                s0 = 0.0
+                cd = {**cd, "start": 0.0}
             size = None
             try:
                 size = card_png(cd.get("text", ""), td / f"card{k}.png", OUT_W)
@@ -1488,7 +1506,8 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
             idx = 1 + (1 if wm_in else 0) + k
             card_in += ["-loop", "1", "-t", f"{dur + 1:.2f}", "-i", str(png)]
             fo = max(s0, s1 - 0.12)
-            graph += (f";[{idx}:v]format=rgba,fade=t=in:st={s0:.2f}:d=0.12:alpha=1,"
+            fade_in = f"fade=t=in:st={s0:.2f}:d=0.12:alpha=1," if s0 > 0 else ""
+            graph += (f";[{idx}:v]format=rgba,{fade_in}"
                       f"fade=t=out:st={fo:.2f}:d=0.12:alpha=1[cp{k}];"
                       f"[vc{k}][cp{k}]overlay=x=(W-w)/2:y={cy}-h/2:enable='between(t,{s0:.2f},{s1:.2f})'"
                       f":eof_action=pass:format=auto[vc{k + 1}]")

@@ -20,6 +20,7 @@ WEAK_COVER = 0.3        # ... for any other side
 PEN_D, PEN_K = 6, 0.6     # texture check: how far beside a line to look, and how much edginess there counts against it
 MIN_FACE = 0.03         # faces narrower than this (share of frame width) are ignored
 FOLLOW_MIN_FACE = 0.045 # smallest face worth following with a crop; below it the shot is "wide" -> blur fill
+CORNER_FACE = 0.09      # a face cam's face in the corner of a game is no wider than this
 CROP_W = 9 / 16 / (16 / 9)   # a 9:16 crop of a 16:9 frame is this share of the width (0.316)
 
 _det = {}
@@ -235,12 +236,12 @@ def _close(a, b, tol=0.04):
     return all(abs(a[i] - b[i]) <= tol for i in range(4))
 
 
-def _steady_small_face(looks):
+def _steady_small_face(looks, share=0.4):
     """The face cam among the small faces: one that stays in the same spot through the clip but is a live person
     (it moves a little; a face in a still photo or a poster doesn't move at all), and, of those, the one closest to
     an edge of the picture, where face cams sit. Returns (median face, frames) or None."""
     small = [(i, f) for i, l in enumerate(looks) for f in l["faces"] if f[2] <= 0.15]
-    need = max(2, 0.4 * len(looks))
+    need = max(2, share * len(looks))
     found = []
     for _, ref in small:
         hits = {}
@@ -260,6 +261,10 @@ def _steady_small_face(looks):
         return None
     _, _, face, n = min(found)
     return face, n
+
+
+def _in_corner(face):
+    return min(face[0], 1 - face[0]) <= 0.2 and min(face[1], 1 - face[1]) <= 0.3
 
 
 def _steady_any_face(looks):
@@ -288,6 +293,8 @@ def decide(looks, hint=None):
         return "blur", None, "no frames"
     with_face = [l for l in looks if l["faces"]]
 
+    lines = statistics.median(l.get("lines", 0) for l in looks)
+
     # 1. a face camera box: the same box in at least 40% of the frames that show a face (and at least 2 frames)
     boxed = [b for l in looks for b in l["boxes"]]
     if boxed:
@@ -306,17 +313,22 @@ def decide(looks, hint=None):
         if len(same) >= need:
             box = _median_box([b for _, b in same])
             face = tuple(statistics.median(f[i] for f, _ in same) for i in range(4))
-            return "split", {"kind": "cam", "face": face, "box": box}, f"face camera box in {len(same)}/{n} frames"
+            return "split", {"kind": "cam", "face": face, "box": box, "lines": lines}, f"face camera box in {len(same)}/{n} frames"
 
     # 2. a screen (browser, desktop, chart, game) with a small face that stays put: a face cam whose border
     # didn't show clearly. The box is then guessed around the face.
-    lines = statistics.median(l.get("lines", 0) for l in looks)
     screen = lines >= 3 or (hint == "screen" and lines >= 2)
     if screen:
         spot = _steady_small_face(looks)
         if spot:
-            return "split", {"kind": "cam", "face": spot[0], "box": None}, f"screen with a face cam ({spot[1]}/{n} frames)"
+            return "split", {"kind": "cam", "face": spot[0], "box": None, "lines": lines}, f"screen with a face cam ({spot[1]}/{n} frames)"
         return "blur", None, "screen with no face cam"
+    # a full-screen game has no straight lines, and its colours can hide the camera's border. A small live face that
+    # stays in a corner of a game is still the face cam (it may be covered for part of the clip, by a sniper scope say).
+    if hint == "screen":
+        spot = _steady_small_face(looks, 0.3)
+        if spot and spot[1] >= 3 and spot[0][2] <= CORNER_FACE and _in_corner(spot[0]):
+            return "split", {"kind": "cam", "face": spot[0], "box": None, "lines": lines}, f"game with a face cam in the corner ({spot[1]}/{n} frames)"
 
     if len(with_face) < max(2, 0.35 * n):
         return "blur", None, f"no clear face ({len(with_face)}/{n} frames)"

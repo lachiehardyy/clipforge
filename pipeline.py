@@ -1025,7 +1025,7 @@ def fix_short_review_clips(render=True):
 
 
 FRAMING_KEY = "framing_version"
-FRAMING_VERSION = "3"      # bump when auto framing changes: Review Queue clips on auto are framed again
+FRAMING_VERSION = "4"      # bump when auto framing changes: Review Queue clips on auto are framed again
 FRAMING_ONLY = {"3": "split"}   # a version that only changes one kind of framing redoes only clips framed that way
 
 
@@ -1554,8 +1554,9 @@ def render_clip_row(cid):
         cut = {}
         try:
             import framing
-            hint = framing.hint_for(json.loads(p.get("options") or "{}").get("clip_profile"), p.get("title"),
-                                    p.get("creator_name"))
+            ctx = rules.context_for_project(p)       # a campaign's or creator's profile and name say "gaming" when the title doesn't
+            hint = framing.hint_for(ctx.get("clip_profile"), p.get("title"),
+                                    f'{p.get("creator_name") or ""} {ctx["who"].get("campaign_name") or ""}')
         except Exception:
             hint = None
         protect = [(a - off, b - off) for a, b in payoff_protect(c)]
