@@ -1,6 +1,10 @@
 2026-12-29 03 - Leftover clips of a finished campaign are cleared too.
 - When a campaign is over, paused or deleted, its clips now need 85 or more like any other clip, and the lower ones are deleted straight away. Until now they stayed in the Library, too low to post.
 
+2026-12-29 02 - Clips over TikTok's daily limit are sent later.
+- When TikTok says the day's posts are used up, ClipForge now waits 2 hours and sends the clip again. It used to drop that clip for TikTok. One refused in the last day gets another try.
+- ClipForge also leaves a little more room between one day's posts and the next, so this should rarely happen.
+
 2026-12-29 01 - Captions that look and feel made by a person.
 - Words now pop in one by one, at the moment they're said, with a little bounce. The word that matters is yellow, bigger and slightly tilted. Podcast captions stay calm: the line slides in and the word being said moves only a little.
 - ClipForge listens to each clip a second time to find exactly when every word is said. Before, a word could be up to half a second early or late.
