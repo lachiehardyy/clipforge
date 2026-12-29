@@ -1,3 +1,9 @@
+2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
+- In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.
+- The hook is on screen from the very first frame, so the clip opens with it. It used to appear a moment later.
+- ClipForge now finds a streamer's small camera in the corner of a full-screen game like Fortnite more often. When it missed it, the clip was mostly blur with a tiny game in the middle.
+- Clips still waiting to be posted are made again this way, once. Clips where you picked the framing yourself keep it.
+
 2026-12-29 03 - Leftover clips of a finished campaign are cleared too.
 - When a campaign is over, paused or deleted, its clips now need 85 or more like any other clip, and the lower ones are deleted straight away. Until now they stayed in the Library, too low to post.
 
