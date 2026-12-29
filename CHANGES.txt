@@ -1,4 +1,4 @@
-2026-12-29 02 - Leftover clips of a finished campaign are cleared too.
+2026-12-29 03 - Leftover clips of a finished campaign are cleared too.
 - When a campaign is over, paused or deleted, its clips now need 85 or more like any other clip, and the lower ones are deleted straight away. Until now they stayed in the Library, too low to post.
 
 2026-12-29 01 - Captions that look and feel made by a person.
