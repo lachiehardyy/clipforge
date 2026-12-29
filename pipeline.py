@@ -1533,6 +1533,9 @@ def render_clip_row(cid):
                 allw, c = _unsplit_clip(c, allw)
             words = [{**w, "s": w["s"] - off, "e": w["e"] - off} for w in allw
                      if w["s"] >= c["t0"] - 0.05 and w["e"] <= c["t1"] + 0.1]
+        if c["captions"]:          # each word at the moment it is said (the times from speech-to-text are only rough)
+            import wordtimes
+            words = wordtimes.refine(src, words, cancel=lambda: p["id"] in _cancelled)
         cdir = pdir / "clips"
         cdir.mkdir(exist_ok=True)
         top = db.q("SELECT MAX(version) AS v FROM clip_versions WHERE clip_id=?", (cid,), one=True)["v"] or 0

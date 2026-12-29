@@ -114,6 +114,8 @@ def _refresh_downloader():
 threading.Thread(target=_refresh_downloader, daemon=True).start()
 if not os.environ.get("CLIPFORGE_NO_MONITOR"):
     monitor.start()
+    import captionkit  # noqa: E402
+    captionkit.start()             # animated captions and exact word times: downloaded by themselves, once
     import groups  # noqa: E402
     groups.start_backfill()        # release dates for pasted links already in the Review Queue
 
@@ -126,7 +128,7 @@ SETTING_KEYS = {"yt_client_id", "yt_client_secret", "tt_client_key", "tt_client_
                 "whisper_model", "english_words", "ollama_model", "builtin_ai", "anthropic_api_key", "claude_writer", "claude_plan", "public_url", "trends_geo", "update_repo", "update_token", "auto_update",
                 "twitch_client_id", "twitch_client_secret", "kick_client_id", "kick_client_secret", "yt_api_key", "scan_hour", "scan_every", "keep_awake", "min_stream_minutes", "clip_since", "link_import_adhoc",
                 # clip production defaults
-                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score", "edit_style",
+                "clip_min_sec", "clip_max_sec", "cap_style_default", "cap_size_default", "judge_min_score", "edit_style", "caption_timing", "caption_motion",
                 "max_daily_clips", "ranker_min_outcomes", "ranker_auto",
                 # publishing modes (automatic posting stays off until switched on and every gate passes)
                 "publish_mode", "auto_min_outcomes", "auto_min_score", "auto_yt_privacy", "auto_tt_privacy",

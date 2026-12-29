@@ -1,0 +1,19 @@
+{
+  "name": "clipforge-captionfx",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Animated captions for ClipForge, drawn with Remotion. dist/ is built here and committed; the Mac only runs render.mjs.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@remotion/renderer": "4.0.552",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.552"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "4.0.552"
+  }
+}
