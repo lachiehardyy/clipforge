@@ -240,6 +240,28 @@ def test_blocked_by_tiktok_pauses_keeps_the_clip_and_sends_it_later(client, buf)
     assert len(told) == 1
 
 
+def test_over_tiktoks_daily_limit_waits_and_sends_it_later(client, buf):
+    import schema
+    uid = me(client)
+    _connect(client, uid)
+    cid = _on_youtube(uid)
+    now = time.time()
+    bufferpost.sweep(now)
+    buf.state = {"status": "error", "error": {"message": "This post would go over this channel's daily posting limit, so it "
+                                                         "wasn't published. To publish it, retry it on another day"}}
+    bufferpost.sweep(now + 60)
+    assert _tt(cid)[0]["status"] == "error" and bufferpost.waiting(uid, cid)
+    assert client.get("/api/tiktok-buffer").json()["problem"] is None       # nothing for you to do
+    bufferpost.sweep(now + 3600)
+    assert len(buf.posts) == 1
+    bufferpost.sweep(now + 3 * 3600)
+    assert len(buf.posts) == 2
+    db.update("publishes", _tt(cid)[0]["id"], status="error", stage="buffer", message="TikTok didn't take it: daily posting limit")
+    assert not bufferpost.waiting(uid, cid)                  # one refused before this version
+    schema._m42_tiktok_day_full()
+    assert bufferpost.waiting(uid, cid)
+
+
 def test_failures(client, buf):
     uid = me(client)
     _connect(client, uid)

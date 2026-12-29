@@ -54,6 +54,9 @@ GIVE_UP = 3 * 3600
 PROBLEM_RETRY = 3600              # after a sign-in problem, look again this often
 BLOCK_RETRY = 6 * 3600            # after TikTok blocked the account from posting, try one clip again this often
 BLOCKED = re.compile(r"account being banned|banned from posting|banned from making", re.I)
+DAY_FULL = re.compile(r"daily posting limit", re.I)      # TikTok's number for the day is used up; nothing went up
+DAY_RETRY = 2 * 3600              # then try again this often
+DAY_SLACK = 15 * 60               # TikTok counts from when a post went up, a little after ClipForge sent it
 BLOCK_MSG = ("TikTok isn't letting this account make new posts right now. Open the TikTok app and look in your Inbox for a "
              "notice about it. ClipForge tries one clip again every 6 hours.")
 # Lachie's TikTok hashtags, in Lachie's order (2026-12-22). A campaign's own come first; these fill the places left.
@@ -379,9 +382,12 @@ def check(job, now=None):
     elif p.get("status") == "error":
         why = (p.get("error") or {}).get("message") or "no reason given"
         block = bool(BLOCKED.search(why))      # nothing went up: like a sign-in problem, the clip is sent again later
+        full = bool(DAY_FULL.search(why))
+        if full:
+            _save_extra(job["user_id"], full_at=now)
         if block:
             _problem(job["user_id"], BLOCK_MSG, blocked=True)
-        db.update("publishes", job["id"], status="error", stage="signin" if block else job["stage"], next_try=None, updated=now,
+        db.update("publishes", job["id"], status="error", stage="signin" if block or full else job["stage"], next_try=None, updated=now,
                   message=f"TikTok didn't take it: {why[:300]}")
         publishing.finished(job["id"])
     elif now - asked >= GIVE_UP:
@@ -478,10 +484,10 @@ def _remake_lost(user_id, conn, now):
 
 
 def _sent_on(user_id, now):
-    """Times of every TikTok upload in the last 24 hours (ones that failed to sign in uploaded nothing)."""
+    """Times of every TikTok upload in the last 24 hours and a bit (ones that failed to sign in, or were over the day's limit, posted nothing)."""
     return [r["created"] for r in db.q("SELECT created FROM publishes WHERE user_id=? AND platform='tiktok' AND "
                                        "mode<>'by_hand' AND created>=? AND NOT (status='error' AND COALESCE(stage,'')='signin')",
-                                       (user_id, now - 86400))]
+                                       (user_id, now - 86400 - DAY_SLACK))]
 
 
 def sweep(now=None):
@@ -503,6 +509,8 @@ def sweep(now=None):
                 continue
             _remake_lost(uid, c, now)
             if c.get("problem") and now - float(c.get("problem_at") or 0) < (BLOCK_RETRY if c.get("blocked") else PROBLEM_RETRY):
+                continue
+            if now - float(c.get("full_at") or 0) < DAY_RETRY:
                 continue
             times = _sent_on(uid, now)
             if len(times) >= MAX_DAY:
