@@ -251,3 +251,15 @@ def test_judge_is_told_who_the_streamer_is(client, monkeypatch):
     monkeypatch.setattr(autopost, "who_for", lambda c, proj=None: "Kai Cenat is the streamer")
     autopost.run_check(db.get_clip(cid), ask=spy, look=look)
     assert seen and all("Who is in it: Kai Cenat is the streamer" in p for p in seen)
+
+
+def test_signing_in_to_youtube_again_ends_the_wait(client, monkeypatch):
+    import app
+    import publish
+    from helpers import me
+    uid = me(client)
+    db.set_setting(uid, "posting_stopped", str(time.time()))
+    app._oauth_states["s1"] = (uid, "youtube", time.time())
+    monkeypatch.setattr(publish, "finish_oauth", lambda *a: None)
+    client.get("/oauth/youtube/callback?code=x&state=s1", follow_redirects=False)
+    assert not autopost.youtube_stopped(db.get_settings(uid), time.time())

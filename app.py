@@ -803,6 +803,9 @@ def oauth_callback(platform: str, code: str = "", state: str = "", error: str = 
         publish.finish_oauth(platform, entry[0], s, code, publish.redirect_uri(s, platform, PORT))
     except Exception as e:
         return RedirectResponse(f"/#/connections?error={_q(str(e))}")
+    if platform == "youtube":
+        db.set_setting(entry[0], "posting_stopped", "")      # signed in again: no need to wait out the hour
+        db.set_setting(entry[0], "posting_stopped_told", "")
     return RedirectResponse(f"/#/connections?connected={platform}")
 
 

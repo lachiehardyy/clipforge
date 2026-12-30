@@ -495,7 +495,7 @@ def _why_waiting(r, now, hours, gap_left, st, full=False):
     if r["at"] > now:
         return None
     if publishing.yt_full(st, now):
-        return "YouTube isn’t taking more videos from your channel for now, so ClipForge tries again every 2 hours"
+        return "YouTube isn’t taking more videos from your channel for now, so ClipForge tries again as soon as there may be room"
     if full and not r.get("manual"):
         return "Today’s videos are all up, so this goes up on the next day"
     if not hours and not r.get("manual"):

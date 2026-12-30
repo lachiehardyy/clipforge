@@ -1,3 +1,10 @@
+2026-12-30 06 - No more blurred strips or doubled faces in split screen.
+- The game or video now always fills the top half. Many games were taken for a desktop, so they kept blurred strips. Only trading charts, desktops and chess boards keep more of their width, so nothing important is cut off.
+- The bottom half stays close around the streamer's face, so a strip of the game no longer shows next to it. The top half moves aside a little, so the streamer isn't seen twice.
+- Clips still waiting to be posted are made again this way, once. Clips where you picked the framing yourself keep it.
+- When YouTube says the channel has uploaded too many videos, ClipForge tries again as soon as one of the last day's videos is 24 hours old. It always waited two hours, and could miss a whole posting hour that way.
+- When you sign in to YouTube again, ClipForge starts posting at the next posting time. It used to wait up to an hour first.
+
 2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
 - A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
 - A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.

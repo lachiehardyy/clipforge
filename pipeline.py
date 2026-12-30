@@ -1025,7 +1025,7 @@ def fix_short_review_clips(render=True):
 
 
 FRAMING_KEY = "framing_version"
-FRAMING_VERSION = "4"      # bump when auto framing changes: Review Queue clips on auto are framed again
+FRAMING_VERSION = "5"      # bump when auto framing changes: Review Queue clips on auto are framed again
 FRAMING_ONLY = {"3": "split"}   # a version that only changes one kind of framing redoes only clips framed that way
 
 

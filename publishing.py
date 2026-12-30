@@ -274,11 +274,21 @@ def slots(st, now=None):
 
 
 FULL_WAIT = 2 * 3600        # YouTube takes no more videos from the channel for now: try one clip this often until it does
+FULL_SOON = 15 * 60          # ...but sooner when one of the day's videos turns 24 hours old, which seems to make room for another
 
 
 def yt_full(st, now=None):
     """Did YouTube just refuse a clip because the channel has uploaded too many (publish.FULL)?"""
-    return (now or time.time()) - float(st.get("yt_full") or 0) < FULL_WAIT
+    at, until = float(st.get("yt_full") or 0), float(st.get("yt_full_until") or 0)
+    return (now or time.time()) < (until if until > at else at + FULL_WAIT)
+
+
+def full_until(user_id, now):
+    """When to try YouTube again after it said the channel is full."""
+    r = db.q("SELECT MIN(created) AS t FROM publishes WHERE user_id=? AND platform='youtube' AND status IN ('done','removed') "
+             "AND mode<>'by_hand' AND created>?", (user_id, now - 86400), one=True)
+    room = r["t"] + 86400 + 120 if r and r["t"] else now + FULL_WAIT
+    return min(max(room, now + FULL_SOON), now + FULL_WAIT)
 
 
 def _auto_jobs_today(user_id, now=None):
