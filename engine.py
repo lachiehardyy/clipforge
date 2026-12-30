@@ -1003,7 +1003,6 @@ def hardware_args():
 SPLIT_TOP = 960       # half of 1920: the game, chart or screen
 SPLIT_BOT = OUT_H - SPLIT_TOP   # the other half: the face camera
 ASIDE = 0.1           # how far the game may move away from its middle to leave the face camera out
-SCREEN_KEEP = 0.8     # a desktop, chart or chess board is shown this much of its width, since anything on it can matter
 DUO_TOP = OUT_H // 2  # two people: one in each half
 
 
@@ -1039,7 +1038,8 @@ def _face_half(face, box, src_wh, out_wh):
     w = min(x1 - x0, (y1 - y0) * shape, 2 * min(cx - x0, x1 - cx), 3.0 * fh * shape)
     if not box:
         w = min(w, max(fw * 3.4, 0.14))
-    w = min(max(w, 1.6 * fh * shape, 1.6 * fw), 1.0, shape)     # never so close that the head is cut off
+    # never so close that the head is cut off, but never past the sides of a box that was found
+    w = min(max(w, min(max(1.6 * fh * shape, 1.6 * fw), x1 - x0)), 1.0, shape)
     h = w / shape
     # inside the box where it fits there, and always inside the picture
     x = min(max(cx - w / 2, x0), max(x1 - w, x0))
@@ -1050,13 +1050,12 @@ def _face_half(face, box, src_wh, out_wh):
 def _split_content(cam, src_wh, face_half=None):
     """The part of the picture (x, y, w, h as fractions) shown above the face camera, zoomed in until it fills its half.
     It moves aside a little so the camera doesn't show a second time. A trading chart, desktop or chess board
-    (cam["keep"]) keeps SCREEN_KEEP of its width instead, with thin blurred bands."""
+    keeps more of its width (cam["keep"]: how much), with thin blurred bands."""
     sw, sh = src_wh
     w = min(1.0, sh * OUT_W / SPLIT_TOP / sw)
-    if cam.get("keep"):
-        w = max(w, SCREEN_KEEP)
+    w = max(w, cam.get("keep") or 0)
     x = (1 - w) / 2
-    if face_half and not cam.get("keep"):
+    if face_half:
         fx, _, fw, _ = face_half
         if fx + fw / 2 > 0.6:
             x = max(min(x, fx - w), x - ASIDE, 0.0)
@@ -1410,7 +1409,7 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
                 cam = detail
             else:
                 spot = framing._steady_small_face(looks) or framing._steady_any_face(looks)
-                cam = {"kind": "cam", "face": spot[0], "box": None, "keep": hint == "desk"} if spot else None
+                cam = {"kind": "cam", "face": spot[0], "box": None, "keep": framing.keep_width(looks, hint)} if spot else None
         print(f"[clipforge] Framing: {layout} ({why or 'picked by hand'})")
     if layout == "split" and not cam:
         layout = "blur"

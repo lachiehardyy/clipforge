@@ -20,6 +20,9 @@ WEAK_COVER = 0.3        # ... for any other side
 PEN_D, PEN_K = 6, 0.6     # texture check: how far beside a line to look, and how much edginess there counts against it
 MIN_FACE = 0.03         # faces narrower than this (share of frame width) are ignored
 FOLLOW_MIN_FACE = 0.045 # smallest face worth following with a crop; below it the shot is "wide" -> blur fill
+SCREEN_KEEP = 0.8     # charts, desktops and chess streams: anything on them can matter
+BOARD_KEEP = 0.72
+BOARD_LINES = 8
 CORNER_FACE = 0.09      # a face cam's face in the corner of a game is no wider than this
 CROP_W = 9 / 16 / (16 / 9)   # a 9:16 crop of a 16:9 frame is this share of the width (0.316)
 
@@ -281,6 +284,14 @@ def _steady_any_face(looks):
     return best
 
 
+def keep_width(looks, hint=None):
+    """The share of a screen's width that has to stay in view (engine._split_content); 0 = zoom in until it fills its half.
+    A chess site or spreadsheet nobody named has far more straight lines (13 on Jynxzi's board) than a game (4 or 5)."""
+    if hint == "desk":
+        return SCREEN_KEEP
+    return BOARD_KEEP if looks and statistics.median(l.get("lines", 0) for l in looks) >= BOARD_LINES else 0
+
+
 def decide(looks, hint=None):
     """Pick the framing from per-frame looks. hint: "screen" (gaming, reactions), "desk" (trading, chess, desktop), "camera" (IRL,
     vlog, podcast) or None. Returns (layout, detail, why):
@@ -288,7 +299,7 @@ def decide(looks, hint=None):
       ("split", {"kind": "duo", "a": face, "b": face}, why)                              one person in each half
       ("crop", {"cx": cx, "track": [(t, cx), ...]}, why)                                  follow the face
       ("blur", None, why)                                                                 whole frame over blur"""
-    keep, hint = hint == "desk", "screen" if hint == "desk" else hint
+    keep, hint = keep_width(looks, hint), "screen" if hint == "desk" else hint
     n = len(looks)
     if not n:
         return "blur", None, "no frames"
@@ -311,9 +322,12 @@ def decide(looks, hint=None):
                 best = list(agree.values())
         same = best
         need = max(2, 0.4 * len(with_face)) if hint != "screen" else 2
-        if len(same) >= need:
-            box = _median_box([b for _, b in same])
-            face = tuple(statistics.median(f[i] for f, _ in same) for i in range(4))
+        box = _median_box([b for _, b in same])
+        face = tuple(statistics.median(f[i] for f, _ in same) for i in range(4))
+        # a box around something else (a figure on a chess board, clip 306) while the streamer sits in another place
+        spot = _steady_any_face(looks)
+        elsewhere = spot and spot[1] > 2 * len(same) and (abs(spot[0][0] - face[0]) > 0.1 or abs(spot[0][1] - face[1]) > 0.15)
+        if len(same) >= need and not elsewhere:
             return "split", {"kind": "cam", "face": face, "box": box, "keep": keep}, f"face camera box in {len(same)}/{n} frames"
 
     # 2. a screen (browser, desktop, chart, game) with a small face that stays put: a face cam whose border
