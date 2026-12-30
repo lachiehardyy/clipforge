@@ -1,7 +1,16 @@
-2026-12-29 06 - Content Rewards clips go to Claude even right after an update.
+2026-12-30 05 - Content Rewards clips go to Claude even right after an update.
 - After an update, ClipForge can spend over an hour making clips again (as it did for the new framing). While it did, it also stopped handing new campaign clips to Claude, so one TikTok posted just then missed its 30 minutes. Now new clips are handed over, and Claude's "Clip submitted" notes are read, every minute no matter what else is going on.
 - If a hand-over doesn't get through (the app closes for an update mid-send, or Claude can't be reached), ClipForge tries again the next minute while there's still time to submit.
-- (06, because 05 is the "Keep YouTube to one group of streamers" change.)
+- (05, because 03 and 04 are taken by other changes being made at the same time.)
+
+2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
+- A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
+- A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.
+- The ones ClipForge follows now are checked again with these rules, once.
+- When you removed a creator, the next one added could be shown as the owner of the removed one's clips. That's fixed, also for clips you already have.
+
+2026-12-30 01 - A clip is no longer made again and again.
+- When a clip's hook fails the check, ClipForge writes a new one and makes the clip again. For a few clips the new hook kept passing before the clip was made and failing after it, so one clip was made 56 times in an evening. Now the fourth round is the last: the hook that passes there stays on the clip, and the clip can be posted.
 
 2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
 - In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.

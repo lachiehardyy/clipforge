@@ -127,6 +127,31 @@ def test_a_good_clip_never_gets_a_plain_title_the_best_hook_is_used(client, monk
     assert not autopost.is_settled({**cap, "main": "Kai got arrested 😭"})          # changed by hand: checked like any other
 
 
+def test_a_clip_is_not_made_again_for_ever(client, monkeypatch):
+    """Clip 582, 29 Dec 2026: every new hook passed when it was written, failed after the render, and 56 renders followed."""
+    uid, cid = _setup(client)
+    db.update("clips", cid, cards=json.dumps([{"text": CAP["title"]}]), version=1)
+    _checked(cid)
+    jobs, hooks = [], ["Chat was scared of a costume 😭", "Chat was NOT ready for a costume 😭"]
+    monkeypatch.setattr(pipeline, "submit", lambda fn, *a, **k: jobs.append((fn, a)))
+    monkeypatch.setattr(pipeline, "render_clip_row", lambda i: db.update("clips", i, status="ready", version=db.get_clip(i)["version"] + 1))
+    st, cfg = db.get_settings(uid), autopost.settings(uid)
+    for n in range(12):
+        c = db.get_clip(cid)
+        if autopost.passed(c, cfg) or triage.verdict(c, cfg)[0] != "fix":
+            break
+        triage.fix(c, st, ask=lambda p, t: dict(GOOD), write=_writer(hooks[n % 2])[0])
+        fn, a = jobs[-1]
+        fn(*a)
+        res = autopost.run_check(db.get_clip(cid), st, ask=lambda p, t: dict(BAD), look=lambda j: {"what": "A streamer at a desk"})
+        db.update("clips", cid, autocheck=json.dumps({**res, "retry": False}))
+    c = db.get_clip(cid)
+    assert len(jobs) == triage.ALL_TRIES and autopost.passed(c, cfg) and not c["let_go"]
+    # turned down for something else after all (a hashtag, say): hours until the next go, not minutes
+    _checked(cid)
+    assert c["hook_next"] > time.time() + triage.LATER and triage.verdict(db.get_clip(cid), cfg)[0] == "later"
+
+
 def test_only_made_up_hooks_means_more_rounds_not_a_plain_title(client):
     uid, cid = _setup(client)
     _checked(cid)
