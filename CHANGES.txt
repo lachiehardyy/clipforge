@@ -1,3 +1,8 @@
+2026-12-30 05 - Content Rewards clips go to Claude even right after an update.
+- After an update, ClipForge can spend over an hour making clips again (as it did for the new framing). While it did, it also stopped handing new campaign clips to Claude, so one TikTok posted just then missed its 30 minutes. Now new clips are handed over, and Claude's "Clip submitted" notes are read, every minute no matter what else is going on.
+- If a hand-over doesn't get through (the app closes for an update mid-send, or Claude can't be reached), ClipForge tries again the next minute while there's still time to submit.
+- (05, because 03 and 04 are taken by other changes being made at the same time.)
+
 2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
 - A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
 - A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.

@@ -56,26 +56,54 @@ def submit_request_text(r, page, now):
               "tab or site.")
 
 
+_inflight = set()    # submissions being handed over right now, so a slow send is never sent twice
+
+
+def _hand_over(sid, st, text, send):
+    """Send one submission to Claude, and mark it asked only once Claude has it. If the app closes mid-send (every
+    update restarts it) or Claude can't be reached, it isn't marked, so the next minute's sweep tries again while the
+    window is still open."""
+    try:
+        if send:
+            got = send(st, text)
+            ok = got is not False and not (isinstance(got, tuple) and not got[0])
+        else:
+            ok = fire(st, text)[0]
+        if ok:
+            db.update("submissions", sid, auto_asked=time.time())
+    except Exception:
+        import traceback
+        traceback.print_exc()
+    finally:
+        _inflight.discard(sid)
+
+
 def auto_submit_sweep(now=None, send=None):
     """Called every minute by the monitor. Each newly posted Content Rewards clip is handed to Claude once, while
-    there's still time to submit it. Returns how many were handed over."""
+    there's still time to submit it. A send that didn't get through is tried again the next minute, until it does
+    or the window is too nearly over. Returns how many were handed over."""
     import threading
     now = now or time.time()
-    send = send or (lambda st, text: threading.Thread(target=fire, args=(st, text), daemon=True).start())
     n = 0
     rows = db.q("SELECT s.*, c.name AS cname, c.submit_url, c.url FROM submissions s JOIN campaigns c ON c.id=s.campaign_id "
                 "WHERE s.status='posted' AND s.auto_asked IS NULL AND s.post_url IS NOT NULL AND s.posted_at>=?",
                 (now - AUTO_WINDOW,))
     settings = {}
     for r in rows:
+        if r["id"] in _inflight:
+            continue
         page = campaigns.submit_page(r)
         if not is_content_rewards(page):
             continue
         st = settings.setdefault(r["user_id"], db.get_settings(r["user_id"]))
         if not fire_ready(st):
             continue
-        db.update("submissions", r["id"], auto_asked=now)    # once only, even if Claude can't be reached
-        send(st, submit_request_text(r, page, now))
+        _inflight.add(r["id"])
+        text = submit_request_text(r, page, now)
+        if send:
+            _hand_over(r["id"], st, text, send)
+        else:
+            threading.Thread(target=_hand_over, args=(r["id"], st, text, None), daemon=True).start()
         n += 1
     return n
 

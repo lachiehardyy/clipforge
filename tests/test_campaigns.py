@@ -220,3 +220,35 @@ def test_claudes_clip_submitted_notes_mark_submissions(client, tmp_path, monkeyp
     assert not list(box.glob("*.json")) and sorted(p.name for p in (box / "not matched").iterdir()) == ["c.json", "d.json"]
     note("e.json", {"submission_id": yt["id"], "post_url": "https://youtu.be/resLyIkRn60"})        # already done: no 2nd alert
     assert crsubmit.inbox_sweep() == 0 and len(told) == 2 and not (box / "e.json").exists()
+
+
+def test_a_send_that_did_not_get_through_is_tried_again(client):
+    cr = client.post("/api/campaigns", json={"name": "CR", "submit_url": "https://contentrewards.com/c/campaigns/abc"}).json()
+    uid = me(client)
+    client.put("/api/settings", json={"cr_fire_url": "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire",
+                                      "cr_fire_token": "sk-ant-oat01-t"})
+    sub = client.post(f"/api/campaigns/{cr['id']}/submissions",
+                      json={"clip_id": clip(project(uid), judge_of(80, 80, 80, 80)), "platform": "tiktok",
+                            "post_url": "https://tiktok.com/@vyralix09/video/1", "posted": True}).json()
+    tries = []
+    assert crsubmit.auto_submit_sweep(send=lambda st, t: (tries.append(t), (False, "Couldn't reach Claude"))[1]) == 1
+    assert db.q("SELECT auto_asked FROM submissions WHERE id=?", (sub["id"],), one=True)["auto_asked"] is None          # not marked: next minute tries again
+    assert crsubmit.auto_submit_sweep(send=lambda st, t: tries.append(t)) == 1
+    assert db.q("SELECT auto_asked FROM submissions WHERE id=?", (sub["id"],), one=True)["auto_asked"]
+    assert crsubmit.auto_submit_sweep(send=lambda st, t: tries.append(t)) == 0
+    assert len(tries) == 2
+
+
+def test_content_rewards_still_goes_out_while_the_review_queue_redo_holds_the_monitor(monkeypatch):
+    import monitor
+    import pipeline
+    ran = []
+    monkeypatch.setattr(crsubmit, "auto_submit_sweep", lambda *a, **k: ran.append("ask"))
+    monkeypatch.setattr(crsubmit, "inbox_sweep", lambda *a, **k: ran.append("notes"))
+    monkeypatch.setattr(campaigns, "reminder_sweep", lambda *a, **k: ran.append("remind"))
+    pipeline.REDO_HOLD.set()
+    try:
+        monitor.tick()
+    finally:
+        pipeline.REDO_HOLD.clear()
+    assert ran == ["remind", "ask", "notes"]

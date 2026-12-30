@@ -864,12 +864,27 @@ def _scan_due():
         _scanning.release()
 
 
+def content_rewards_sweep():
+    """Posted campaign clips go to Claude to submit, Claude's "Clip submitted" notes are read, and the 10-minutes-left
+    reminders go out. Runs every minute before anything that can hold the monitor up: an update restarting the app,
+    or the Review Queue redo after one (which can take longer than the whole 30-minute window)."""
+    try:
+        import campaigns
+        import crsubmit
+        campaigns.reminder_sweep(notify)
+        crsubmit.auto_submit_sweep()
+        crsubmit.inbox_sweep()
+    except Exception:
+        traceback.print_exc()
+
+
 def tick():
     try:
         import keepawake
         keepawake.sync()         # stay awake on the charger while creators are followed (Mac only)
     except Exception:
         traceback.print_exc()
+    content_rewards_sweep()  # first, and even while the Review Queue redo holds everything else: its window is only 30 min
     try:
         import pipeline
         if pipeline.REDO_HOLD.is_set():
@@ -893,12 +908,7 @@ def tick():
         traceback.print_exc()
     try:
         import campaigninbox
-        import campaigns
-        import crsubmit
         import publishing
-        campaigns.reminder_sweep(notify)
-        crsubmit.auto_submit_sweep()
-        crsubmit.inbox_sweep()
         campaigninbox.sweep()     # campaigns Claude joined for you (it can't open ClipForge itself)
         publishing.retry_sweep()
         publishing.auto_sweep(notify)
