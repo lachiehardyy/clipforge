@@ -1,3 +1,9 @@
+2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
+- A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
+- A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.
+- The ones ClipForge follows now are checked again with these rules, once.
+- When you removed a creator, the next one added could be shown as the owner of the removed one's clips. That's fixed, also for clips you already have.
+
 2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
 - In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.
 - The hook is on screen from the very first frame, so the clip opens with it. It used to appear a moment later.

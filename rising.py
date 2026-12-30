@@ -8,7 +8,7 @@ Where the numbers come from (official, free APIs only; a platform without a sign
            watched in clips this week against the four weeks before, so it works from the first day.
   YouTube  the 50 most-watched English live streams, every 2 hours (your connected YouTube account or an API key). Growth
            is the views of the channel's last two weeks of streams against the six weeks before. Channels that stream nearly
-           around the clock, reuse one title or get few views are left out.
+           around the clock, reuse one title, get few views, jump from nowhere or don't say they are in English are left out.
 
 A streamer is only picked when all of these hold: enough viewers, clearly growing, live on several different days (one
 viral night isn't a trend), and suitable (no gambling, mature, sports, film or 24/7 channels).
@@ -45,9 +45,11 @@ BAR = 65                      # score a streamer needs to be added
 MIN_GROWTH = 1.5
 MIN_VIEWS = 30000             # YouTube: middle view count of their recent streams. Less than this and nobody is talking about them
 MIN_CLIP_VIEWS = 30000        # Twitch: views on their 20 best clips of the week. Less, and their clips aren't being watched
+MAX_GROWTH = 15               # YouTube: views don't multiply like this for real. It is a bought, hacked or repurposed channel
 MAX_HOURS = 10                # YouTube: hours of video a day, on average. More is a loop or a channel left running
-RULES = "3"                   # raised when the rules here change: everyone, followed ones included, is judged again
+RULES = "4"                   # raised when the rules here change: everyone, followed ones included, is judged again
 MIN_DAYS = 3                  # different days they must have been live
+SILENT = 3                    # this many streams of a pick without speech, and none with, and they are dropped
 BUSY = 8                      # streams already waiting to be clipped: nobody new is added until the Mac catches up
 TRIAL = 14 * 86400            # how long a new pick is followed before it can be dropped
 KEEP_SAMPLES = 45             # days
@@ -59,7 +61,7 @@ BAD_CATEGORY = re.compile(r"slots|casino|gambl|poker|roulette|betting|asmr|hot t
 BAD_TITLE = re.compile(r"\b(24/7|24-7|re-?run|re-?stream|re-?broadcast|slots?|casino|bonus (buy|hunt)|roulette|"
                        r"full (movie|episode)s?|watch ?party|nsfw|18\+|lo-?fi|sermon|prayers?|worship|"
                        r"(rain|sleep|relax\w*) (sounds?|music)|breaking news|live news)(?!\w)", re.I)
-ENGLISH = {"US", "GB", "CA", "AU", "NZ", "IE"}     # a channel from elsewhere must say its videos are in English
+ENGLISH = {"US", "GB", "CA", "AU", "NZ", "IE"}     # a channel from elsewhere, or that doesn't say, must mark its videos as English
 BAD_NAME = re.compile(r"asmr|\b(prophet|pastor|apostle|church|ministr\w+)\b|\bsounds?\b|^epl|_en\d*$|esports|league|tournament|championship|news\b|radio|casino|slots|\b(official channel|fc)\b", re.I)
 YT_CATEGORIES = {"20", "22", "23", "24"}      # Gaming, People & Blogs, Comedy, Entertainment
 
@@ -286,6 +288,8 @@ def from_twitch(ext_id, viewers, st, now):
 
 def from_youtube(user_id, ext_id, viewers, st, now):
     """The channel's last two weeks of long videos and streams against the six weeks before, by middle view count."""
+    if len(_seen(user_id, "youtube", ext_id, _days_ago(now, 14))) < 2:
+        raise Unfit("among the most-watched on one day only")
     auth = scout._yt_auth(user_id, st)
     if not auth:
         raise scout.ScoutError("YouTube is signed out")
@@ -312,7 +316,7 @@ def from_youtube(user_id, ext_id, viewers, st, now):
         elif age <= 56:
             before.append(views)
     known = [x for x in langs if x]
-    if known and known.count("en") < len(known) / 2 or not known and (ch["snippet"].get("country") or "US") not in ENGLISH:
+    if known and known.count("en") < len(known) / 2 or not known and ch["snippet"].get("country") not in ENGLISH:
         raise Unfit("doesn't seem to be in English")
     if secs / 3600 / 14 > MAX_HOURS:
         raise Unfit("streams nearly around the clock")
@@ -323,6 +327,8 @@ def from_youtube(user_id, ext_id, viewers, st, now):
     if len(recent) < 2 or len(before) < 3:
         return None
     a, b = statistics.median(recent), statistics.median(before)
+    if a / max(b, 10000) > MAX_GROWTH:
+        raise Unfit(f"views jumped from {_n(b)} to {_n(a)}, which doesn't look real")
     return {"viewers": viewers, "growth": a / max(b, 10000), "days": len(days), "handle": ch["snippet"].get("customUrl") or "",
             "name": ch["snippet"].get("title"),
             "why": f"about {_n(viewers)} live viewers, and recent streams get {_n(a)} views against {_n(b)} before"}
@@ -470,8 +476,12 @@ def add(user_id, r, now=None):
 
 
 def cooled(user_id, r, now):
-    """Why a followed creator isn't trending any more, or None. Only judged after two weeks, and only on days ClipForge
-    was really looking."""
+    """Why a followed creator should go, or None: their streams have no speech to clip, or (judged after two weeks, and only
+    on days ClipForge was really looking) they aren't trending any more."""
+    p = db.q("SELECT SUM(status='done') AS ok, SUM(status='error' AND error LIKE 'Not enough speech%') AS silent FROM projects "
+             "WHERE creator_id=? AND created>=?", (r["creator_id"], r["added"] or now), one=True)
+    if (p["silent"] or 0) >= SILENT and not p["ok"]:
+        return "their streams have too little speech to clip"
     if now - (r["added"] or now) < TRIAL:
         return None
     since = _days_ago(now, 13)
