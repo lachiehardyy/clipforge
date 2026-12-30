@@ -1,4 +1,4 @@
-2026-12-30 04 - No more blurred strips or doubled faces in split screen.
+2026-12-30 06 - No more blurred strips or doubled faces in split screen.
 - The game or video now always fills the top half. Many games were taken for a desktop, so they kept blurred strips. Only trading charts, desktops and chess boards keep more of their width, so nothing important is cut off.
 - The bottom half stays close around the streamer's face, so a strip of the game no longer shows next to it. The top half moves aside a little, so the streamer isn't seen twice.
 - Clips still waiting to be posted are made again this way, once. Clips where you picked the framing yourself keep it.
