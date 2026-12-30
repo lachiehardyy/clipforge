@@ -1,3 +1,6 @@
+2026-12-30 01 - A clip is no longer made again and again.
+- When a clip's hook fails the check, ClipForge writes a new one and makes the clip again. For a few clips the new hook kept passing before the clip was made and failing after it, so one clip was made 56 times in an evening. Now the fourth round is the last: the hook that passes there stays on the clip, and the clip can be posted.
+
 2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
 - In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.
 - The hook is on screen from the very first frame, so the clip opens with it. It used to appear a moment later.
