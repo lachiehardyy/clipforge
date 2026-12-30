@@ -5,6 +5,15 @@
 - When YouTube says the channel has uploaded too many videos, ClipForge tries again as soon as one of the last day's videos is 24 hours old. It always waited two hours, and could miss a whole posting hour that way.
 - When you sign in to YouTube again, ClipForge starts posting at the next posting time. It used to wait up to an hour first.
 
+2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
+- A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
+- A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.
+- The ones ClipForge follows now are checked again with these rules, once.
+- When you removed a creator, the next one added could be shown as the owner of the removed one's clips. That's fixed, also for clips you already have.
+
+2026-12-30 01 - A clip is no longer made again and again.
+- When a clip's hook fails the check, ClipForge writes a new one and makes the clip again. For a few clips the new hook kept passing before the clip was made and failing after it, so one clip was made 56 times in an evening. Now the fourth round is the last: the hook that passes there stays on the clip, and the clip can be posted.
+
 2026-12-29 04 - Clips fill the screen, and the hook is there from the first frame.
 - In split screen, the game now fills the whole top half and the streamer the whole bottom half. Before, about a third of the picture was blur. Desktops, charts and chess boards are zoomed in less, so nothing important is cut off.
 - The hook is on screen from the very first frame, so the clip opens with it. It used to appear a moment later.

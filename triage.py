@@ -261,7 +261,7 @@ def _better(c, st, ask, write, seen, judge=None, spare=None, look=None):
             if spare is not None and _usable([s]):
                 spare.append({**new, "sure": _sure([s])})
             continue
-        return new
+        return {**new, "sure": _sure([s])}
     return None
 
 
@@ -331,8 +331,9 @@ def fix(c, st, ask=None, write=None):
     now = db.get_clip(c["id"])
     if not now or now.get("mine") or now.get("decision") or now.get("cap") != c.get("cap") or now["status"] != "ready":
         return False                  # you got to it first
-    if new is None and spare and tries >= ALL_TRIES:
-        new = autopost.settle(max(spare, key=lambda o: o["sure"]))
+    if tries >= ALL_TRIES and (new or spare):
+        # the last one stays: turned down once more after its render, it went round again for ever (clip 582: 56 renders)
+        new = autopost.settle(new or max(spare, key=lambda o: o["sure"]))
     if new is None:
         db.update("clips", c["id"], hook_next=time.time() + (LATER if tries < ALL_TRIES else AGAIN))
         return False
@@ -373,7 +374,8 @@ def _render(before):
             if (c.get("render_fails") or 0) + 1 >= RENDER_TRIES:
                 let_go(cid, GONE)
         elif c:
-            db.update("clips", cid, render_fails=0, hook_next=None)
+            db.update("clips", cid, render_fails=0,
+                      hook_next=time.time() + AGAIN if (c.get("hook_tries") or 0) >= ALL_TRIES else None)
     finally:
         pipeline._length_fixed.discard(cid)
         _fixing.discard(cid)

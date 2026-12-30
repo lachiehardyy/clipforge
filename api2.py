@@ -390,6 +390,9 @@ def register(app, current_user, clip_json, project_json, DATA, media):
         rising.creator_removed(c)          # never added again by itself
         db.x("DELETE FROM streams WHERE creator_id=?", (cid,))
         db.x("DELETE FROM permissions WHERE creator_id=?", (cid,))
+        # the number is given out again to the next creator, who must not inherit these
+        db.x("UPDATE projects SET creator_id=NULL WHERE creator_id=?", (cid,))
+        db.x("UPDATE live_sessions SET creator_id=NULL WHERE creator_id=?", (cid,))
         db.x("DELETE FROM creators WHERE id=?", (cid,))
         return {"ok": True}
 

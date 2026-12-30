@@ -352,6 +352,15 @@ def _m42_tiktok_day_full():
          "AND message LIKE '%daily posting limit%'")
 
 
+def _m44_removed_creators():
+    """A removed creator's number was given to the next creator, who then seemed to own the old one's clips. Undo that."""
+    db.x("UPDATE projects SET creator_id=NULL WHERE creator_id IS NOT NULL AND (creator_id NOT IN (SELECT id FROM creators) "
+         "OR COALESCE(creator_name,'')<>'' AND EXISTS (SELECT 1 FROM creators c WHERE c.id=projects.creator_id "
+         "AND c.name<>projects.creator_name AND c.created>projects.created+60))")
+    db.x("UPDATE live_sessions SET creator_id=NULL WHERE creator_id NOT IN (SELECT id FROM creators) "
+         "OR EXISTS (SELECT 1 FROM creators c WHERE c.id=live_sessions.creator_id AND c.found_by IS NULL AND c.created>live_sessions.created+60)")
+
+
 MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link import switch", _m2_link_import),
               (3, "viral judge, quality check, caption styles", _m3_judge_qc),
               (4, "trends, performance, score versions, campaign submissions, publishing jobs",
@@ -391,7 +400,8 @@ MIGRATIONS = [(1, "permission records", _m1_permissions), (2, "per-creator link 
               (39, "no clip under 75 is posted or kept", _m39_lowest_rating),
               (40, "campaigns that only want videos about one subject", _m40_only_titles),
               (41, "campaign clips first, at 78 or more; other clips at 85 or more", _m41_campaigns_first),
-              (42, "clips over TikTok's daily limit are sent again", _m42_tiktok_day_full)]
+              (42, "clips over TikTok's daily limit are sent again", _m42_tiktok_day_full),
+              (44, "a removed creator's clips don't go to the next one added", _m44_removed_creators)]     # 43 is PR 105
 
 
 def migrate():

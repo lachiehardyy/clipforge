@@ -216,7 +216,7 @@ def test_twitch_growth_from_clips(monkeypatch):
 def test_youtube_growth_from_recent_streams(monkeypatch):
     now = time.time()
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-    hours, title, views, lang, country = 3, "stream {}", 400000, None, None
+    hours, title, views, lang, country = 3, "stream {}", 400000, None, "US"
     ages = [2, 4, 6, 9, 20, 25, 30, 40]
     monkeypatch.setattr(scout, "_yt_auth", lambda u, st: ({}, {}))
 
@@ -229,11 +229,19 @@ def test_youtube_growth_from_recent_streams(monkeypatch):
                            "statistics": {"viewCount": str(views) if a <= 14 else "100000"}} for a in ages]
                 + [{"snippet": {"publishedAt": iso(now - 3 * DAY)}, "contentDetails": {"duration": "PT40S"}, "statistics": {"viewCount": "9000000"}}]}
     monkeypatch.setattr(scout, "_yt_get", get)
+    monkeypatch.setattr(rising, "_seen", lambda *a: [9000])
+    with pytest.raises(rising.Unfit, match="one day only"):
+        rising.from_youtube(1, "UC1", 9000, {}, now)
+    monkeypatch.setattr(rising, "_seen", lambda *a: [9000, 9000])
     m = rising.from_youtube(1, "UC1", 9000, {}, now)
     assert m["growth"] == 4 and m["days"] == 4 and m["handle"] == "@abc"          # the Short doesn't count
-    country = "VN"
-    with pytest.raises(rising.Unfit, match="English"):
+    views = 1700000
+    with pytest.raises(rising.Unfit, match="doesn't look real"):
         rising.from_youtube(1, "UC1", 9000, {}, now)
+    views = 400000
+    for country in ("VN", None):                                                  # not saying where from isn't enough either
+        with pytest.raises(rising.Unfit, match="English"):
+            rising.from_youtube(1, "UC1", 9000, {}, now)
     lang = "en-US"
     assert rising.from_youtube(1, "UC1", 9000, {}, now)["growth"] == 4            # abroad, but says it's in English
     lang, country = "vi", "US"
@@ -288,3 +296,43 @@ def test_stricter_rules_drop_an_earlier_bad_pick(uid, monkeypatch):
     run(uid, now, [live("steady", 20000)], monkeypatch)
     assert creators(uid)["@loop"]["status"] == "paused"
     assert db.q("SELECT status FROM rising WHERE id=?", (rid,), one=True)["status"] == "dropped"
+
+
+def _follow(uid, now, name="Quiet"):
+    rid = db.x("INSERT INTO rising(user_id, platform, ext_id, handle, name, status, checked, growth, days, score, viewers, why) "
+               "VALUES(?,'youtube',?,?,?,'watching',?,3,5,80,12000,'why')", (uid, "UC" + name, "@" + name.lower(), name, now))
+    rising.add(uid, db.q("SELECT * FROM rising WHERE id=?", (rid,), one=True), now)
+    return db.q("SELECT * FROM rising WHERE id=?", (rid,), one=True)
+
+
+def _project(uid, r, now, status, error=None):
+    return db.x("INSERT INTO projects(user_id, title, status, error, created, creator_id, creator_name) VALUES(?,'t',?,?,?,?,?)",
+                (uid, status, error, now, r["creator_id"], r["name"]))
+
+
+def test_a_pick_without_speech_is_dropped(uid):
+    now = time.time()
+    r = _follow(uid, now)
+    silent = "Not enough speech was found in this video to make clips."
+    _project(uid, r, now - 60, "done")                                            # from before: not theirs
+    for _ in range(2):
+        _project(uid, r, now + 60, "error", silent)
+    assert rising.cooled(uid, r, now + 90) is None
+    _project(uid, r, now + 60, "error", silent)
+    assert "speech" in rising.cooled(uid, r, now + 90)
+    _project(uid, r, now + 60, "done")
+    assert rising.cooled(uid, r, now + 90) is None
+
+
+def test_the_next_creator_does_not_inherit_a_removed_ones_clips(client, uid):
+    import schema
+    now = time.time()
+    r = _follow(uid, now, "First")
+    p = _project(uid, r, now, "done")
+    owner = lambda pid: db.q("SELECT creator_id FROM projects WHERE id=?", (pid,), one=True)["creator_id"]
+    assert client.delete(f"/api/creators/{r['creator_id']}").status_code == 200
+    assert owner(p) is None
+    n = _follow(uid, now, "Second")
+    old, own = _project(uid, {**n, "name": "First"}, now - DAY, "done"), _project(uid, n, now + 60, "done")   # mixed up before the fix
+    schema._m44_removed_creators()
+    assert owner(old) is None and owner(own) == n["creator_id"]
