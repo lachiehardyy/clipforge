@@ -91,7 +91,7 @@ def test_texture_is_not_a_box():
 
 
 def test_hint_from_the_stream():
-    assert framing.hint_for(None, "LIVE TRADING MARKET OPEN WITH TJR") == "screen"
+    assert framing.hint_for(None, "LIVE TRADING MARKET OPEN WITH TJR") == "desk"
     assert framing.hint_for(None, "CORE SNOW TRIP DAY 1") == "camera"
     assert framing.hint_for(None, "hello") is None
 
@@ -165,12 +165,28 @@ def test_a_game_with_a_small_face_in_the_corner_is_split_without_any_straight_li
     assert framing.decide(middle, "screen")[0] == "blur"            # a character in the game, not a camera
 
 
-def test_a_game_fills_its_half_and_a_screen_keeps_most_of_its_width():
-    x, _, w, h = engine._split_content({"lines": 0}, (1920, 1080))
+def test_the_top_half_is_filled_and_only_charts_and_boards_keep_their_width():
+    x, _, w, h = engine._split_content({}, (1920, 1080))
     assert h == 1.0 and w * 1920 / 1080 == pytest.approx(engine.OUT_W / engine.SPLIT_TOP) and x == pytest.approx((1 - w) / 2)
-    assert engine._split_content({"lines": 5}, (1920, 1080))[2] == engine.SCREEN_KEEP
-    assert engine._split_content({}, (1920, 1080))[2] == engine.SCREEN_KEEP
-    assert engine._split_content({"lines": 0}, (1080, 1080))[2] == 1.0      # a square picture is never cut to a sliver
+    assert engine._split_content({"keep": True}, (1920, 1080))[2] == engine.SCREEN_KEEP
+    assert engine._split_content({}, (1080, 1080))[2] == 1.0      # a square picture is never cut to a sliver
+    assert framing.hint_for("trading") == framing.hint_for("", "Chess with Magnus") == "desk" and framing.hint_for("gaming") == "screen"
+    looks = [_look([(0.09 + 0.004 * (i % 2), 0.83, 0.044, 0.1)], lines=6, t=i) for i in range(10)]
+    assert framing.decide(looks, "desk")[1]["keep"] and not framing.decide(looks, "screen")[1]["keep"]      # a game's menus have lines too
+
+
+# clips of 29 December 2026: the face, the box that was found (too big), and where the camera really was
+@pytest.mark.parametrize("face, box, cam", [
+    ((0.893, 0.673, 0.101, 0.211), (0.75, 0.376, 0.998, 0.994), (0.8, 0.375, 1.0, 0.845)),
+    ((0.121, 0.264, 0.041, 0.095), (0.0, 0.103, 0.209, 0.5), (0.0, 0.105, 0.21, 0.405)),
+    ((0.091, 0.456, 0.041, 0.094), None, (0.0, 0.35, 0.18, 0.65)),
+])
+def test_the_face_half_shows_the_camera_and_the_game_half_doesnt(face, box, cam):
+    x, y, w, h = engine._face_half(face, box, (1920, 1080), (engine.OUT_W, engine.SPLIT_BOT))
+    assert w * 1920 / (h * 1080) == pytest.approx(engine.OUT_W / engine.SPLIT_BOT)
+    assert x >= cam[0] - 0.02 and y >= cam[1] - 0.01 and x + w <= cam[2] + 0.01 and y + h <= cam[3] + 0.01
+    gx, _, gw, _ = engine._split_content({}, (1920, 1080), (x, y, w, h))
+    assert gx + gw <= cam[0] + 0.01 or gx >= cam[2] - 0.03
 
 
 def _frame(video, t, tmp_path):

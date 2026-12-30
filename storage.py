@@ -247,9 +247,7 @@ def _clear_clip(c, why):
 def _posted_clips():
     """Clips posted somewhere with nothing still waiting to post, oldest post first: [(clip, last_posted)]."""
     import autopost
-    import channel
     import queuerules
-    away = {pid for u in db.q("SELECT id FROM users") for pid in channel.elsewhere(u["id"])}      # never go on YouTube
     videos = {pid for u in db.q("SELECT id FROM users") for pid in queuerules.video_projects(u["id"])}
     rows = db.q("SELECT c.*, MAX(COALESCE(p.updated, p.created)) AS last_posted FROM clips c "
                 "JOIN publishes p ON p.clip_id=c.id AND p.status='done' "
@@ -257,9 +255,9 @@ def _posted_clips():
                 "q.clip_id=c.id AND q.status NOT IN ('done','skipped','failed','error','cancelled')) "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id AND s.status IN ('waiting','posting')) "
                 # only on TikTok so far, because YouTube took no clips then (bufferpost.without_youtube): it still goes there
-                "AND NOT (c.project_id NOT IN ({}) AND c.created>=CASE WHEN c.project_id IN ({}) THEN ? ELSE ? END AND c.let_go IS NULL AND COALESCE(c.decision,'')<>'rejected' AND NOT EXISTS (SELECT 1 FROM "
+                "AND NOT (c.created>=CASE WHEN c.project_id IN ({}) THEN ? ELSE ? END AND c.let_go IS NULL AND COALESCE(c.decision,'')<>'rejected' AND NOT EXISTS (SELECT 1 FROM "
                 "publishes y WHERE y.clip_id=c.id AND y.status='done' AND COALESCE(y.mode,'')<>'auto_tt')) "
-                "GROUP BY c.id ORDER BY last_posted".format(",".join(map(str, away)) or "-1", ",".join(map(str, videos)) or "NULL"),
+                "GROUP BY c.id ORDER BY last_posted".format(",".join(map(str, videos)) or "NULL"),
                 (time.time() - autopost.VIDEO_FRESH, time.time() - autopost.FRESH))
     return rows
 
@@ -273,14 +271,11 @@ def _tiktok_waits(c, now):
 def posted_everywhere(c, now=None):
     """Is this posted clip (from _posted_clips) up everywhere it goes, so nothing needs its video any more? Nothing of it is
     uploading or scheduled then; this looks at what is still to come. "Keep in ClipForge" keeps it."""
-    import channel
     now = now or time.time()
     if c.get("auto_keep") or c.get("status") != "ready":
         return False
     jobs = db.q("SELECT platform, status, COALESCE(updated, created) AS t FROM publishes WHERE clip_id=? ORDER BY id", (c["id"],))
-    p = db.get_project(c["project_id"]) or {}
-    home = "youtube" if channel.takes(c["project_id"], db.get_settings(p.get("user_id"))) else "tiktok"
-    if not any(j["platform"] == home and j["status"] == "done" for j in jobs):
+    if not any(j["platform"] == "youtube" and j["status"] == "done" for j in jobs):
         return False                      # only ticked off by hand somewhere: YouTube may still come
     last = {j["platform"]: j for j in jobs}
     if any(j["status"] in ("error", "failed") and now - j["t"] < POSTED_HOLD for j in last.values()):

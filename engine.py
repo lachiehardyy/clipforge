@@ -1002,24 +1002,9 @@ def hardware_args():
 
 SPLIT_TOP = 960       # half of 1920: the game, chart or screen
 SPLIT_BOT = OUT_H - SPLIT_TOP   # the other half: the face camera
+ASIDE = 0.1           # how far the game may move away from its middle to leave the face camera out
 SCREEN_KEEP = 0.8     # a desktop, chart or chess board is shown this much of its width, since anything on it can matter
 DUO_TOP = OUT_H // 2  # two people: one in each half
-
-
-def _fill_box(face, box, src_wh, out_wh):
-    """The part of box (fractions) that fills out_wh exactly, keeping face as central as the box allows."""
-    sw, sh = src_wh
-    ow, oh = out_wh
-    x0, y0, x1, y1 = box
-    bw, bh = (x1 - x0) * sw, (y1 - y0) * sh
-    want = ow / oh
-    if bw / max(bh, 1) > want:          # box too wide: narrow it around the face
-        nw = bh * want / sw
-        cx = min(max(face[0], x0 + nw / 2), x1 - nw / 2)
-        return cx - nw / 2, y0, nw, y1 - y0
-    nh = bw / want / sh                 # box too tall: shorten it around the face (a bit of headroom above)
-    cy = min(max(face[1] + face[3] * 0.25, y0 + nh / 2), y1 - nh / 2)
-    return x0, cy - nh / 2, x1 - x0, nh
 
 
 def _around_face(face, zoom, src_wh, out_wh):
@@ -1042,15 +1027,42 @@ def _crop_frac(label_in, rect, ow, oh, label_out):
             f"scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{label_out}")
 
 
-def _split_content(cam, src_wh):
-    """The middle part of the picture (x, y, w, h as fractions) shown above the face camera. A game is zoomed in until it
-    fills its half, since the action is in the middle. A screen with straight lines on it (cam["lines"]: a desktop, chart
-    or board), or one nobody measured, keeps SCREEN_KEEP of its width, with thin blurred bands."""
+def _face_half(face, box, src_wh, out_wh):
+    """The part of the picture (x, y, w, h as fractions) for the face half of a split screen. The camera box found in the
+    picture is often too big (its lower edge is hard to see over a game), and then a strip of the game showed next to
+    the face. So the crop stays even around the face and close to it, and only as big as the box where there is one."""
     sw, sh = src_wh
-    fill = min(1.0, sh * OUT_W / SPLIT_TOP / sw)
-    lines = cam.get("lines")
-    w = fill if lines is not None and lines < 3 else max(fill, SCREEN_KEEP)
-    return (1 - w) / 2, 0.0, w, 1.0
+    ow, oh = out_wh
+    cx, cy, fw, fh = face
+    x0, y0, x1, y1 = box or (0.0, 0.0, 1.0, 1.0)
+    shape = sh * ow / oh / sw                                   # width for a height of 1, both as fractions
+    w = min(x1 - x0, (y1 - y0) * shape, 2 * min(cx - x0, x1 - cx), 3.0 * fh * shape)
+    if not box:
+        w = min(w, max(fw * 3.4, 0.14))
+    w = min(max(w, 1.6 * fh * shape, 1.6 * fw), 1.0, shape)     # never so close that the head is cut off
+    h = w / shape
+    # inside the box where it fits there, and always inside the picture
+    x = min(max(cx - w / 2, x0), max(x1 - w, x0))
+    y = min(max(cy - h / 2, y0), max(y1 - h, y0))
+    return min(max(x, 0.0), 1.0 - w), min(max(y, 0.0), 1.0 - h), w, h
+
+
+def _split_content(cam, src_wh, face_half=None):
+    """The part of the picture (x, y, w, h as fractions) shown above the face camera, zoomed in until it fills its half.
+    It moves aside a little so the camera doesn't show a second time. A trading chart, desktop or chess board
+    (cam["keep"]) keeps SCREEN_KEEP of its width instead, with thin blurred bands."""
+    sw, sh = src_wh
+    w = min(1.0, sh * OUT_W / SPLIT_TOP / sw)
+    if cam.get("keep"):
+        w = max(w, SCREEN_KEEP)
+    x = (1 - w) / 2
+    if face_half and not cam.get("keep"):
+        fx, _, fw, _ = face_half
+        if fx + fw / 2 > 0.6:
+            x = max(min(x, fx - w), x - ASIDE, 0.0)
+        elif fx + fw / 2 < 0.4:
+            x = min(max(x, fx + fw), x + ASIDE, 1 - w)
+    return x, 0.0, w, 1.0
 
 
 def vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:v]", zoom=None):
@@ -1081,17 +1093,8 @@ def _vertical_graph(layout, fx, fps_cap, cam=None, src_wh=(1920, 1080), src="[0:
                 f"[dtop][dbot]vstack,setsar=1,setdar=9/16[base]")
     if layout == "split" and cam:
         face = cam["face"]
-        if cam.get("box"):
-            rect = _fill_box(face, cam["box"], src_wh, (OUT_W, SPLIT_BOT))
-        else:
-            sw, sh = src_wh
-            # no clear border: a box around the face, in the shape of the bottom half
-            cw = min(max(face[2] * 3.4, 0.14), 1.0)
-            ch = cw * sw * SPLIT_BOT / OUT_W / sh
-            if ch > 1.0:
-                ch, cw = 1.0, sh * OUT_W / (sw * SPLIT_BOT)
-            rect = (min(max(face[0] - cw / 2, 0.0), 1.0 - cw), min(max(face[1] + 0.04 - ch / 2, 0.0), 1.0 - ch), cw, ch)
-        kx, ky, kw, kh = _split_content(cam, src_wh)
+        rect = _face_half(face, cam.get("box"), src_wh, (OUT_W, SPLIT_BOT))
+        kx, ky, kw, kh = _split_content(cam, src_wh, rect)
         return (f"{src}{fps}split[a][b];[b]split[b1][c];"
                 f"[a]scale=216:192:force_original_aspect_ratio=increase,crop=216:192,boxblur=6:2,scale={OUT_W}:{SPLIT_TOP}:flags=bilinear[tbg];"
                 f"[b1]crop=w='trunc({kw:.4f}*iw/2)*2':h='trunc({kh:.4f}*ih/2)*2':x='{kx:.4f}*iw':y='{ky:.4f}*ih',scale={OUT_W}:{SPLIT_TOP}:force_original_aspect_ratio=decrease:force_divisible_by=2[tfg];"
@@ -1407,8 +1410,7 @@ def _render_clip(video, start, end, words, out_path, layout="auto", captions=Tru
                 cam = detail
             else:
                 spot = framing._steady_small_face(looks) or framing._steady_any_face(looks)
-                cam = {"kind": "cam", "face": spot[0], "box": None,
-                       "lines": statistics.median(l.get("lines", 0) for l in looks)} if spot else None
+                cam = {"kind": "cam", "face": spot[0], "box": None, "keep": hint == "desk"} if spot else None
         print(f"[clipforge] Framing: {layout} ({why or 'picked by hand'})")
     if layout == "split" and not cam:
         layout = "blur"

@@ -19,8 +19,7 @@ sweep() (every minute, from the monitor) also sends each clip that ClipForge pos
   * clips whose campaign allows TikTok,
   * at most 15 in 24 hours (TikTok's limit for posts from other apps), 10 minutes apart,
   * during your posting times, when those are on (posttimes.py). A standout live moment goes straight away (instant.py).
-While YouTube takes no clips, TikTok gets the next top clips first, and clips that aren't for your YouTube channel (channel.py)
-go to TikTok alone (without_youtube).
+While YouTube takes no clips, TikTok gets the next top clips first (without_youtube).
 """
 import base64
 import json
@@ -438,58 +437,32 @@ def candidates(user_id, conn, now=None, lost=False):
     return sorted(out, key=lambda c: c["project_id"] not in campaigns)
 
 
-def can_take(c):
-    """TikTok hasn't had this clip yet, and it isn't waiting for a time you gave it (then it goes up on YouTube first)."""
-    import rules
-    if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='tiktok' AND status<>'removed' AND NOT (status='error' "
-            "AND COALESCE(stage,'')='signin') LIMIT 1", (c["id"],), one=True):
-        return False
-    if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
-        return False
-    proj = db.get_project(c["project_id"])
-    return not proj or rules.platform_allowed(proj, "tiktok")[0]
-
-
-def alone_today(user_id, st, now):
-    """{clip id: when} of today's TikTok posts that don't go on the YouTube channel at all (channel.py)."""
-    import channel
-    import publishing
-    if not channel.names(st):
-        return {}
-    return {r["clip_id"]: r["t"] for r in db.q(
-        "SELECT b.clip_id, c.project_id, MIN(b.created) AS t FROM publishes b JOIN clips c ON c.id=b.clip_id WHERE b.user_id=? "
-        "AND b.mode=? AND b.status<>'error' AND b.created>=? GROUP BY b.clip_id",
-        (user_id, MODE, publishing._midnight(now))) if not channel.takes(r["project_id"], st)}
-
-
-def without_youtube(user_id, st, now, standout=False):
-    """The next top clip that TikTok gets without YouTube having it: any clip while YouTube takes none (Lachie, 28 December
-    2026; YouTube gets it later, and TikTok not a second time), and always the clips that aren't for your YouTube channel
-    (channel.py). It has passed the same checks, and keeps to the posting times and the day's number.
-    standout: only a live moment that doesn't wait for a posting time (instant.py). -> at most one clip"""
+def without_youtube(user_id, st, now):
+    """While YouTube takes no clips, TikTok gets the next top clip first (Lachie, 28 December 2026): it has passed the same
+    checks, and keeps to the posting times and the day's number. YouTube gets it later, and TikTok not a second time.
+    -> at most one clip"""
     import autopost
-    import channel
-    import instant
     import publishing
+    import rules
     cfg = autopost.settings(st=st)
-    stopped = autopost.youtube_stopped(st, now)
-    if not autopost.on(cfg) or not (stopped or channel.names(st)):
-        return []
-    if standout and (not instant.on(cfg) or instant.left_today(user_id, now) <= 0):
-        return []
-    if not standout and not posttimes.may_start(st, now, posttimes.LAST_TIKTOK):
+    if not autopost.on(cfg) or not autopost.youtube_stopped(st, now) or not posttimes.may_start(st, now, posttimes.LAST_TIKTOK):
         return []
     tt = {r["clip_id"]: r["t"] for r in db.q(
         "SELECT clip_id, MIN(created) AS t FROM publishes WHERE user_id=? AND mode=? AND status<>'error' AND created>=? GROUP BY clip_id",
         (user_id, MODE, publishing._midnight(now)))}
     today = {**tt, **{j["clip_id"]: j["t0"] for j in publishing._auto_jobs_today(user_id, now)}}      # on both counts once
     most = publishing.daily_target(st)
-    if len(today) >= most or not standout and not posttimes.room(st, now, most, list(today.values())):
+    if len(today) >= most or not posttimes.room(st, now, most, list(today.values())):
         return []
 
     def fits(c):
-        away = not channel.takes(c["project_id"], st)
-        return (away if standout else away or stopped) and can_take(c) and (not standout or instant.hot(c, cfg, now))
+        if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='tiktok' AND status<>'removed' AND NOT (status='error' "
+                "AND COALESCE(stage,'')='signin') LIMIT 1", (c["id"],), one=True):
+            return False
+        if db.q("SELECT 1 FROM scheduled_posts WHERE clip_id=? AND status IN ('waiting','posting') LIMIT 1", (c["id"],), one=True):
+            return False                   # you gave it a time: it goes up on YouTube first
+        proj = db.get_project(c["project_id"])
+        return not proj or rules.platform_allowed(proj, "tiktok")[0]
     return autopost._ready(user_id, st, cfg, now, "tiktok", fits)[1][:1]
 
 
@@ -544,10 +517,6 @@ def sweep(now=None):
                 continue
             todo = candidates(uid, c, now)
             now_too = [x for x in todo if x.get("instant")]        # went up on YouTube straight away, so TikTok gets it now too
-            if not now_too:
-                now_too = without_youtube(uid, st, now, standout=True)
-                for x in now_too:
-                    db.update("clips", x["id"], instant=now)
             if not now_too and (not posttimes.may_start(st, now, posttimes.LAST_TIKTOK) or (times and now - max(times) < MIN_GAP)):
                 continue
             if not todo and not (times and now - max(times) < autopost.MIN_GAP):

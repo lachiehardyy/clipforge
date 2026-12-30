@@ -88,7 +88,7 @@ def test_fifteen_a_day_fit_and_are_shared_over_every_day():
 def test_top_clips_wait_for_a_posting_time(client, launched, monkeypatch):
     uid = _on(client, top_auto="1")
     c = db.get_clip(clip(project(uid)))
-    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None, platform=None: [c] if u == uid else [])
+    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None: [c] if u == uid else [])
     monkeypatch.setattr(autopost, "passed", lambda c, cfg: True)
     autopost.sweep(at(21, 4, 30))
     assert launched == []
@@ -116,7 +116,7 @@ def test_scheduled_clips_move_into_posting_times_but_your_own_time_stays(client,
 def test_scheduled_clips_go_before_top_clips(client, launched, monkeypatch):
     uid = _on(client, top_auto="1", sched_approved="0")
     top, mine = db.get_clip(clip(project(uid))), clip(project(uid), decision="approved")
-    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None, platform=None: [top] if u == uid else [])
+    monkeypatch.setattr(autopost, "candidates", lambda u, cfg=None, now=None: [top] if u == uid else [])
     monkeypatch.setattr(autopost, "passed", lambda c, cfg: True)
     sid = db.x("INSERT INTO scheduled_posts(user_id, clip_id, platform, at, privacy, status, created) VALUES(?,?,?,?,?,?,?)",
                (uid, mine, "youtube", at(21, 6), "public", "waiting", at(21, 1)))

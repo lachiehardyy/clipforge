@@ -36,8 +36,6 @@ A standout moment that was live just now doesn't wait: it goes up as soon as it 
 After posting, your phone gets an alert with the link to the post. Once the clip is up everywhere it goes, its video is
 deleted from the Mac (storage.posted_everywhere). "Keep in ClipForge" on the Review Queue stops that for one clip.
 
-With names in `yt_only`, YouTube only gets clips about them, and the rest go to TikTok alone (channel.py).
-
 With TikTok connected through Buffer, each post is sent on to TikTok as well (bufferpost.py). Instagram stays in Post
 by hand.
 """
@@ -61,8 +59,7 @@ DEFAULTS = {"top_auto": "0", "top_auto_since": "0", "top_auto_score": "85", "top
             # campaigns about one chosen video (queuerules.py): an easier check, and up to video_max clips from the video
             "video_more": "1", "video_confidence": "70", "video_max": "30",
             # a standout moment from a stream that is live now (instant.py): posted straight away
-            "instant": "1", "instant_score": "93",
-            "yt_only": ""}               # the names YouTube is kept to (channel.py)
+            "instant": "1", "instant_score": "93"}
 KEYS = tuple(k for k in DEFAULTS if k != "top_auto_since")   # set by ClipForge when you switch it on
 MODE = "auto_top"            # publishes.mode for these posts
 MIN_CONF = 70
@@ -168,11 +165,8 @@ def in_order(clips, videos=(), campaigns=()):
     return sorted(clips, key=key)
 
 
-def candidates(user_id, cfg=None, now=None, platform=None):
-    """Clips that may be posted (or checked) now, in the order they go up (in_order). Doesn't look at the caption check.
-    platform='youtube': only the ones for the YouTube channel (channel.py)."""
-    import bufferpost
-    import channel
+def candidates(user_id, cfg=None, now=None):
+    """Clips that may be posted (or checked) now, in the order they go up (in_order). Doesn't look at the caption check."""
     import guidelines
     import publish
     import publishing
@@ -188,7 +182,6 @@ def candidates(user_id, cfg=None, now=None, platform=None):
     if not rows:
         return []
     hidden, videos, campaigns = queuerules.held_back(user_id), queuerules.video_projects(user_id, cfg), queuerules.campaign_projects(user_id)
-    away, tiktok = channel.elsewhere(user_id, cfg), bool(bufferpost.connection(user_id))
     out = []
     for c in in_order(rows, videos, campaigns):
         if c["score"] < score_bar(cfg, c["project_id"] in campaigns):
@@ -198,10 +191,6 @@ def candidates(user_id, cfg=None, now=None, platform=None):
         if guidelines.reason(c):
             continue          # never posted; triage.py takes it out of the queue
         if c["id"] in hidden or _len(c) < MIN_LEN - 0.5 or rules.broken_rules(c):
-            continue
-        if c["project_id"] in away:          # TikTok only
-            if platform != "youtube" and tiktok and bufferpost.can_take(c):
-                out.append(c)
             continue
         if publishing.duplicate(c["id"], "youtube"):
             continue
@@ -616,12 +605,9 @@ def campaign_first(user_id, st, cfg, now, cands, platform="youtube"):
     """Clips without a campaign only go up when no campaign clip is left to post (Lachie, 2026-12-28), or once this app has
     taken more than ten posts in a day: then they may fill a turn that no campaign clip is ready for. -> the clips that
     may have a turn, in the same order"""
-    import channel
     import queuerules
     import triage
     campaigns = queuerules.campaign_projects(user_id)
-    if platform == "youtube":
-        campaigns = {p for p in campaigns if channel.takes(p, cfg)}
     if not campaigns or all(c["project_id"] in campaigns for c in cands):
         return cands
     n = db.q("SELECT COUNT(DISTINCT clip_id) AS n FROM publishes WHERE user_id=? AND platform=? AND status IN ('done','removed') AND created>=?",
@@ -644,7 +630,7 @@ def _ready(user_id, st, cfg, now, platform="youtube", fits=None):
     import guidelines
     import instant
     import queuerules
-    cands = [c for c in candidates(user_id, cfg, now, platform) if not fits or fits(c)]
+    cands = [c for c in candidates(user_id, cfg, now) if not fits or fits(c)]
     turn, campaigns = campaign_first(user_id, st, cfg, now, cands, platform), queuerules.campaign_projects(user_id)
     # a standout live moment goes first, but one without a campaign never before a campaign clip
     turn = [c for mine in (True, False) for c in instant.first([c for c in turn if (c["project_id"] in campaigns) == mine], cfg, now)]
@@ -662,7 +648,6 @@ def youtube_stopped(st, now):
 
 
 def _sweep(now=None):
-    import bufferpost
     import instant
     import publishing
     now = now or time.time()
@@ -672,15 +657,12 @@ def _sweep(now=None):
         if not on(cfg) or not db.get_connection(u["id"], "youtube"):
             continue
         cands, ready = _ready(u["id"], st, cfg, now)
-        ids = {c["id"] for c in cands}
-        cands += [c for c in candidates(u["id"], cfg, now) if c["id"] not in ids]      # the ones for TikTok alone are checked here too
         if not cands:
             continue
         # one number for the day (publishing.daily_target), and clips you scheduled for later today keep their place in it
         most = publishing.daily_target(st) - postplan.reserved_today(u["id"], st, now)
         posted = publishing.times_today(u["id"], now)
-        alone = len(bufferpost.alone_today(u["id"], st, now))
-        may = ready and len(posted) + alone < most and not youtube_stopped(st, now)
+        may = ready and len(posted) < most and not youtube_stopped(st, now)
         if may and instant.hot(ready[0], cfg, now) and instant.left_today(u["id"], now) > 0:
             post(u["id"], ready[0], cfg, straight_away=True)      # no posting time, no gap, no turn to wait for
             return

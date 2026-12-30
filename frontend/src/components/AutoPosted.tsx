@@ -92,10 +92,6 @@ export function AutoPostCard() {
         <Field label="YouTube visibility"><Select value={f.top_yt_privacy} onChange={e => setF({ ...f, top_yt_privacy: e.target.value })} options={[['public', 'Public'], ['unlisted', 'Unlisted'], ['private', 'Private']]} /></Field>
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
-        <Field label="YouTube is only about (names, with commas between them)"><Input value={f.yt_only} placeholder="Everyone" onChange={e => setF({ ...f, yt_only: e.target.value })} /></Field>
-        <Muted>Channels about one streamer or group tend to get more views. Clips whose streamer or campaign has one of these names go to YouTube and TikTok. All other clips go to TikTok only. Leave it empty to post every clip to YouTube.</Muted>
-      </div>
-      <div className="flex flex-col gap-3 rounded-xl border border-ink-700 bg-ink-850 p-4">
         <Check checked={f.instant !== '0'} onChange={v => { setF({ ...f, instant: v ? '1' : '0' }); save({ instant: v ? '1' : '0' }); }}>Post standout live moments straight away</Check>
         <Muted>A clip from a stream that is live now goes up as soon as it’s ready and checked, outside your posting times too, when it’s rated {f.instant_score} or more. The rating is the clip’s score plus up to 15 points for how hard live chat reacted. The moment has to be under 2 hours old, and no more than 5 can skip the line before midnight. They count as part of your videos for the day.</Muted>
         {f.instant !== '0' && <div className="grid gap-3 sm:grid-cols-3">

@@ -151,19 +151,17 @@ def add(user_id, clip_ids, privacy="public", now=None):
 
 def add_approved(user_id, now=None):
     """Put approved clips on the schedule (when "Post approved clips by themselves" is on). -> plan or None."""
-    import channel
     import publishing
     now = now or time.time()
     st = db.get_settings(user_id)
     if not approved_on(st) or publishing.mode(st) == "full_manual" or not db.get_connection(user_id, "youtube"):
         return None
-    rows = db.q("SELECT c.id, c.project_id FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.decision='approved' "
+    rows = db.q("SELECT c.id FROM clips c JOIN projects p ON p.id=c.project_id WHERE p.user_id=? AND c.decision='approved' "
                 "AND c.status='ready' AND c.file IS NOT NULL AND c.cleared IS NULL AND COALESCE(c.decided, c.created)>=? "
                 "AND c.auto_posted IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM scheduled_posts s WHERE s.clip_id=c.id) "
                 "AND NOT EXISTS (SELECT 1 FROM publishes pb WHERE pb.clip_id=c.id AND pb.platform='youtube') "
                 "ORDER BY c.decided, c.id", (user_id, now - APPROVED_BACK))
-    rows = [r for r in rows if channel.takes(r["project_id"], st)]       # the rest go to TikTok alone
     if not rows:
         return None
     try:
@@ -174,12 +172,10 @@ def add_approved(user_id, now=None):
 
 def on_decision(user_id, clip_id, verdict):
     """Approving schedules the clip (if that's switched on); rejecting or undoing takes it off the schedule."""
-    import channel
     import publishing
     if verdict == "approved":
         st = db.get_settings(user_id)
-        if approved_on(st) and publishing.mode(st) != "full_manual" and db.get_connection(user_id, "youtube") \
-                and channel.takes((db.get_clip(clip_id) or {}).get("project_id"), st):
+        if approved_on(st) and publishing.mode(st) != "full_manual" and db.get_connection(user_id, "youtube"):
             return add(user_id, [clip_id], privacy_of(st))
         return None
     db.x("UPDATE scheduled_posts SET status='cancelled', message=? WHERE user_id=? AND clip_id=? AND status='waiting'",
@@ -499,7 +495,7 @@ def _why_waiting(r, now, hours, gap_left, st, full=False):
     if r["at"] > now:
         return None
     if publishing.yt_full(st, now):
-        return "YouTube isn’t taking more videos from your channel for now, so ClipForge tries again every 2 hours"
+        return "YouTube isn’t taking more videos from your channel for now, so ClipForge tries again as soon as there may be room"
     if full and not r.get("manual"):
         return "Today’s videos are all up, so this goes up on the next day"
     if not hours and not r.get("manual"):

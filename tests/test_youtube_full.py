@@ -77,3 +77,19 @@ def test_scheduled_clip_keeps_its_place(client, monkeypatch):
     assert started == []
     postplan.sweep(now + publishing.FULL_WAIT + 5)
     assert started == [cid] and row()["status"] == "posting"
+
+
+def test_tried_sooner_when_a_video_turns_a_day_old(client):
+    uid, cid = _setup(client)
+    now = time.time()
+    assert publishing.full_until(uid, now) == now + publishing.FULL_WAIT
+    old = _job(uid, cid, "done", "Uploaded")
+    for age, wait in ((86400 - 1800, 1800 + 120), (86400 - 60, publishing.FULL_SOON), (3600, publishing.FULL_WAIT)):
+        db.update("publishes", old, created=now - age)          # 30 minutes to go, a minute to go, many hours to go
+        assert abs(publishing.full_until(uid, now) - now - wait) < 1
+    db.update("publishes", old, created=now - 86400 + 60)
+    alerts.auto_post_result(_job(uid, cid))
+    st = db.get_settings(uid)
+    assert publishing.yt_full(st, time.time() + 800) and not publishing.yt_full(st, time.time() + 1000)
+    st["yt_full"] = str(time.time() + 5000)                     # a newer refusal without a time: the full wait
+    assert publishing.yt_full(st, time.time() + 6000)
