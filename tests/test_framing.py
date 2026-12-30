@@ -175,6 +175,8 @@ def test_the_top_half_is_filled_and_only_charts_and_boards_keep_their_width():
     assert framing.decide(looks, "desk")[1]["keep"] and not framing.decide(looks, "screen")[1]["keep"]      # a game's menus have lines too
     board = [_look([(0.858 + 0.004 * (i % 2), 0.69, 0.114, 0.254)], lines=13, t=i) for i in range(10)]
     assert framing.decide(board, "screen")[1]["keep"] == framing.BOARD_KEEP
+    x = engine._split_content({"keep": framing.BOARD_KEEP}, (1920, 1080), (0.0, 0.5, 0.3, 0.47))[0]
+    assert x <= 0.214                                               # clip 301: the board starts there
 
 
 def test_a_box_somewhere_else_than_the_streamer_is_ignored():

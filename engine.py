@@ -1057,10 +1057,11 @@ def _split_content(cam, src_wh, face_half=None):
     x = (1 - w) / 2
     if face_half:
         fx, _, fw, _ = face_half
+        aside = 0.07 if cam.get("keep") else ASIDE       # a board reaches closer to the edge than a game's action
         if fx + fw / 2 > 0.6:
-            x = max(min(x, fx - w), x - ASIDE, 0.0)
+            x = max(min(x, fx - w), x - aside, 0.0)
         elif fx + fw / 2 < 0.4:
-            x = min(max(x, fx + fw), x + ASIDE, 1 - w)
+            x = min(max(x, fx + fw), x + aside, 1 - w)
     return x, 0.0, w, 1.0
 
 
