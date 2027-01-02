@@ -901,6 +901,7 @@ def tick():
         crsubmit.inbox_sweep()
         campaigninbox.sweep()     # campaigns Claude joined for you (it can't open ClipForge itself)
         publishing.retry_sweep()
+        publishing.cutoff_sweep()
         publishing.auto_sweep(notify)
     except Exception:
         traceback.print_exc()
