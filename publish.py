@@ -7,6 +7,7 @@ import math
 import os
 import re
 import time
+from datetime import datetime
 from urllib.parse import urlencode
 
 import requests
@@ -33,6 +34,16 @@ class PublishError(Exception):
 
 class TryLater(Exception):
     """The service is busy or out of reach for now, and nothing was posted: worth another try later."""
+
+
+class NothingSent(TryLater):
+    """The connection failed before the service had anything of the video, so trying again can't post it twice."""
+
+
+# The connection was lost for good after the upload had begun. publishing.cutoff_sweep then looks on the channel whether it got there.
+CUT_OFF = "may or may not have reached YouTube"
+NOT_UP = "cut"                  # publishes.stage once that look showed it isn't there
+RESUME_WAIT = (5, 20, 60, 120)  # seconds before each new go at an upload that was cut off
 
 
 # YouTube takes only so many videos from a channel in a day (it doesn't say how many) and refuses the rest before anything is
@@ -195,23 +206,87 @@ def youtube_upload(token, path, title, description, privacy="private", tags=None
     }
     if paid:                     # YouTube's rule for clips you're paid for: it shows "Includes paid promotion"
         meta["paidProductPlacementDetails"] = {"hasPaidProductPlacement": True}
-    r = requests.post(
-        "https://www.googleapis.com/upload/youtube/v3/videos",
-        params={"uploadType": "resumable", "part": "snippet,status" + (",paidProductPlacementDetails" if paid else "")},
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
-                 "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
-        json=meta, timeout=60)
+    try:
+        r = requests.post(
+            "https://www.googleapis.com/upload/youtube/v3/videos",
+            params={"uploadType": "resumable", "part": "snippet,status" + (",paidProductPlacementDetails" if paid else "")},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
+                     "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"},
+            json=meta, timeout=60)
+    except (requests.ConnectionError, requests.Timeout) as e:
+        raise NothingSent(str(e))          # this only asks for an upload address: no video is made yet
     if not r.ok:
         _err(r, "YouTube upload start")
     loc = r.headers.get("Location")
     if not loc:
         raise PublishError("YouTube didn't return an upload address.")
-    with open(path, "rb") as f:
-        r2 = requests.put(loc, data=f, headers={"Content-Length": str(size), "Content-Type": "video/mp4"}, timeout=900)
+    r2 = _send_video(loc, path, size)
     if not r2.ok:
         _err(r2, "YouTube upload")
     vid = r2.json().get("id")
     return vid, f"https://youtube.com/shorts/{vid}"
+
+
+def _send_video(loc, path, size):
+    """Send the file to YouTube's upload address. When the connection is lost (the Mac went to sleep, say), ask YouTube how
+    much it has and send only the rest, so a cut-off upload carries on and never becomes a second video. -> YouTube's answer"""
+    at, lost = 0, None
+    for wait in (0, *RESUME_WAIT):
+        time.sleep(wait)
+        try:
+            if lost:
+                r = requests.put(loc, headers={"Content-Length": "0", "Content-Range": f"bytes */{size}"}, timeout=60)
+                if r.status_code != 308:
+                    if r.ok:
+                        return r                 # it had everything: only its answer got lost
+                    if r.status_code >= 500:
+                        continue
+                    break                        # this upload address no longer works
+                m = re.search(r"-(\d+)$", r.headers.get("Range") or "")
+                at = int(m.group(1)) + 1 if m else 0
+            head = {"Content-Length": str(size - at), "Content-Type": "video/mp4"}
+            if at:
+                head["Content-Range"] = f"bytes {at}-{size - 1}/{size}"
+            with open(path, "rb") as f:
+                f.seek(at)
+                r = requests.put(loc, data=f, headers=head, timeout=900)
+            if r.status_code < 500 and r.status_code != 308:
+                return r
+            lost = requests.ConnectionError(f"YouTube answered {r.status_code}")
+        except requests.RequestException as e:
+            lost = e
+    raise lost
+
+
+def youtube_sent_since(token, since):
+    """Every video on the channel that was uploaded after `since`, private ones too (the read-only permission is enough).
+    -> [{id, title, at, state}]. Raises when YouTube can't be asked."""
+    def get(what, **params):
+        r = requests.get("https://www.googleapis.com/youtube/v3/" + what, params=params,
+                         headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        if not r.ok:
+            _err(r, "Looking at your YouTube channel")
+        return r.json()
+    mine = get("channels", part="contentDetails", mine="true").get("items") or []
+    if not mine:
+        raise PublishError("YouTube didn't show your channel.")
+    playlist, out, page = mine[0]["contentDetails"]["relatedPlaylists"]["uploads"], [], None
+    while True:                                  # newest first, 50 at a time
+        d = get("playlistItems", part="snippet", playlistId=playlist, maxResults=50, **({"pageToken": page} if page else {}))
+        for s in (i["snippet"] for i in d.get("items") or []):
+            at = datetime.fromisoformat(s["publishedAt"].replace("Z", "+00:00")).timestamp()
+            out.append({"id": s["resourceId"]["videoId"], "title": s.get("title") or "", "at": at})
+        page = d.get("nextPageToken")
+        if not page or not out or min(v["at"] for v in out) < since:
+            break
+    out = [v for v in out if v["at"] >= since]
+    for i in range(0, len(out), 50):
+        part = out[i:i + 50]
+        st = {v["id"]: (v.get("status") or {}).get("uploadStatus")
+              for v in get("videos", part="status", id=",".join(v["id"] for v in part), maxResults=50).get("items") or []}
+        for v in part:
+            v["state"] = st.get(v["id"])
+    return out
 
 
 # ---------------------------------------------------------------- TikTok
@@ -339,13 +414,18 @@ def run_publish(pub_id, user_id, platform, file_path, opts):
     except PublishError as e:
         db.update("publishes", pub_id, status="error", message=str(e), updated=time.time())
     except Exception as e:  # network errors etc.
-        retry = stage == "auth" and attempts < (row.get("max_attempts") or 3) and isinstance(e, (requests.ConnectionError, requests.Timeout, TryLater))
+        early = stage == "auth" or isinstance(e, NothingSent)         # nothing was sent yet
+        retry = early and attempts < (row.get("max_attempts") or 3) and isinstance(e, (requests.ConnectionError, requests.Timeout, TryLater))
         if retry:
             wait = RETRY_WAIT[min(attempts - 1, len(RETRY_WAIT) - 1)]
             db.update("publishes", pub_id, status="retrying", next_try=time.time() + wait, updated=time.time(),
                       message=f"Couldn't reach {PLATFORMS[platform]['label']} ({type(e).__name__}). Trying again in {wait // 60} min.")
-        elif stage == "auth":
-            db.update("publishes", pub_id, status="error", updated=time.time(), message=f"Something went wrong: {e}")
+        elif early:
+            db.update("publishes", pub_id, status="error", stage="auth", updated=time.time(), message=f"Something went wrong: {e}")
+        elif platform == "youtube":
+            db.update("publishes", pub_id, status="error", updated=time.time(),
+                      message=f"The connection failed during the upload, so it {CUT_OFF}. ClipForge looks on your channel in "
+                              f"about half an hour, and posts it again if it isn't there. ({type(e).__name__})")
         else:
             db.update("publishes", pub_id, status="error", updated=time.time(),
                       message=f"The connection failed during the upload ({e}). It may or may not have reached "

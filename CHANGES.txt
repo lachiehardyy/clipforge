@@ -1,3 +1,8 @@
+2027-01-02 01 - Uploads to YouTube that get cut off now finish by themselves.
+- When the connection drops during an upload, for example because your Mac goes to sleep, ClipForge now carries on from where it stopped.
+- When that doesn't work, ClipForge looks on your channel half an hour later. If the video is there, the post counts as done. If it isn't, the clip is posted again at its next turn. If ClipForge can't be sure, it leaves the clip for you, so nothing goes up twice.
+- Automatic posts that were cut off in the last two weeks are checked this way too.
+
 2026-12-30 02 - Trending streamers: no more fake or silent YouTube channels.
 - A YouTube channel whose views jump from almost nothing to millions is left out. So is one that was in the most-watched list on a single day only, and one that doesn't show it's in English.
 - A trending streamer is dropped as soon as three of their streams have no speech to clip and none does.

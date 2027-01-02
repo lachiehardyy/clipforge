@@ -195,10 +195,10 @@ def candidates(user_id, cfg=None, now=None):
         if publishing.duplicate(c["id"], "youtube"):
             continue
         if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform='youtube' AND status IN ('error','cancelled') "
-                "AND NOT (status='error' AND (COALESCE(stage,'')='auth' OR INSTR(COALESCE(message,''), ?)>0)) LIMIT 1",
+                "AND NOT (status='error' AND (COALESCE(stage,'') IN ('auth', 'cut') OR INSTR(COALESCE(message,''), ?)>0)) LIMIT 1",
                 (c["id"], publish.FULL), one=True):
             continue          # it failed or was cancelled before: left for you (tried again when nothing was uploaded: the
-                              # sign-in failed, or YouTube takes no more videos for now)
+                              # sign-in failed, the upload was cut off and isn't on the channel, or YouTube takes no more videos for now)
         proj = db.get_project(c["project_id"])
         if proj and not rules.platform_allowed(proj, "youtube")[0]:
             continue

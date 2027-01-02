@@ -126,6 +126,73 @@ def retry_sweep(now=None):
         _launch(r["id"], r["user_id"], r["platform"], clip, json.loads(r["opts"] or "{}"))
 
 
+CUT_WAIT = 30 * 60         # a video can take a while to show up on the channel
+CUT_BACK = 14 * 86400      # older cut-off uploads are left alone
+CUT_TRIES = 3              # an upload that is cut off this often isn't tried again by itself
+_cut = {"at": 0}
+
+
+def _plain(title):
+    return " ".join((title or "").replace("<", "").replace(">", "").split()).lower()
+
+
+def cutoff_sweep(now=None):
+    """Automatic YouTube posts whose connection was lost half way (the Mac went to sleep, mostly): look on the channel. Is
+    the video there, the post is done after all. If it isn't, the clip gets its turn again. When it can't be told, nothing
+    happens, so a clip never goes up twice."""
+    now = now or time.time()
+    if now - _cut["at"] < 600:
+        return
+    _cut["at"] = now
+    users = {}
+    for j in db.q("SELECT * FROM publishes p WHERE platform='youtube' AND status='error' AND COALESCE(stage,'')='upload' AND "
+                  "mode IN ('auto','auto_top','scheduled') AND INSTR(COALESCE(message,''), ?)>0 AND created>=? AND COALESCE(updated,created)<=? "
+                  "AND NOT EXISTS (SELECT 1 FROM publishes n WHERE n.clip_id=p.clip_id AND n.platform='youtube' AND n.id>p.id) ORDER BY id",
+                  (publish.CUT_OFF, now - CUT_BACK, now - CUT_WAIT)):
+        users.setdefault(j["user_id"], []).append(j)
+    for uid, jobs in users.items():
+        try:
+            token = publish.fresh_token("youtube", uid, db.get_settings(uid))
+            there = publish.youtube_sent_since(token, min(j["created"] for j in jobs) - 300)
+        except Exception as e:
+            print("couldn't look on YouTube for cut-off uploads:", e)
+            continue
+        known = {publish.youtube_video_id(r["url"]) for r in db.q("SELECT url FROM publishes WHERE platform='youtube' AND url IS NOT NULL")}
+        new = [v for v in there if v["id"] not in known]
+        for j in jobs:
+            _settle(j, new, now)
+
+
+def _settle(j, new, now):
+    import bufferpost
+    import campaigns
+    title = (json.loads(j["opts"] or "{}").get("title") or "").strip()
+    sent = campaigns.tagged(bufferpost._campaign_of(j["clip_id"])[0], "youtube", title, 100)[:100]
+    near = [v for v in new if j["created"] - 300 <= v["at"] <= (j["updated"] or j["created"]) + CUT_WAIT]
+    same = [v for v in near if _plain(v["title"]) in (_plain(sent), _plain(title))]
+    up = next((v for v in same if v["state"] in ("uploaded", "processed")), None)
+    if up:
+        new.remove(up)
+        if j["mode"] == "auto_top":
+            db.update("clips", j["clip_id"], auto_posted=up["at"])
+        db.update("publishes", j["id"], status="done", stage="done", updated=now, url=f"https://youtube.com/shorts/{up['id']}",
+                  message="Uploaded to YouTube. The connection was lost at the end, but the video is there.")
+        finished(j["id"], when=up["at"])
+        return
+    if [v for v in near if v["state"] not in ("failed", "deleted")]:
+        return                    # a video ClipForge doesn't know went up around then: it could be this one, so leave it for you
+    cuts = db.q("SELECT COUNT(*) AS n FROM publishes WHERE clip_id=? AND platform='youtube' AND stage=?",
+                (j["clip_id"], publish.NOT_UP), one=True)["n"] + 1
+    if cuts >= CUT_TRIES:
+        db.update("publishes", j["id"], updated=now, message=f"The upload was cut off {cuts} times and isn't on YouTube. "
+                                                             "Press Try again now when your connection is steady.")
+        return
+    db.update("publishes", j["id"], stage=publish.NOT_UP, updated=now,
+              message="The upload was cut off and isn't on YouTube. ClipForge posts it again at its next turn.")
+    if j["mode"] == "scheduled":
+        db.x("UPDATE scheduled_posts SET status='waiting', job_id=NULL, posted=NULL, message=NULL WHERE job_id=? AND status='failed'", (j["id"],))
+
+
 def retry_now(job):
     if job["status"] not in ("error", "retrying"):
         raise ValueError("Only a failed or waiting job can be retried.")
@@ -209,7 +276,7 @@ def auto_candidates(user_id, st=None, now=None):
                 continue
             if plat == "youtube" and (yt_full(st, now) or autopost.on(cfg)):
                 continue          # top clips go to YouTube in one line, with campaign clips first (autopost.in_order)
-            if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' "
+            if db.q("SELECT 1 FROM publishes WHERE clip_id=? AND platform=? AND mode='auto' AND status='error' AND COALESCE(stage,'')<>'cut' "
                     "AND INSTR(COALESCE(message,''), ?)=0 LIMIT 1", (c["id"], plat, publish.FULL), one=True):
                 continue          # an automatic try already failed: you get an alert, and it's left for you to retry
             if not rules.platform_allowed(proj, plat)[0]:

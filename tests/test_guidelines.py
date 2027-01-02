@@ -195,7 +195,7 @@ def test_paid_clips_are_labelled_on_youtube(tmp_path, monkeypatch, paid):
     sent = {}
 
     class R:
-        ok, headers = True, {"Location": "http://up"}
+        ok, status_code, headers = True, 200, {"Location": "http://up"}
         json = staticmethod(lambda: {"id": "abc"})
     monkeypatch.setattr(publish.requests, "post", lambda url, **k: sent.update(k) or R)
     monkeypatch.setattr(publish.requests, "put", lambda *a, **k: R)
